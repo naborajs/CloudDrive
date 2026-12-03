@@ -139,6 +139,10 @@ try {
         if (-not (Test-Path -LiteralPath $protected -PathType Leaf)) { throw "Force cleanup removed protected VFS data: $protected" }
     }
     if ([int]$vfsCleanResult.SkippedStagedCount -lt 4) { throw 'Force cleanup did not report all active, dirty, or ambiguous VFS entries as protected' }
+    if ([int]$vfsCleanResult.SkippedDetachedDirtyCount -ne 3 -or [int]$vfsCleanResult.SkippedMountOwnedCount -ne 1) {
+        throw 'Force cleanup must distinguish detached unverified writes from mount-owned files'
+    }
+    if (-not (Test-Path -LiteralPath $activeRoot -PathType Container)) { throw 'The mount-owned VFS directory was removed' }
     Write-Output '  [PASS] Force cleanup preserves dirty, ambiguous, and active VFS entries'
 
     $nestedVfsFile = Join-Path $accountVfsRoot 'vfs\cloud-folder\vfsMeta\dirty-nested.txt'
