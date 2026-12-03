@@ -1240,3 +1240,12 @@ Users on Linux desktop environments (XFCE, GNOME, Ubuntu VNC) lacked an authenti
 
 **Operational note:** Existing mounted rclone processes keep their old arguments until the drive is remounted. Dirty cache data is never bulk-deleted; only confirmed staged revisions are eligible for exact cleanup.
 
+
+## Detached Google Drive write cache on December 3, 2026
+
+The running mounts reported empty queues while two historical Google Drive VFS namespaces held 3,417 dirty payloads (30.43 GiB). A remount can use a different VFS namespace, so the current rclone queue and cache retention do not cover those older revisions. Clean Cache now reports detached or unverified writes separately from mount-owned cache and leaves rclone directory trees intact. Removing a detached revision still requires confirmation of the exact cloud copy.
+A read-only inventory identified matching Google Drive objects (exact path, file size, and MD5) for all 3,417 payloads. Recovery uses the existing staged cleanup checks for file revision, paired metadata, live ownership, and exclusive access.
+
+## VPS account missing after restart
+
+Desktop preference saves rewrote the account list captured at application startup. That could erase an account added later or restore a removed account. Startup also handled only Google Drive and TeraBox. Preference saves now apply changed values to freshly loaded settings. Startup uses the provider contract for VPS, Proton Drive, MEGA, and S3. Explicit connection intent is persisted separately from each account's startup preference. Account removal leaves staged cache for guarded inspection and eviction.
