@@ -218,7 +218,7 @@ function Show-SettingsModal([System.Windows.Window]$Owner = $null, [scriptblock]
         $checked = ($chkStartup.IsChecked -eq $true)
         Set-WindowsStartupEnabled -Enable $checked
         $settings.AutoStartWithWindows = $checked
-        Set-NSCloudDriveSettings $settings
+        Update-NSCloudDrivePreferences @{ AutoStartWithWindows = $settings.AutoStartWithWindows }
         if ($OnSettingsChanged) { & $OnSettingsChanged }
     })
     $bgStack.Children.Add($chkStartup) | Out-Null
@@ -230,7 +230,7 @@ function Show-SettingsModal([System.Windows.Window]$Owner = $null, [scriptblock]
     $chkAutoMount.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
     $chkAutoMount.Add_Click({
         $settings.AutoMountDrives = ($chkAutoMount.IsChecked -eq $true)
-        Set-NSCloudDriveSettings $settings
+        Update-NSCloudDrivePreferences @{ AutoMountDrives = $settings.AutoMountDrives }
         if ($OnSettingsChanged) { & $OnSettingsChanged }
     })
     $bgStack.Children.Add($chkAutoMount) | Out-Null
@@ -242,7 +242,7 @@ function Show-SettingsModal([System.Windows.Window]$Owner = $null, [scriptblock]
     $chkTray.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
     $chkTray.Add_Click({
         $settings.MinimizeToTrayOnClose = ($chkTray.IsChecked -eq $true)
-        Set-NSCloudDriveSettings $settings
+        Update-NSCloudDrivePreferences @{ MinimizeToTrayOnClose = $settings.MinimizeToTrayOnClose }
         if ($OnSettingsChanged) { & $OnSettingsChanged }
     })
     $bgStack.Children.Add($chkTray) | Out-Null
@@ -254,7 +254,7 @@ function Show-SettingsModal([System.Windows.Window]$Owner = $null, [scriptblock]
     $chkStartMin.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
     $chkStartMin.Add_Click({
         $settings.StartMinimized = ($chkStartMin.IsChecked -eq $true)
-        Set-NSCloudDriveSettings $settings
+        Update-NSCloudDrivePreferences @{ StartMinimized = $settings.StartMinimized }
         if ($OnSettingsChanged) { & $OnSettingsChanged }
     })
     $bgStack.Children.Add($chkStartMin) | Out-Null
@@ -266,7 +266,7 @@ function Show-SettingsModal([System.Windows.Window]$Owner = $null, [scriptblock]
     $chkOpenExp.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
     $chkOpenExp.Add_Click({
         $settings.OpenExplorerOnMount = ($chkOpenExp.IsChecked -eq $true)
-        Set-NSCloudDriveSettings $settings
+        Update-NSCloudDrivePreferences @{ OpenExplorerOnMount = $settings.OpenExplorerOnMount }
         if ($OnSettingsChanged) { & $OnSettingsChanged }
     })
     $bgStack.Children.Add($chkOpenExp) | Out-Null
