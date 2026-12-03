@@ -263,8 +263,8 @@ try {
     }
 
     $nsReadOnlySites = (Select-String -Path $nsSourcePath -Pattern ([regex]::Escape('-ReadOnly:$([bool]$account.ReadOnly)')))
-    if (@($nsReadOnlySites).Count -ne 4) {
-        throw ("Expected the per-account ReadOnly flag at exactly 4 mount call sites, found $($nsReadOnlySites.Count).")
+    if (@($nsReadOnlySites).Count -ne 5) {
+        throw ("Expected the per-account ReadOnly flag at exactly 5 mount call sites, found $($nsReadOnlySites.Count).")
     }
     $workerSetup = [regex]::Match((Get-Content -LiteralPath $nsSourcePath -Raw), '(?ms)\$workerAccounts = if .*?^\s*\$nextAllowed =').Value
     if (-not $workerSetup -or ([regex]::Matches($workerSetup, 'ReadOnly\s*=')).Count -ne 4) {
@@ -300,8 +300,8 @@ try {
     if (-not $nsRemovalCleanup) {
         throw 'Card removal no longer cleans up the per-account bridge home directory.'
     }
-    if (-not (Select-String -Path $nsSourcePath -SimpleMatch -Pattern 'Join-Path $request.CacheDirectory $request.AccountId')) {
-        throw 'Account removal no longer cleans the cache under that account''s configured cache base.'
+    if (Select-String -Path $nsSourcePath -SimpleMatch -Pattern 'Remove-Item -LiteralPath (Join-Path $request.CacheDirectory $request.AccountId)') {
+        throw 'Account removal must leave staged cache for ownership-aware cleanup.'
     }
     Write-Output '  [PASS] Cancelled creation and card-removal cleanup hooks verified'
 
