@@ -159,6 +159,12 @@ try {
     }
     [void](Add-CloudAccount $personal)
 
+    $uiSnapshot = Get-NSCloudDriveSettings
+    $uiPrevious = @{}
+    foreach ($key in $uiSnapshot.Keys) {
+        $uiPrevious[$key] = ConvertTo-Json -InputObject $uiSnapshot[$key] -Depth 8 -Compress
+    }
+
     $work = @{
         Id = 'gdrive_work'
         ProviderId = 'gdrive'
@@ -189,6 +195,18 @@ try {
 
     $removed = Remove-CloudAccount 'gdrive_personal'
     if (-not $removed) { throw 'Expected Remove-CloudAccount to return true for existing account' }
+    Set-CloudAccountMountRequested -AccountId 'gdrive_work' -Requested:$false
+    $uiSnapshot.Theme = 'PureWhite'
+    Set-NSCloudDriveUiSettings $uiSnapshot $uiPrevious
+    $fresh = Get-NSCloudDriveSettings
+    if ($fresh.Theme -ne 'PureWhite') { throw 'The changed preference was not persisted' }
+    $survivor = Get-CloudAccount 'gdrive_work'
+    if (-not $survivor -or $survivor.MountRequested -or -not $survivor.AutoMount) {
+        throw 'A stale preference save erased the newer account or its independent disconnect intent'
+    }
+    Set-CloudAccountMountRequested -AccountId 'gdrive_work' -Requested:$true
+    if (-not (Get-CloudAccount 'gdrive_work').MountRequested) { throw 'Connect intent was not persisted' }
+    Write-Output '  [PASS] Stale preference saves preserve account changes and restart intent'
     $remaining = @(Get-CloudAccounts)
     if ($remaining.Count -ne 1 -or $remaining[0].Id -ne 'gdrive_work') {
         throw 'Expected exactly 1 remaining account (gdrive_work)'
