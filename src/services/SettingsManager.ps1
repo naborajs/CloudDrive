@@ -156,6 +156,7 @@ function Get-NSCloudDriveSettings {
                         DisplayName = if ($acc.PSObject.Properties['DisplayName'] -and $acc.DisplayName) { [string]$acc.DisplayName } else { [string]$acc.Id }
                         AccountEmail = if ($acc.PSObject.Properties['AccountEmail'] -and $acc.AccountEmail) { [string]$acc.AccountEmail } else { '' }
                         DriveLetter = if ($acc.PSObject.Properties['DriveLetter'] -and $acc.DriveLetter) { [string]$acc.DriveLetter } else { '' }
+                        MountRequested = if ($acc.PSObject.Properties['MountRequested'] -and $null -ne $acc.MountRequested) { [bool]$acc.MountRequested } else { $true }
                         AutoMount = if ($acc.PSObject.Properties['AutoMount'] -and $null -ne $acc.AutoMount) { [bool]$acc.AutoMount } else { $true }
                         OpenExplorerOnMount = if ($acc.PSObject.Properties['OpenExplorerOnMount'] -and $null -ne $acc.OpenExplorerOnMount) { [bool]$acc.OpenExplorerOnMount } else { $true }
                         ReadOnly = if ($acc.PSObject.Properties['ReadOnly'] -and $null -ne $acc.ReadOnly) { [bool]$acc.ReadOnly } else { $false }
@@ -255,6 +256,64 @@ function Set-NSCloudDriveSettings([hashtable]$Settings) {
     }
 }
 
+function Invoke-NSCloudDriveSettingsTransaction([scriptblock]$Operation) {
+    $path = [IO.Path]::GetFullPath((Get-NSCloudDriveSettingsPath))
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $path = $path.ToUpperInvariant() }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $identity = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($path))).Replace('-', '') }
+    finally { $sha.Dispose() }
+    $mutex = [Threading.Mutex]::new($false, "NSCloudDrive.Settings.$identity")
+    $held = $false
+    try {
+        try { $held = $mutex.WaitOne([TimeSpan]::FromSeconds(10)) }
+        catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { throw 'Timed out waiting to save Cloud Drive settings.' }
+        & $Operation
+    } finally {
+        if ($held) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
+function Update-NSCloudDrivePreferences([hashtable]$Changes) {
+    Invoke-NSCloudDriveSettingsTransaction {
+        $current = Get-NSCloudDriveSettings
+        foreach ($key in $Changes.Keys) {
+            if ($key -eq 'Accounts') { throw 'Use account operations to change saved accounts.' }
+            $current[$key] = $Changes[$key]
+        }
+        Set-NSCloudDriveSettings $current
+    }
+}
+
+function Set-NSCloudDriveUiSettings([hashtable]$Settings, [hashtable]$PreviousValues) {
+    $changes = @{}
+    foreach ($key in $Settings.Keys) {
+        if ($key -eq 'Accounts') { continue }
+        $value = ConvertTo-Json -InputObject $Settings[$key] -Depth 8 -Compress
+        if (-not $PreviousValues.ContainsKey($key) -or $PreviousValues[$key] -cne $value) {
+            $changes[$key] = $value
+        }
+    }
+    if ($changes.Count -eq 0) { return }
+    $patch = @{}
+    foreach ($key in $changes.Keys) { $patch[$key] = $Settings[$key] }
+    Update-NSCloudDrivePreferences $patch
+    foreach ($key in $changes.Keys) { $PreviousValues[$key] = $changes[$key] }
+}
+
+function Set-CloudAccountMountRequested([string]$AccountId, [bool]$Requested) {
+    Invoke-NSCloudDriveSettingsTransaction {
+        $settings = Get-NSCloudDriveSettings
+        $account = $settings.Accounts | Where-Object { $_.Id -eq $AccountId } | Select-Object -First 1
+        if (-not $account) { throw 'The saved account could not be found.' }
+        if ($account.MountRequested -eq $Requested) { return }
+        $account.MountRequested = $Requested
+        Set-NSCloudDriveSettings $settings
+        Clear-AccountListCache
+    }
+}
+
 function Get-PreferredDriveLetter([string]$ProviderId) {
     $settings = Get-NSCloudDriveSettings
     if ($settings.ProviderDriveLetters -and $settings.ProviderDriveLetters[$ProviderId]) {
@@ -270,17 +329,19 @@ function Get-PreferredDriveLetter([string]$ProviderId) {
 }
 
 function Set-PreferredDriveLetter([string]$ProviderId, [string]$Letter) {
-    $cleanLetter = $Letter.ToUpperInvariant().TrimEnd(':').TrimEnd('\')
-    if ($cleanLetter.Length -ne 1 -or $cleanLetter -notmatch '^[A-Z]$') {
-        throw "Invalid drive letter: $Letter"
-    }
+    Invoke-NSCloudDriveSettingsTransaction {
+        $cleanLetter = $Letter.ToUpperInvariant().TrimEnd(':').TrimEnd('\')
+        if ($cleanLetter.Length -ne 1 -or $cleanLetter -notmatch '^[A-Z]$') {
+            throw "Invalid drive letter: $Letter"
+        }
 
-    $settings = Get-NSCloudDriveSettings
-    if (-not $settings.ProviderDriveLetters) {
-        $settings.ProviderDriveLetters = [ordered]@{}
+        $settings = Get-NSCloudDriveSettings
+        if (-not $settings.ProviderDriveLetters) {
+            $settings.ProviderDriveLetters = [ordered]@{}
+        }
+        $settings.ProviderDriveLetters[$ProviderId] = $cleanLetter
+        Set-NSCloudDriveSettings $settings
     }
-    $settings.ProviderDriveLetters[$ProviderId] = $cleanLetter
-    Set-NSCloudDriveSettings $settings
 }
 
 function Get-CloudAccounts {
@@ -307,6 +368,7 @@ function Get-CloudAccounts {
                 DisplayName = [string]$acc.DisplayName
                 AccountEmail = [string]$acc.AccountEmail
                 DriveLetter = [string]$acc.DriveLetter
+                MountRequested = [bool]$acc.MountRequested
                 AutoMount = if ($null -ne $acc.AutoMount) { [bool]$acc.AutoMount } else { $true }
                 OpenExplorerOnMount = if ($acc.Contains('OpenExplorerOnMount') -and $null -ne $acc.OpenExplorerOnMount) { [bool]$acc.OpenExplorerOnMount } else { $true }
                 ReadOnly = if ($acc.Contains('ReadOnly') -and $null -ne $acc.ReadOnly) { [bool]$acc.ReadOnly } else { $false }
@@ -393,145 +455,157 @@ function Test-CloudAccountDriveLetterAvailable([string]$DriveLetter, [string]$Ex
 }
 
 function Add-CloudAccount([hashtable]$Account) {
-    if (-not $Account -or -not $Account.ContainsKey('Id') -or -not $Account.Id) {
-        throw 'Account with valid Id is required.'
-    }
+    Invoke-NSCloudDriveSettingsTransaction {
+        if (-not $Account -or -not $Account.ContainsKey('Id') -or -not $Account.Id) {
+            throw 'Account with valid Id is required.'
+        }
 
-    $settings = Get-NSCloudDriveSettings
-    if (@($settings.Accounts | Where-Object { [string]$_.Id -eq [string]$Account.Id }).Count -gt 0) {
-        throw "An account with Id '$($Account.Id)' is already saved. Existing account was left unchanged."
-    }
-    $accounts = @($settings.Accounts)
+        $settings = Get-NSCloudDriveSettings
+        if (@($settings.Accounts | Where-Object { [string]$_.Id -eq [string]$Account.Id }).Count -gt 0) {
+            throw "An account with Id '$($Account.Id)' is already saved. Existing account was left unchanged."
+        }
+        $accounts = @($settings.Accounts)
 
-    $linuxVar = Get-Variable -Name 'IsLinux' -ValueOnly -ErrorAction SilentlyContinue
-    $onLinux = if ($null -ne $linuxVar) { [bool]$linuxVar } elseif ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) { $true } else { $false }
+        $linuxVar = Get-Variable -Name 'IsLinux' -ValueOnly -ErrorAction SilentlyContinue
+        $onLinux = if ($null -ne $linuxVar) { [bool]$linuxVar } elseif ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) { $true } else { $false }
 
-    $cleanLetter = if ($Account.ContainsKey('DriveLetter') -and $Account.DriveLetter) {
-        [string]$Account.DriveLetter.ToUpperInvariant().TrimEnd(':').TrimEnd('\')
-    } else {
-        ''
-    }
-    if (-not ($onLinux -and [string]::IsNullOrWhiteSpace($cleanLetter))) {
-        Test-CloudAccountDriveLetterAvailable -DriveLetter $cleanLetter | Out-Null
-    }
-
-    $item = [ordered]@{
-        Id = [string]$Account.Id
-        ProviderId = [string]$Account.ProviderId
-        DisplayName = if ($Account.ContainsKey('DisplayName') -and $Account.DisplayName) { [string]$Account.DisplayName } else { [string]$Account.Id }
-        AccountEmail = if ($Account.ContainsKey('AccountEmail') -and $Account.AccountEmail) { [string]$Account.AccountEmail } else { '' }
-        DriveLetter = $cleanLetter
-        AutoMount = if ($Account.ContainsKey('AutoMount') -and $null -ne $Account.AutoMount) { [bool]$Account.AutoMount } else { $true }
-        OpenExplorerOnMount = if ($Account.ContainsKey('OpenExplorerOnMount') -and $null -ne $Account.OpenExplorerOnMount) { [bool]$Account.OpenExplorerOnMount } else { $true }
-        ReadOnly = if ($Account.ContainsKey('ReadOnly') -and $null -ne $Account.ReadOnly) { [bool]$Account.ReadOnly } else { $false }
-        CacheDirectory = if ($Account.ContainsKey('CacheDirectory') -and $Account.CacheDirectory) { [string]$Account.CacheDirectory } else { '' }
-        CacheMaxGigabytes = if ($Account.ContainsKey('CacheMaxGigabytes')) { ConvertTo-AccountCacheMaxGigabytes $Account.CacheMaxGigabytes } else { 0 }
-        CustomIcon = if ($Account.ContainsKey('CustomIcon') -and $Account.CustomIcon) { [string]$Account.CustomIcon } else { $null }
-        Created = if ($Account.ContainsKey('Created') -and $Account.Created) { [string]$Account.Created } else { [DateTime]::UtcNow.ToString('o') }
-    }
-
-    $accounts += $item
-    $settings.Accounts = $accounts
-    Set-NSCloudDriveSettings $settings
-    Clear-AccountListCache
-    return $item
-}
-
-function Update-CloudAccount([hashtable]$Account) {
-    if (-not $Account -or -not $Account.ContainsKey('Id') -or -not $Account.Id) {
-        throw 'Account with valid Id is required for update.'
-    }
-    $targetId = [string]$Account.Id
-    $existing = Get-CloudAccount $targetId
-    if (-not $existing) {
-        throw "Account with Id '$targetId' does not exist."
-    }
-
-    $linuxVar = Get-Variable -Name 'IsLinux' -ValueOnly -ErrorAction SilentlyContinue
-    $onLinux = if ($null -ne $linuxVar) { [bool]$linuxVar } elseif ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) { $true } else { $false }
-
-    $cleanLetter = if ($Account.ContainsKey('DriveLetter') -and $Account.DriveLetter) {
-        [string]$Account.DriveLetter.ToUpperInvariant().TrimEnd(':').TrimEnd('\')
-    } else {
-        $existing.DriveLetter
-    }
-    if (-not ($onLinux -and [string]::IsNullOrWhiteSpace($cleanLetter))) {
-        Test-CloudAccountDriveLetterAvailable -DriveLetter $cleanLetter -ExcludeAccountId $targetId | Out-Null
-    }
-
-    # Merge properties while preserving account Id, ProviderId, and Created
-    $merged = [ordered]@{
-        Id = $existing.Id
-        ProviderId = $existing.ProviderId
-        DisplayName = if ($Account.ContainsKey('DisplayName') -and $Account.DisplayName) { [string]$Account.DisplayName } else { $existing.DisplayName }
-        AccountEmail = if ($Account.ContainsKey('AccountEmail') -and $null -ne $Account.AccountEmail) { [string]$Account.AccountEmail } else { $existing.AccountEmail }
-        DriveLetter = $cleanLetter
-        AutoMount = if ($Account.ContainsKey('AutoMount') -and $null -ne $Account.AutoMount) { [bool]$Account.AutoMount } else { $existing.AutoMount }
-        OpenExplorerOnMount = if ($Account.ContainsKey('OpenExplorerOnMount') -and $null -ne $Account.OpenExplorerOnMount) { [bool]$Account.OpenExplorerOnMount } elseif ($existing.Contains('OpenExplorerOnMount')) { [bool]$existing.OpenExplorerOnMount } else { $true }
-        ReadOnly = if ($Account.ContainsKey('ReadOnly') -and $null -ne $Account.ReadOnly) { [bool]$Account.ReadOnly } elseif ($existing.Contains('ReadOnly')) { [bool]$existing.ReadOnly } else { $false }
-        CacheDirectory = if ($Account.ContainsKey('CacheDirectory') -and $Account.CacheDirectory) { [string]$Account.CacheDirectory } elseif ($existing.Contains('CacheDirectory')) { [string]$existing.CacheDirectory } else { '' }
-        CacheMaxGigabytes = if ($Account.ContainsKey('CacheMaxGigabytes')) { ConvertTo-AccountCacheMaxGigabytes $Account.CacheMaxGigabytes } elseif ($existing.Contains('CacheMaxGigabytes')) { [int]$existing.CacheMaxGigabytes } else { 0 }
-        CustomIcon = if ($Account.ContainsKey('CustomIcon') -and $Account.CustomIcon) { [string]$Account.CustomIcon } elseif ($existing.Contains('CustomIcon')) { $existing.CustomIcon } else { $null }
-        Created = $existing.Created
-    }
-
-    $settings = Get-NSCloudDriveSettings
-    $newAccounts = @()
-    foreach ($a in $settings.Accounts) {
-        if ($a.Id -eq $targetId) {
-            $newAccounts += $merged
+        $cleanLetter = if ($Account.ContainsKey('DriveLetter') -and $Account.DriveLetter) {
+            [string]$Account.DriveLetter.ToUpperInvariant().TrimEnd(':').TrimEnd('\')
         } else {
-            $newAccounts += $a
+            ''
         }
-    }
-    $settings.Accounts = $newAccounts
-    Set-NSCloudDriveSettings $settings
-    Clear-AccountListCache
-    return $merged
-}
+        if (-not ($onLinux -and [string]::IsNullOrWhiteSpace($cleanLetter))) {
+            Clear-AccountListCache
+            Test-CloudAccountDriveLetterAvailable -DriveLetter $cleanLetter | Out-Null
+        }
 
-function Remove-CloudAccount([string]$AccountId) {
-    if (-not $AccountId) { return $false }
-    $settings = Get-NSCloudDriveSettings
-    $accounts = @()
-    $found = $false
-    if ($settings.Accounts) {
-        foreach ($a in $settings.Accounts) {
-            if ($a.Id -eq $AccountId) {
-                $found = $true
-            } else {
-                $accounts += $a
-            }
+        $item = [ordered]@{
+            Id = [string]$Account.Id
+            ProviderId = [string]$Account.ProviderId
+            DisplayName = if ($Account.ContainsKey('DisplayName') -and $Account.DisplayName) { [string]$Account.DisplayName } else { [string]$Account.Id }
+            AccountEmail = if ($Account.ContainsKey('AccountEmail') -and $Account.AccountEmail) { [string]$Account.AccountEmail } else { '' }
+            DriveLetter = $cleanLetter
+            MountRequested = if ($Account.ContainsKey('MountRequested')) { [bool]$Account.MountRequested } else { $true }
+            AutoMount = if ($Account.ContainsKey('AutoMount') -and $null -ne $Account.AutoMount) { [bool]$Account.AutoMount } else { $true }
+            OpenExplorerOnMount = if ($Account.ContainsKey('OpenExplorerOnMount') -and $null -ne $Account.OpenExplorerOnMount) { [bool]$Account.OpenExplorerOnMount } else { $true }
+            ReadOnly = if ($Account.ContainsKey('ReadOnly') -and $null -ne $Account.ReadOnly) { [bool]$Account.ReadOnly } else { $false }
+            CacheDirectory = if ($Account.ContainsKey('CacheDirectory') -and $Account.CacheDirectory) { [string]$Account.CacheDirectory } else { '' }
+            CacheMaxGigabytes = if ($Account.ContainsKey('CacheMaxGigabytes')) { ConvertTo-AccountCacheMaxGigabytes $Account.CacheMaxGigabytes } else { 0 }
+            CustomIcon = if ($Account.ContainsKey('CustomIcon') -and $Account.CustomIcon) { [string]$Account.CustomIcon } else { $null }
+            Created = if ($Account.ContainsKey('Created') -and $Account.Created) { [string]$Account.Created } else { [DateTime]::UtcNow.ToString('o') }
         }
-    }
-    if ($found) {
+
+        $accounts += $item
         $settings.Accounts = $accounts
         Set-NSCloudDriveSettings $settings
         Clear-AccountListCache
+        return $item
     }
-    return $found
+}
+
+function Update-CloudAccount([hashtable]$Account) {
+    Invoke-NSCloudDriveSettingsTransaction {
+        if (-not $Account -or -not $Account.ContainsKey('Id') -or -not $Account.Id) {
+            throw 'Account with valid Id is required for update.'
+        }
+        $targetId = [string]$Account.Id
+        Clear-AccountListCache
+        $existing = Get-CloudAccount $targetId
+        if (-not $existing) {
+            throw "Account with Id '$targetId' does not exist."
+        }
+
+        $linuxVar = Get-Variable -Name 'IsLinux' -ValueOnly -ErrorAction SilentlyContinue
+        $onLinux = if ($null -ne $linuxVar) { [bool]$linuxVar } elseif ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) { $true } else { $false }
+
+        $cleanLetter = if ($Account.ContainsKey('DriveLetter') -and $Account.DriveLetter) {
+            [string]$Account.DriveLetter.ToUpperInvariant().TrimEnd(':').TrimEnd('\')
+        } else {
+            $existing.DriveLetter
+        }
+        if (-not ($onLinux -and [string]::IsNullOrWhiteSpace($cleanLetter))) {
+            Test-CloudAccountDriveLetterAvailable -DriveLetter $cleanLetter -ExcludeAccountId $targetId | Out-Null
+        }
+
+        # Merge properties while preserving account Id, ProviderId, and Created
+        $merged = [ordered]@{
+            Id = $existing.Id
+            ProviderId = $existing.ProviderId
+            DisplayName = if ($Account.ContainsKey('DisplayName') -and $Account.DisplayName) { [string]$Account.DisplayName } else { $existing.DisplayName }
+            AccountEmail = if ($Account.ContainsKey('AccountEmail') -and $null -ne $Account.AccountEmail) { [string]$Account.AccountEmail } else { $existing.AccountEmail }
+            DriveLetter = $cleanLetter
+            MountRequested = if ($Account.ContainsKey('MountRequested')) { [bool]$Account.MountRequested } else { [bool]$existing.MountRequested }
+            AutoMount = if ($Account.ContainsKey('AutoMount') -and $null -ne $Account.AutoMount) { [bool]$Account.AutoMount } else { $existing.AutoMount }
+            OpenExplorerOnMount = if ($Account.ContainsKey('OpenExplorerOnMount') -and $null -ne $Account.OpenExplorerOnMount) { [bool]$Account.OpenExplorerOnMount } elseif ($existing.Contains('OpenExplorerOnMount')) { [bool]$existing.OpenExplorerOnMount } else { $true }
+            ReadOnly = if ($Account.ContainsKey('ReadOnly') -and $null -ne $Account.ReadOnly) { [bool]$Account.ReadOnly } elseif ($existing.Contains('ReadOnly')) { [bool]$existing.ReadOnly } else { $false }
+            CacheDirectory = if ($Account.ContainsKey('CacheDirectory') -and $Account.CacheDirectory) { [string]$Account.CacheDirectory } elseif ($existing.Contains('CacheDirectory')) { [string]$existing.CacheDirectory } else { '' }
+            CacheMaxGigabytes = if ($Account.ContainsKey('CacheMaxGigabytes')) { ConvertTo-AccountCacheMaxGigabytes $Account.CacheMaxGigabytes } elseif ($existing.Contains('CacheMaxGigabytes')) { [int]$existing.CacheMaxGigabytes } else { 0 }
+            CustomIcon = if ($Account.ContainsKey('CustomIcon') -and $Account.CustomIcon) { [string]$Account.CustomIcon } elseif ($existing.Contains('CustomIcon')) { $existing.CustomIcon } else { $null }
+            Created = $existing.Created
+        }
+
+        $settings = Get-NSCloudDriveSettings
+        $newAccounts = @()
+        foreach ($a in $settings.Accounts) {
+            if ($a.Id -eq $targetId) {
+                $newAccounts += $merged
+            } else {
+                $newAccounts += $a
+            }
+        }
+        $settings.Accounts = $newAccounts
+        Set-NSCloudDriveSettings $settings
+        Clear-AccountListCache
+        return $merged
+    }
+}
+
+function Remove-CloudAccount([string]$AccountId) {
+    Invoke-NSCloudDriveSettingsTransaction {
+        if (-not $AccountId) { return $false }
+        $settings = Get-NSCloudDriveSettings
+        $accounts = @()
+        $found = $false
+        if ($settings.Accounts) {
+            foreach ($a in $settings.Accounts) {
+                if ($a.Id -eq $AccountId) {
+                    $found = $true
+                } else {
+                    $accounts += $a
+                }
+            }
+        }
+        if ($found) {
+            $settings.Accounts = $accounts
+            Set-NSCloudDriveSettings $settings
+            Clear-AccountListCache
+        }
+        return $found
+    }
 }
 
 function Remove-SeededPlaceholderAccounts {
-    $settings = Get-NSCloudDriveSettings
-    $cleaned = @()
-    $changed = $false
-    if ($settings.Accounts) {
-        foreach ($a in $settings.Accounts) {
-            $isPlaceholder = ($a.Id -like 'test_*')
-            if ($isPlaceholder) {
-                $changed = $true
-            } else {
-                $cleaned += $a
+    Invoke-NSCloudDriveSettingsTransaction {
+        $settings = Get-NSCloudDriveSettings
+        $cleaned = @()
+        $changed = $false
+        if ($settings.Accounts) {
+            foreach ($a in $settings.Accounts) {
+                $isPlaceholder = ($a.Id -like 'test_*')
+                if ($isPlaceholder) {
+                    $changed = $true
+                } else {
+                    $cleaned += $a
+                }
             }
         }
+        if ($changed) {
+            $settings.Accounts = $cleaned
+            Set-NSCloudDriveSettings $settings
+            Clear-AccountListCache
+        }
+        return $cleaned
     }
-    if ($changed) {
-        $settings.Accounts = $cleaned
-        Set-NSCloudDriveSettings $settings
-        Clear-AccountListCache
-    }
-    return $cleaned
 }
 
 function Get-AllocatedDriveLetters {
@@ -658,7 +732,7 @@ function Set-NotificationSnooze([int]$Minutes, [hashtable]$Settings = $null) {
     } else {
         $Settings.NotificationSnoozeUntilUtc = [DateTime]::UtcNow.AddMinutes($Minutes).ToString('o')
     }
-    Set-NSCloudDriveSettings $Settings
+    Update-NSCloudDrivePreferences @{ NotificationSnoozeUntilUtc = $Settings.NotificationSnoozeUntilUtc }
     return $Settings
 }
 
