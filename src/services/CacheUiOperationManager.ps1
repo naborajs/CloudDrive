@@ -37,7 +37,13 @@ function Start-CacheUiOperation {
                         CleanedBytes = [int64]$result.CleanedBytes
                         CleanedFiles = [int]$result.CleanedFiles
                         SkippedInUseCount = [int]$result.SkippedInUseCount
+                        SkippedInUseBytes = [int64]$result.SkippedInUseBytes
                         SkippedStagedCount = [int]$result.SkippedStagedCount
+                        SkippedStagedBytes = [int64]$result.SkippedStagedBytes
+                        SkippedDetachedDirtyCount = [int]$result.SkippedDetachedDirtyCount
+                        SkippedDetachedDirtyBytes = [int64]$result.SkippedDetachedDirtyBytes
+                        SkippedMountOwnedCount = [int]$result.SkippedMountOwnedCount
+                        SkippedMountOwnedBytes = [int64]$result.SkippedMountOwnedBytes
                         Error = ''
                     }
                 }
@@ -52,7 +58,13 @@ function Start-CacheUiOperation {
                     CleanedBytes = $removedBytes
                     CleanedFiles = [int]$removeSuccess
                     SkippedInUseCount = 0
+                    SkippedInUseBytes = 0L
                     SkippedStagedCount = 0
+                    SkippedStagedBytes = 0L
+                    SkippedDetachedDirtyCount = 0
+                    SkippedDetachedDirtyBytes = 0L
+                    SkippedMountOwnedCount = 0
+                    SkippedMountOwnedBytes = 0L
                     Error = if ($removeSuccess) { '' } else { 'The cache file could not be removed safely.' }
                 }
             } catch {
@@ -62,7 +74,13 @@ function Start-CacheUiOperation {
                     CleanedBytes = 0L
                     CleanedFiles = 0
                     SkippedInUseCount = 0
+                    SkippedInUseBytes = 0L
                     SkippedStagedCount = 0
+                    SkippedStagedBytes = 0L
+                    SkippedDetachedDirtyCount = 0
+                    SkippedDetachedDirtyBytes = 0L
+                    SkippedMountOwnedCount = 0
+                    SkippedMountOwnedBytes = 0L
                     Error = 'The cache operation could not be completed safely.'
                 }
             }
@@ -85,7 +103,13 @@ function Complete-CacheUiOperation {
                 CleanedBytes = 0L
                 CleanedFiles = 0
                 SkippedInUseCount = 0
+                SkippedInUseBytes = 0L
                 SkippedStagedCount = 0
+                SkippedStagedBytes = 0L
+                SkippedDetachedDirtyCount = 0
+                SkippedDetachedDirtyBytes = 0L
+                SkippedMountOwnedCount = 0
+                SkippedMountOwnedBytes = 0L
                 Error = 'The cache operation could not be completed safely.'
             }
         }
@@ -97,7 +121,13 @@ function Complete-CacheUiOperation {
             CleanedBytes = 0L
             CleanedFiles = 0
             SkippedInUseCount = 0
+            SkippedInUseBytes = 0L
             SkippedStagedCount = 0
+            SkippedStagedBytes = 0L
+            SkippedDetachedDirtyCount = 0
+            SkippedDetachedDirtyBytes = 0L
+            SkippedMountOwnedCount = 0
+            SkippedMountOwnedBytes = 0L
             Error = 'The cache operation could not be completed safely.'
         }
     }
