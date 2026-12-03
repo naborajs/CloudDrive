@@ -818,6 +818,10 @@ function Invoke-SafeCacheCleanup {
             SkippedInUseBytes = 0L
             SkippedStagedCount = 0
             SkippedStagedBytes = 0L
+            SkippedDetachedDirtyCount = 0
+            SkippedDetachedDirtyBytes = 0L
+            SkippedMountOwnedCount = 0
+            SkippedMountOwnedBytes = 0L
             RemainingBytes = 0L
             UnmountRequired = $false
             Errors = @()
@@ -826,8 +830,20 @@ function Invoke-SafeCacheCleanup {
 
     $allFiles = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
     foreach ($managedDirectory in $managedDirectories) {
-        Get-ChildItem -LiteralPath $managedDirectory -Recurse -File -Force -ErrorAction Stop |
-            ForEach-Object { $allFiles.Add($_) }
+        if (-not (Test-Path -LiteralPath $managedDirectory -PathType Container)) { continue }
+        if (Test-CachePathContainsReparsePoint -Path $managedDirectory) { continue }
+        $scanQueue = [System.Collections.Generic.Queue[string]]::new()
+        $scanQueue.Enqueue($managedDirectory)
+        while ($scanQueue.Count -gt 0) {
+            $scanDir = $scanQueue.Dequeue()
+            foreach ($childFile in @(Get-ChildItem -LiteralPath $scanDir -File -Force -ErrorAction Stop)) {
+                $allFiles.Add($childFile)
+            }
+            foreach ($childSubDir in @(Get-ChildItem -LiteralPath $scanDir -Directory -Force -ErrorAction Stop)) {
+                if (($childSubDir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                $scanQueue.Enqueue($childSubDir.FullName)
+            }
+        }
     }
 
     if ($allFiles.Count -eq 0) {
@@ -838,6 +854,10 @@ function Invoke-SafeCacheCleanup {
             SkippedInUseBytes = 0L
             SkippedStagedCount = 0
             SkippedStagedBytes = 0L
+            SkippedDetachedDirtyCount = 0
+            SkippedDetachedDirtyBytes = 0L
+            SkippedMountOwnedCount = 0
+            SkippedMountOwnedBytes = 0L
             RemainingBytes = 0L
             UnmountRequired = $false
             Errors = @()
@@ -850,6 +870,10 @@ function Invoke-SafeCacheCleanup {
     $skippedInUseBytes = 0L
     $skippedStagedCount = 0
     $skippedStagedBytes = 0L
+    $skippedDetachedDirtyCount = 0
+    $skippedDetachedDirtyBytes = 0L
+    $skippedMountOwnedCount = 0
+    $skippedMountOwnedBytes = 0L
     $errors = [System.Collections.Generic.List[string]]::new()
     $totalBytes = 0L
     foreach ($file in $allFiles) { $totalBytes += [int64]$file.Length }
@@ -897,9 +921,11 @@ function Invoke-SafeCacheCleanup {
                     break
                 }
             }
-            $managedRoot = ConvertTo-CacheNormalizedPath $managedDirectory
+            $managedRoot = [string]$namespaceInfo.AccountRoot
             $insideProtectedAccountRoot = $protectedCacheRoots.Contains($managedRoot)
             if (-not $activeOwnershipKnown -or $insideProtectedAccountRoot -or $insideActiveRoot) {
+                $skippedMountOwnedCount++
+                $skippedMountOwnedBytes += [int64]$f.Length
                 $skippedStagedCount++
                 $skippedStagedBytes += [int64]$f.Length
                 continue
@@ -917,6 +943,8 @@ function Invoke-SafeCacheCleanup {
                 } catch { }
             }
             if ($isDirty -or -not $metaKnownClean) {
+                $skippedDetachedDirtyCount++
+                $skippedDetachedDirtyBytes += [int64]$f.Length
                 $skippedStagedCount++
                 $skippedStagedBytes += [int64]$f.Length
                 continue
@@ -925,6 +953,10 @@ function Invoke-SafeCacheCleanup {
 
         if ($isDirty) {
             # Staged files must NEVER be evicted by cleanup
+            if ($isVfsEntry) {
+                $skippedDetachedDirtyCount++
+                $skippedDetachedDirtyBytes += [int64]$f.Length
+            }
             $skippedStagedCount++
             $skippedStagedBytes += [int64]$f.Length
             continue
@@ -970,6 +1002,15 @@ function Invoke-SafeCacheCleanup {
             } else {
                 $skippedStagedCount++
                 $skippedStagedBytes += [int64]$f.Length
+                if ($isVfsEntry) {
+                    if ($removal.Reason -match 'active|ownership') {
+                        $skippedMountOwnedCount++
+                        $skippedMountOwnedBytes += [int64]$f.Length
+                    } elseif ($removal.Reason -match 'metadata|dirty|ambiguous|missing') {
+                        $skippedDetachedDirtyCount++
+                        $skippedDetachedDirtyBytes += [int64]$f.Length
+                    }
+                }
             }
             continue
         }
@@ -1005,25 +1046,59 @@ function Invoke-SafeCacheCleanup {
                 } else {
                     $skippedStagedCount++
                     $skippedStagedBytes += [int64]$item.Length
+                    $itemNamespace = Get-CacheVfsNamespaceInfo -Path $item.FullName -CacheDirectory $CacheDirectory
+                    if ($itemNamespace.IsVfs) {
+                        if ($removal.Reason -match 'active|ownership') {
+                            $skippedMountOwnedCount++
+                            $skippedMountOwnedBytes += [int64]$item.Length
+                        } elseif ($removal.Reason -match 'metadata|dirty|ambiguous|missing') {
+                            $skippedDetachedDirtyCount++
+                            $skippedDetachedDirtyBytes += [int64]$item.Length
+                        }
+                    }
                 }
             }
         }
     }
 
-    # Clean up empty subdirectories
+    # Clean up empty subdirectories without following reparse points or touching live/unknown VFS roots
     foreach ($managedDirectory in $managedDirectories) {
-        Get-ChildItem -LiteralPath $managedDirectory -Recurse -Directory -Force -ErrorAction Stop |
-            Sort-Object -Property { $_.FullName.Length } -Descending |
-            ForEach-Object {
-                $directory = $_
-                if (@(Get-ChildItem -LiteralPath $directory.FullName -Force -ErrorAction Stop).Count -eq 0) {
-                    try {
-                        Remove-Item -LiteralPath $directory.FullName -Force -ErrorAction Stop
-                    } catch {
-                        $errors.Add("Could not remove empty cache directory '$($directory.FullName)': $($_.Exception.Message)")
-                    }
-                }
+        if (-not (Test-Path -LiteralPath $managedDirectory -PathType Container)) { continue }
+        if (Test-CachePathContainsReparsePoint -Path $managedDirectory) { continue }
+
+        $discoveredDirs = [System.Collections.Generic.List[System.IO.DirectoryInfo]]::new()
+        $pendingDirs = [System.Collections.Generic.Queue[string]]::new()
+        $pendingDirs.Enqueue($managedDirectory)
+
+        while ($pendingDirs.Count -gt 0) {
+            $currentDir = $pendingDirs.Dequeue()
+            $childDirs = @()
+            try {
+                $childDirs = @(Get-ChildItem -LiteralPath $currentDir -Directory -Force -ErrorAction Stop)
+            } catch {
+                $errors.Add("Could not inspect cache directory '$currentDir': $($_.Exception.Message)")
+                continue
             }
+            foreach ($childDir in $childDirs) {
+                if (($childDir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                if ($currentDir -eq $managedDirectory -and $childDir.Name -in @('vfs', 'vfsMeta')) { continue }
+                $discoveredDirs.Add($childDir)
+                $pendingDirs.Enqueue($childDir.FullName)
+            }
+        }
+
+        foreach ($directory in ($discoveredDirs | Sort-Object -Property { $_.FullName.Length } -Descending)) {
+            if (Test-CachePathContainsReparsePoint -Path $directory.FullName) { continue }
+            try {
+                $dirInfo = Get-Item -LiteralPath $directory.FullName -Force -ErrorAction Stop
+                if (($dirInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                if (@(Get-ChildItem -LiteralPath $directory.FullName -Force -ErrorAction Stop).Count -eq 0) {
+                    [System.IO.Directory]::Delete($directory.FullName, $false)
+                }
+            } catch {
+                $errors.Add("Could not remove empty cache directory '$($directory.FullName)': $($_.Exception.Message)")
+            }
+        }
     }
 
     $remaining = [Math]::Max(0L, $totalBytes - $cleanedBytes)
@@ -1035,6 +1110,10 @@ function Invoke-SafeCacheCleanup {
         SkippedInUseBytes = $skippedInUseBytes
         SkippedStagedCount = $skippedStagedCount
         SkippedStagedBytes = $skippedStagedBytes
+        SkippedDetachedDirtyCount = $skippedDetachedDirtyCount
+        SkippedDetachedDirtyBytes = $skippedDetachedDirtyBytes
+        SkippedMountOwnedCount = $skippedMountOwnedCount
+        SkippedMountOwnedBytes = $skippedMountOwnedBytes
         RemainingBytes = $remaining
         UnmountRequired = ($skippedInUseCount -gt 0)
         Errors = @($errors.ToArray())
