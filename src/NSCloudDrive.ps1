@@ -181,6 +181,10 @@ function Invoke-MemoryTrim {
 . (Join-Path $PSScriptRoot 'ui\ProviderConnectionWindow.ps1')
 
 $script:Settings = Get-NSCloudDriveSettings
+$script:UiSettingsPreviousValues = @{}
+foreach ($settingKey in $script:Settings.Keys) {
+    $script:UiSettingsPreviousValues[$settingKey] = ConvertTo-Json -InputObject $script:Settings[$settingKey] -Depth 8 -Compress
+}
 if (-not $PSBoundParameters.ContainsKey('Minimized')) {
     $Minimized = [switch]$false
 }
@@ -482,6 +486,7 @@ $script:SelectedStagedCacheLinkWorker = $null
 $script:LastSelectedStagedCacheLinkAttemptUtc = [DateTime]::MinValue
 $script:OptionsCacheCleanupWorker = $null
 $script:OptionsCacheCleanupButton = $null
+$script:OptionsCacheCleanupSummary = ''
 $script:CacheStatisticsWorker = $null
 $script:CacheStatisticsSnapshot = $null
 $script:CacheStatisticsLastCompletedUtc = [DateTime]::MinValue
@@ -1875,7 +1880,7 @@ $optStartupChk.Add_Click({
         $c = ($optStartupChk.IsChecked -eq $true)
         Set-WindowsStartupEnabled -Enable $c
         $script:Settings.AutoStartWithWindows = $c
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         $optStatusLabel.Text = if ($c) { 'Auto-start enabled at Windows login.' } else { 'Auto-start disabled.' }
         $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
     } catch {
@@ -1887,7 +1892,7 @@ $optStartupChk.Add_Click({
 $optTrayChk.Add_Click({
     try {
         $script:Settings.MinimizeToTrayOnClose = ($optTrayChk.IsChecked -eq $true)
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         $optStatusLabel.Text = if ($script:Settings.MinimizeToTrayOnClose) { 'Minimize to tray on close enabled.' } else { 'Window will exit on close.' }
         $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
     } catch {
@@ -1899,7 +1904,7 @@ $optTrayChk.Add_Click({
 $optStartMinChk.Add_Click({
     try {
         $script:Settings.StartMinimized = ($optStartMinChk.IsChecked -eq $true)
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         if (Test-WindowsStartupEnabled) {
             Set-WindowsStartupEnabled -Enable $true
         }
@@ -1914,7 +1919,7 @@ $optStartMinChk.Add_Click({
 $optExplorerChk.Add_Click({
     try {
         $script:Settings.OpenExplorerOnMount = ($optExplorerChk.IsChecked -eq $true)
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         $optStatusLabel.Text = if ($script:Settings.OpenExplorerOnMount) { 'File Explorer will open automatically when drives connect.' } else { 'File Explorer auto-open disabled.' }
         $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
     } catch {
@@ -1926,7 +1931,7 @@ $optExplorerChk.Add_Click({
 $optAutoMountChk.Add_Click({
     try {
         $script:Settings.AutoMountDrives = ($optAutoMountChk.IsChecked -eq $true)
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         $optStatusLabel.Text = if ($script:Settings.AutoMountDrives) { 'Cloud drives will mount automatically on application startup.' } else { 'Automatic mount on startup disabled.' }
         $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
     } catch {
@@ -1982,12 +1987,12 @@ if ($currResolvedTheme -eq 'PureWhite') {
 
 $rbThemePureBlack.Add_Checked({
     $script:Settings.Theme = 'PureBlack'
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     Apply-UITheme 'PureBlack'
 })
 $rbThemePureWhite.Add_Checked({
     $script:Settings.Theme = 'PureWhite'
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     Apply-UITheme 'PureWhite'
 })
 
@@ -2049,7 +2054,8 @@ $browseCacheBtn.Add_Click({
         }
         $script:CacheDirectory = $dlg.SelectedPath
         $script:Settings.CacheDirectory = $dlg.SelectedPath
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $script:OptionsCacheCleanupSummary = ''
         $cachePathLabel.Text = 'Cache Folder: ' + $script:CacheDirectory
         Update-CacheUsageDisplay
 
@@ -2096,7 +2102,7 @@ $cacheQuotaCombo.Add_SelectionChanged({
     if ($cacheQuotaCombo.SelectedItem) {
         $val = [int]($cacheQuotaCombo.SelectedItem.ToString().Replace(' GB', '').Trim())
         $script:Settings.CacheMaxGigabytes = $val
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     }
 })
 $cacheQuotaRow.Children.Add($cacheQuotaCombo) | Out-Null
@@ -2115,7 +2121,7 @@ $rbCacheKeep.Cursor = [System.Windows.Input.Cursors]::Hand
 $rbCacheKeep.IsChecked = ($script:Settings.PostTransferCachePolicy -eq 'KeepCache')
 $rbCacheKeep.Add_Checked({
     $script:Settings.PostTransferCachePolicy = 'KeepCache'
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $cacheStack.Children.Add($rbCacheKeep) | Out-Null
 
@@ -2128,7 +2134,7 @@ $rbCacheImmediate.Cursor = [System.Windows.Input.Cursors]::Hand
 $rbCacheImmediate.IsChecked = ($script:Settings.PostTransferCachePolicy -eq 'RemoveAfterVerifiedUpload')
 $rbCacheImmediate.Add_Checked({
     $script:Settings.PostTransferCachePolicy = 'RemoveAfterVerifiedUpload'
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $cacheStack.Children.Add($rbCacheImmediate) | Out-Null
 
@@ -2145,7 +2151,7 @@ $rbCacheCustom.Cursor = [System.Windows.Input.Cursors]::Hand
 $rbCacheCustom.IsChecked = ($script:Settings.PostTransferCachePolicy -eq 'CustomRetention')
 $rbCacheCustom.Add_Checked({
     $script:Settings.PostTransferCachePolicy = 'CustomRetention'
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $cacheCustomRow.Children.Add($rbCacheCustom) | Out-Null
 
@@ -2159,7 +2165,7 @@ $txtCacheCustomMin.Add_TextChanged({
     if ([int]::TryParse($txtCacheCustomMin.Text, [ref]$parsedMin) -and $parsedMin -gt 0) {
         $script:Settings.PostTransferRetentionMinutes = $parsedMin
         if ($rbCacheCustom.IsChecked -eq $true) {
-            Set-NSCloudDriveSettings $script:Settings
+            Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         }
     }
 })
@@ -2207,10 +2213,12 @@ $cleanCacheBtn.Add_Click({
         return
     }
     try {
+        $script:OptionsCacheCleanupSummary = ''
         $script:OptionsCacheCleanupWorker = Start-CacheUiOperation `
             -SourceRoot $PSScriptRoot -CacheDirectory ([string]$script:CacheDirectory) -Action Clean
         $script:OptionsCacheCleanupButton = $cleanCacheBtn
         $cleanCacheBtn.IsEnabled = $false
+        $cacheUsageLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
         $cacheUsageLabel.Text = 'Cleaning eligible cache files in the background...'
     } catch {
         $script:OptionsCacheCleanupWorker = $null
@@ -2287,12 +2295,12 @@ $optNotifyMasterChk.Margin = [System.Windows.Thickness]::new(0, 4, 0, 6)
 $optNotifyMasterChk.Cursor = [System.Windows.Input.Cursors]::Hand
 $optNotifyMasterChk.Add_Checked({
     $script:Settings.EnableNotifications = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     Update-NotificationSettingsUI
 })
 $optNotifyMasterChk.Add_Unchecked({
     $script:Settings.EnableNotifications = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     Update-NotificationSettingsUI
 })
 $notifyStack.Children.Add($optNotifyMasterChk) | Out-Null
@@ -2306,11 +2314,11 @@ $optNotifyStartChk.Margin = [System.Windows.Thickness]::new(20, 2, 0, 6)
 $optNotifyStartChk.Cursor = [System.Windows.Input.Cursors]::Hand
 $optNotifyStartChk.Add_Checked({
     $script:Settings.NotifyOnUploadStart = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $optNotifyStartChk.Add_Unchecked({
     $script:Settings.NotifyOnUploadStart = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $notifyStack.Children.Add($optNotifyStartChk) | Out-Null
 
@@ -2323,11 +2331,11 @@ $optNotifyCompleteChk.Margin = [System.Windows.Thickness]::new(20, 2, 0, 6)
 $optNotifyCompleteChk.Cursor = [System.Windows.Input.Cursors]::Hand
 $optNotifyCompleteChk.Add_Checked({
     $script:Settings.NotifyOnUploadComplete = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $optNotifyCompleteChk.Add_Unchecked({
     $script:Settings.NotifyOnUploadComplete = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $notifyStack.Children.Add($optNotifyCompleteChk) | Out-Null
 
@@ -2340,11 +2348,11 @@ $optNotifyGroupFolderChk.Margin = [System.Windows.Thickness]::new(20, 2, 0, 10)
 $optNotifyGroupFolderChk.Cursor = [System.Windows.Input.Cursors]::Hand
 $optNotifyGroupFolderChk.Add_Checked({
     $script:Settings.GroupFolderUploads = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $optNotifyGroupFolderChk.Add_Unchecked({
     $script:Settings.GroupFolderUploads = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $notifyStack.Children.Add($optNotifyGroupFolderChk) | Out-Null
 
@@ -2357,11 +2365,11 @@ $optNotifyOnlyFullFolderChk.Margin = [System.Windows.Thickness]::new(20, 2, 0, 6
 $optNotifyOnlyFullFolderChk.Cursor = [System.Windows.Input.Cursors]::Hand
 $optNotifyOnlyFullFolderChk.Add_Checked({
     $script:Settings.NotifyOnlyFullFolder = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $optNotifyOnlyFullFolderChk.Add_Unchecked({
     $script:Settings.NotifyOnlyFullFolder = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $notifyStack.Children.Add($optNotifyOnlyFullFolderChk) | Out-Null
 
@@ -2374,11 +2382,11 @@ $optNotifyBackgroundSyncChk.Margin = [System.Windows.Thickness]::new(20, 2, 0, 1
 $optNotifyBackgroundSyncChk.Cursor = [System.Windows.Input.Cursors]::Hand
 $optNotifyBackgroundSyncChk.Add_Checked({
     $script:Settings.NotifyOnBackgroundSync = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $optNotifyBackgroundSyncChk.Add_Unchecked({
     $script:Settings.NotifyOnBackgroundSync = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $notifyStack.Children.Add($optNotifyBackgroundSyncChk) | Out-Null
 
@@ -2403,7 +2411,7 @@ function New-SnoozeButton([string]$Label, [int]$Minutes) {
     $btn.Cursor = [System.Windows.Input.Cursors]::Hand
     $btn.Add_Click({
         Set-NotificationSnooze -Minutes $Minutes -Settings $script:Settings | Out-Null
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         Update-NotificationSettingsUI
     })
     return $btn
@@ -2471,7 +2479,7 @@ $rbBwUnlimited.Cursor = [System.Windows.Input.Cursors]::Hand
 $rbBwUnlimited.IsChecked = (-not $script:Settings.BandwidthPolicy -or $script:Settings.BandwidthPolicy -eq 'Unlimited')
 $rbBwUnlimited.Add_Checked({
     $script:Settings.BandwidthPolicy = 'Unlimited'
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     if (Get-Command Set-AllVirtualDrivesBandwidthLimit -ErrorAction SilentlyContinue) {
         Set-AllVirtualDrivesBandwidthLimit -Rate 'off' | Out-Null
     }
@@ -2530,7 +2538,7 @@ $applyLimitedRate = {
     if ($comboBwPreset.SelectedItem) {
         $script:Settings.BandwidthLimitPreset = $comboBwPreset.SelectedItem.ToString()
     }
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     if (Get-Command Get-EffectiveBandwidthLimitRate -ErrorAction SilentlyContinue) {
         $rate = Get-EffectiveBandwidthLimitRate $script:Settings
         if (Get-Command Set-AllVirtualDrivesBandwidthLimit -ErrorAction SilentlyContinue) {
@@ -2585,7 +2593,7 @@ $rbBwMinimal.Cursor = [System.Windows.Input.Cursors]::Hand
 $rbBwMinimal.IsChecked = ($script:Settings.BandwidthPolicy -eq 'MinimalBackground')
 $rbBwMinimal.Add_Checked({
     $script:Settings.BandwidthPolicy = 'MinimalBackground'
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     if (Get-Command Set-AllVirtualDrivesBandwidthLimit -ErrorAction SilentlyContinue) {
         Set-AllVirtualDrivesBandwidthLimit -Rate '256k' | Out-Null
     }
@@ -2602,7 +2610,7 @@ $rbBwAdaptive.Cursor = [System.Windows.Input.Cursors]::Hand
 $rbBwAdaptive.IsChecked = ($script:Settings.BandwidthPolicy -eq 'Adaptive')
 $rbBwAdaptive.Add_Checked({
     $script:Settings.BandwidthPolicy = 'Adaptive'
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     if (Get-Command Invoke-AdaptiveBandwidthCheck -ErrorAction SilentlyContinue) {
         Invoke-AdaptiveBandwidthCheck | Out-Null
     }
@@ -2629,7 +2637,7 @@ $comboSens.SelectedItem = if ($script:Settings.AdaptiveSensitivity) { $script:Se
 $comboSens.Add_SelectionChanged({
     if ($comboSens.SelectedItem) {
         $script:Settings.AdaptiveSensitivity = $comboSens.SelectedItem.ToString()
-        Set-NSCloudDriveSettings $script:Settings
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     }
 })
 $bwSensRow.Children.Add($comboSens) | Out-Null
@@ -2643,11 +2651,11 @@ $chkBwGaming.Margin = [System.Windows.Thickness]::new(0, 4, 0, 8)
 $chkBwGaming.Cursor = [System.Windows.Input.Cursors]::Hand
 $chkBwGaming.Add_Checked({
     $script:Settings.DetectGamingTraffic = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $chkBwGaming.Add_Unchecked({
     $script:Settings.DetectGamingTraffic = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $bwStack.Children.Add($chkBwGaming) | Out-Null
 
@@ -2660,11 +2668,11 @@ $chkUploadMinimized.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
 $chkUploadMinimized.Cursor = [System.Windows.Input.Cursors]::Hand
 $chkUploadMinimized.Add_Checked({
     $script:Settings.ContinueUploadingWhileMinimized = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $chkUploadMinimized.Add_Unchecked({
     $script:Settings.ContinueUploadingWhileMinimized = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $bwStack.Children.Add($chkUploadMinimized) | Out-Null
 
@@ -2676,11 +2684,11 @@ $chkRespectTray.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
 $chkRespectTray.Cursor = [System.Windows.Input.Cursors]::Hand
 $chkRespectTray.Add_Checked({
     $script:Settings.RespectLimitsInTray = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $chkRespectTray.Add_Unchecked({
     $script:Settings.RespectLimitsInTray = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $bwStack.Children.Add($chkRespectTray) | Out-Null
 
@@ -2692,11 +2700,11 @@ $chkKeepTransfers.Margin = [System.Windows.Thickness]::new(0, 2, 0, 8)
 $chkKeepTransfers.Cursor = [System.Windows.Input.Cursors]::Hand
 $chkKeepTransfers.Add_Checked({
     $script:Settings.KeepTransfersAliveInTray = $true
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $chkKeepTransfers.Add_Unchecked({
     $script:Settings.KeepTransfersAliveInTray = $false
-    Set-NSCloudDriveSettings $script:Settings
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 })
 $bwStack.Children.Add($chkKeepTransfers) | Out-Null
 
@@ -4669,6 +4677,7 @@ function Show-CacheInspectorModal([System.Windows.Window]$Owner = $null) {
 
     $statusLabel = New-Label "Cache Directory: $($script:CacheDirectory)" 11 $p.TextSecondary
     $statusLabel.VerticalAlignment = 'Center'
+    $statusLabel.Margin = [System.Windows.Thickness]::new(0, 0, 12, 0)
     [System.Windows.Controls.Grid]::SetColumn($statusLabel, 0)
     $bottomGrid.Children.Add($statusLabel) | Out-Null
 
@@ -5022,6 +5031,7 @@ function Show-CacheInspectorModal([System.Windows.Window]$Owner = $null) {
                         }
                         $evictBtn.IsEnabled = $false
                         $cacheInspectorScanState.EvictionButton = $evictBtn
+                        $cacheInspectorScanState.LastCleanupSummary = ''
                         $statusLabel.Text = 'Removing the selected cache file in the background...'
                         try {
                             $cacheInspectorScanState.EvictionWorker = Start-CacheUiOperation `
@@ -5055,6 +5065,7 @@ function Show-CacheInspectorModal([System.Windows.Window]$Owner = $null) {
         ClearWorker = $null
         ClearButton = $null
         RefreshPending = $false
+        LastCleanupSummary = ''
     }
     $applyCacheInspectorData = {
         param([object[]]$files)
@@ -5097,7 +5108,12 @@ function Show-CacheInspectorModal([System.Windows.Window]$Owner = $null) {
             } catch { }
 
             $driveInfoText = if ($driveLetter) { " " + [string][char]0x2022 + " Drive ${driveLetter}: Free Space: $freeGb GB" } else { "" }
-            $statusLabel.Text = "Target: $($script:CacheDirectory)$driveInfoText"
+            $targetSummary = "Target: $($script:CacheDirectory)$driveInfoText"
+            $statusLabel.Text = if ($cacheInspectorScanState.LastCleanupSummary) {
+                "$($cacheInspectorScanState.LastCleanupSummary) | $targetSummary"
+            } else {
+                $targetSummary
+            }
 
             & $renderRows $filterBox.Text
         } catch {
@@ -5193,14 +5209,13 @@ function Show-CacheInspectorModal([System.Windows.Window]$Owner = $null) {
             $result = Complete-CacheUiOperation -Worker $worker
             if (-not $cacheInspectorScanState.Closed) {
                 if ([bool](Get-SafeProperty $result 'Success' $false)) {
-                    $cleanedBytes = [int64](Get-SafeProperty $result 'CleanedBytes' 0L)
-                    $cleanedFiles = [int](Get-SafeProperty $result 'CleanedFiles' 0)
-                    $skippedInUse = [int](Get-SafeProperty $result 'SkippedInUseCount' 0)
-                    $skippedStaged = [int](Get-SafeProperty $result 'SkippedStagedCount' 0)
-                    $statusLabel.Text = "Cleaned $([Math]::Round(($cleanedBytes / 1MB), 1)) MB ($cleanedFiles files). $skippedInUse in-use and $skippedStaged active, dirty, or unverified VFS files were preserved."
+                    $cleanupSummary = Format-CacheCleanupSummary -Result $result
+                    $cacheInspectorScanState.LastCleanupSummary = $cleanupSummary
+                    $statusLabel.Text = $cleanupSummary
                     $cacheInspectorScanState.RefreshPending = $true
                     Update-CacheUsageDisplay -Refresh
                 } else {
+                    $cacheInspectorScanState.LastCleanupSummary = ''
                     $statusLabel.Text = 'Cache cleanup could not finish safely. Refresh to inspect the current cache.'
                 }
             }
@@ -5237,6 +5252,7 @@ function Show-CacheInspectorModal([System.Windows.Window]$Owner = $null) {
     })
 
     $refreshBtn.Add_Click({
+        $cacheInspectorScanState.LastCleanupSummary = ''
         & $loadData
     })
 
@@ -5266,6 +5282,7 @@ function Show-CacheInspectorModal([System.Windows.Window]$Owner = $null) {
             }
             $cleanAllBtn.IsEnabled = $false
             $cacheInspectorScanState.ClearButton = $cleanAllBtn
+            $cacheInspectorScanState.LastCleanupSummary = ''
             $statusLabel.Text = 'Cleaning eligible cache files in the background...'
             try {
                 $cacheInspectorScanState.ClearWorker = Start-CacheUiOperation `
@@ -6545,7 +6562,12 @@ function Update-CacheUsageDisplay {
         $mbInUse = [Math]::Round($stats.InUseBytes / 1MB, 1)
         $gbFree = [Math]::Round($stats.DriveFreeBytes / 1GB, 1)
         $osNotice = if ($stats.IsSystemDrive) { ' (OS Drive Warning)' } else { '' }
-        $cacheUsageLabel.Text = "Total: $mbTotal MB ($($stats.TotalFileCount) files) | In use: $mbInUse MB ($($stats.InUseCount) locked) | Free on $($stats.DriveLetter): $gbFree GB$osNotice"
+        $statsText = "Total: $mbTotal MB ($($stats.TotalFileCount) files) | In use: $mbInUse MB ($($stats.InUseCount) locked) | Free on $($stats.DriveLetter): $gbFree GB$osNotice"
+        $cacheUsageLabel.Text = if ($script:OptionsCacheCleanupSummary) {
+            "$($script:OptionsCacheCleanupSummary)`n$statsText"
+        } else {
+            $statsText
+        }
         $cacheUsageLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
     } catch { }
 }
@@ -6986,7 +7008,7 @@ function Complete-AvailableDriveDisconnectWorkers {
                     throw 'The saved account could not be removed after its drive disconnected.'
                 }
                 Remove-CloudProviderSession -ProviderId $request.ProviderId -AccountId $request.AccountId
-                Remove-Item -LiteralPath (Join-Path $request.CacheDirectory $request.AccountId) -Recurse -Force -ErrorAction SilentlyContinue
+                # Cache eviction verifies staged data and mount ownership.
                 if ($request.ProviderId -eq 'terabox') {
                     Remove-Item -LiteralPath (Get-TeraBoxBridgeHomeDirectory -AccountId $request.AccountId) -Recurse -Force -ErrorAction SilentlyContinue
                 }
@@ -8348,7 +8370,7 @@ function Update-AllUIState {
             $list[$newIdx] = $list[$idx]
             $list[$idx] = $temp
             $script:Settings.CardDisplayOrder = @($list.ToArray())
-            Set-NSCloudDriveSettings $script:Settings
+            Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
             $script:AccountCardsSignature = ''
             Update-AllUIState
         }
@@ -8379,7 +8401,7 @@ function Update-AllUIState {
         $list.Insert($insertIdx, $DraggedAccId)
         $script:Settings.CardDisplayOrder = @($list.ToArray())
         try {
-            Set-NSCloudDriveSettings $script:Settings
+            Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         } catch {
             Write-NSCloudLog -Severity 'Error' -Operation 'card-reorder' -Message "Failed to persist card display order: $($_.Exception.Message)"
             return
@@ -8923,8 +8945,22 @@ function Update-AllUIState {
                 $state = if ($script:AccountMountStates.ContainsKey([string]$selectedAccount.Id)) { $script:AccountMountStates[[string]$selectedAccount.Id] } else { $null }
                 if ($state -and $state.State -in @('Mounting', 'Disconnecting')) { return }
                 $selectedStatus = Get-CachedUiDriveStatus -ProviderId ([string]$selectedAccount.ProviderId) -AccountId ([string]$selectedAccount.Id) -DriveLetter ([string]$selectedAccount.DriveLetter)
+                try {
+                    Set-CloudAccountMountRequested -AccountId ([string]$selectedAccount.Id) -Requested:(-not $selectedStatus.IsMounted)
+                } catch {
+                    [System.Windows.MessageBox]::Show('The connection preference could not be saved.', 'NS Cloud Drive') | Out-Null
+                    return
+                }
                 if ($selectedStatus.IsMounted) {
-                    [void](Start-ScopedDriveDisconnect -ProviderId ([string]$selectedAccount.ProviderId) -AccountId ([string]$selectedAccount.Id) -DriveLetter ([string]$selectedAccount.DriveLetter))
+                    $started = Start-ScopedDriveDisconnect -ProviderId ([string]$selectedAccount.ProviderId) -AccountId ([string]$selectedAccount.Id) -DriveLetter ([string]$selectedAccount.DriveLetter)
+                    if (-not $started) {
+                        try {
+                            Set-CloudAccountMountRequested -AccountId ([string]$selectedAccount.Id) -Requested:([bool]$selectedAccount.MountRequested)
+                        } catch {
+                            [System.Windows.MessageBox]::Show('The previous connection preference could not be restored.', 'NS Cloud Drive') | Out-Null
+                        }
+                        return
+                    }
                 } else {
                     $null = $script:ManualMountRequests.Add([string]$selectedAccount.Id)
                     Invoke-AutoReconnectWatchdog -AccountId ([string]$selectedAccount.Id)
@@ -9744,7 +9780,7 @@ function Invoke-AutoReconnectWatchdog {
                 [pscustomobject]@{ WorkerKey = '__terabox_primary__'; Id = ''; ProviderId = 'terabox'; DriveLetter = $script:TeraBoxLetter; DisplayName = 'TeraBox'; AutoMount = $true; ReadOnly = $false; CacheDirectory = ''; CacheMaxGigabytes = 0 }
             )
         } else {
-            @($accounts | Where-Object { $_.AutoMount } | ForEach-Object {
+            @($accounts | Where-Object { $_.AutoMount -and $_.MountRequested } | ForEach-Object {
                 [pscustomobject]@{
                     WorkerKey = [string]$_.Id
                     Id = [string]$_.Id
@@ -10002,7 +10038,7 @@ function Invoke-StartupAutoMount {
 
         if ($accounts.Count -gt 0) {
             foreach ($initAcc in $accounts) {
-                if ($initAcc.AutoMount) {
+                if ($initAcc.AutoMount -and $initAcc.MountRequested) {
                     $progress.AccountStages[[string]$initAcc.Id] = [hashtable]::Synchronized(@{
                         State = 'Queued'
                         Stage = 'Queued'
@@ -10013,7 +10049,7 @@ function Invoke-StartupAutoMount {
                 }
             }
             foreach ($account in $accounts) {
-                if (-not $account.AutoMount) { continue }
+                if (-not ($account.AutoMount -and $account.MountRequested)) { continue }
                 try {
                     $accountCacheDirectory = if ($account.CacheDirectory) { [string]$account.CacheDirectory } else { $cacheDirectory }
                     $accountCacheMaxGigabytes = if ([int]$account.CacheMaxGigabytes -gt 0) { [int]$account.CacheMaxGigabytes } else { [int]$settings.CacheMaxGigabytes }
@@ -10116,6 +10152,25 @@ function Invoke-StartupAutoMount {
                             Error = $null
                         })
                         $results.Add([pscustomobject]@{ AccountId = $account.Id; State = 'Mounted'; Error = $null; DriveLetter = [string]$account.DriveLetter })
+                    } elseif ($account.ProviderId -in @('vps', 'proton', 'mega', 's3')) {
+                        Set-StartupRestoreProgress -Progress $progress -Stage 'Connecting saved account' -ProviderId ([string]$account.ProviderId) -DriveLetter ([string]$account.DriveLetter) -AccountId ([string]$account.Id)
+                        $check = Test-CloudProviderBackendSession -ProviderId $account.ProviderId -AccountId $account.Id -Force
+                        if (-not $check.IsValid) {
+                            $message = Format-SanitizedDiagnosticMessage ([string]$check.Error)
+                            $progress.AccountStages[[string]$account.Id].State = 'AuthRequired'
+                            $progress.AccountStages[[string]$account.Id].Stage = 'Connection check failed'
+                            $progress.AccountStages[[string]$account.Id].Error = $message
+                            $results.Add([pscustomobject]@{ AccountId = $account.Id; State = 'AuthRequired'; Error = $message; DriveLetter = [string]$account.DriveLetter })
+                            continue
+                        }
+                        $environment = Get-CloudProviderRcloneEnvironment -ProviderId $account.ProviderId -AccountId $account.Id -RemoteName $account.ProviderId
+                        $mount = Start-VirtualDriveMount -RemoteName $account.ProviderId -ProviderId $account.ProviderId -AccountId $account.Id `
+                            -DriveLetter $account.DriveLetter -VolumeLabel $account.DisplayName -CacheDirectory $accountCacheDirectory `
+                            -CacheMaxGigabytes $accountCacheMaxGigabytes -EnvironmentVariables $environment -ReadOnly:$([bool]$account.ReadOnly)
+                        $mountState = if ($mount.FilesystemVerified) { 'Mounted' } else { 'FilesystemUnverified' }
+                        $progress.AccountStages[[string]$account.Id].State = $mountState
+                        $progress.AccountStages[[string]$account.Id].Stage = if ($mount.FilesystemVerified) { 'Connected' } else { 'Filesystem check incomplete' }
+                        $results.Add([pscustomobject]@{ AccountId = $account.Id; State = $mountState; Error = $null; DriveLetter = [string]$account.DriveLetter })
                     }
                 } catch {
                     $restoreError = Format-SanitizedDiagnosticMessage ([string]$_.Exception.Message)
@@ -10397,6 +10452,49 @@ function Format-LocalByteSize([int64]$Bytes) {
     if ($Bytes -ge 1MB) { return "$([Math]::Round($Bytes / 1MB, 1)) MB" }
     if ($Bytes -ge 1KB) { return "$([Math]::Round($Bytes / 1KB, 1)) KB" }
     return "$Bytes B"
+}
+
+function Format-CacheCleanupSummary {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][object]$Result)
+
+    $cleanedBytes = [int64](Get-SafeProperty $Result 'CleanedBytes' 0L)
+    $cleanedFiles = [int](Get-SafeProperty $Result 'CleanedFiles' 0)
+    $skippedInUse = [int](Get-SafeProperty $Result 'SkippedInUseCount' 0)
+    $skippedInUseBytes = [int64](Get-SafeProperty $Result 'SkippedInUseBytes' 0L)
+    $skippedStaged = [int](Get-SafeProperty $Result 'SkippedStagedCount' 0)
+    $skippedStagedBytes = [int64](Get-SafeProperty $Result 'SkippedStagedBytes' 0L)
+    $skippedDetachedDirty = [int](Get-SafeProperty $Result 'SkippedDetachedDirtyCount' 0)
+    $skippedDetachedDirtyBytes = [int64](Get-SafeProperty $Result 'SkippedDetachedDirtyBytes' 0L)
+    $skippedMountOwned = [int](Get-SafeProperty $Result 'SkippedMountOwnedCount' 0)
+    $skippedMountOwnedBytes = [int64](Get-SafeProperty $Result 'SkippedMountOwnedBytes' 0L)
+    $otherProtected = [Math]::Max(0, ($skippedStaged - ($skippedDetachedDirty + $skippedMountOwned)))
+    $otherProtectedBytes = [Math]::Max(0L, ($skippedStagedBytes - ($skippedDetachedDirtyBytes + $skippedMountOwnedBytes)))
+
+    $preservedParts = [System.Collections.Generic.List[string]]::new()
+    if ($skippedInUse -gt 0) {
+        $preservedParts.Add("$skippedInUse in-use ($(Format-LocalByteSize $skippedInUseBytes))")
+    }
+    if ($skippedDetachedDirty -gt 0) {
+        $preservedParts.Add("$skippedDetachedDirty detached VFS dirty/unknown ($(Format-LocalByteSize $skippedDetachedDirtyBytes))")
+    }
+    if ($skippedMountOwned -gt 0) {
+        $preservedParts.Add("$skippedMountOwned mount-owned or ownership-unverified VFS ($(Format-LocalByteSize $skippedMountOwnedBytes))")
+    }
+    if ($otherProtected -gt 0) {
+        $preservedParts.Add("$otherProtected other protected ($(Format-LocalByteSize $otherProtectedBytes))")
+    }
+
+    $summary = "Cleaned $(Format-LocalByteSize $cleanedBytes) ($cleanedFiles file(s))."
+    if ($preservedParts.Count -gt 0) {
+        $summary += " Preserved: $($preservedParts -join '; ')."
+    } else {
+        $summary += ' Preserved: 0 files.'
+    }
+    if ($skippedDetachedDirty -gt 0) {
+        $summary += ' An empty current transfer queue does not prove detached uploads finished.'
+    }
+    return $summary
 }
 
 function Update-LiveTransferActivity {
@@ -11321,13 +11419,12 @@ $timer.Add_Tick({
         try {
             $cleanupResult = Complete-CacheUiOperation -Worker $cleanupWorker
             if ([bool](Get-SafeProperty $cleanupResult 'Success' $false)) {
-                $cleanedBytes = [int64](Get-SafeProperty $cleanupResult 'CleanedBytes' 0L)
-                $cleanedFiles = [int](Get-SafeProperty $cleanupResult 'CleanedFiles' 0)
-                $skippedInUse = [int](Get-SafeProperty $cleanupResult 'SkippedInUseCount' 0)
-                $skippedStaged = [int](Get-SafeProperty $cleanupResult 'SkippedStagedCount' 0)
+                $cleanupSummary = Format-CacheCleanupSummary -Result $cleanupResult
+                $script:OptionsCacheCleanupSummary = $cleanupSummary
                 Update-CacheUsageDisplay -Refresh
-                $cacheUsageLabel.Text = "Cleaned $([Math]::Round(($cleanedBytes / 1MB), 1)) MB ($cleanedFiles files). $skippedInUse in-use and $skippedStaged active, dirty, or unverified VFS files were preserved."
+                $cacheUsageLabel.Text = $cleanupSummary
             } else {
+                $script:OptionsCacheCleanupSummary = ''
                 $cacheUsageLabel.Text = 'Cache cleanup could not finish safely; refresh cache status to retry.'
             }
         } catch {
