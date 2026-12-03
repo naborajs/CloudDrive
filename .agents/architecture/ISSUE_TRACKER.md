@@ -66,3 +66,7 @@ This register tracks all reported defects, investigations, verified fixes, and o
 | **MAINT-08** | `CloudDeduplicationService.ps1` | Pre-transfer delta classification, format discrimination (PNG vs JPG), exact byte size matching, and restart-durable ledger persistence | **HIGH** | **COMPLETED** | `orchestra-coder-a`, `orchestra-reviewer`, `orchestra-tester` |
 | **MAINT-09** | `scripts/Package-Release.ps1` / `src/cli/nsclouddrive.ps1` | Unified release packaging (Windows x64 zip & Linux x64 tar.gz) and headless CLI for Ubuntu VPS | **HIGH** | **COMPLETED** (Windows zip 2.21 MB, Linux tar.gz 1.67 MB, with SHA-256) | `orchestra-boss`, `orchestra-tester` |
 | **MAINT-10** | Linux PowerShell CI | Run Linux-native PowerShell E2E and cross-platform suites in a Linux runtime and qualify supported distributions. | **HIGH** | **IN PROGRESS** (Ubuntu WSL PowerShell 7.7/rclone 1.76 same-provider E2E, transfer direction, restart deduplication, and dashboard tests passed using a temporary verified runtime; persistent Linux CI and install/GUI matrix across distributions remain pending) | `ns-tester` |
+
+- December 3, 2026 — Detached Google Drive write cache. Clean Cache reports protected historical writes and preserves rclone-managed directories. Exact cloud verification is required before reclaiming dirty historical copies.
+
+- Desktop account restore — apply preference changes to current settings, persist connection intent and restore saved accounts through the provider contract. Verify current credentials and filesystem availability for each account.
