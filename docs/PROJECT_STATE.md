@@ -1,59 +1,63 @@
 # NS Cloud Drive — Project Technical State & Architectural Map
 
-**Last Updated:** 2026-11-12  
-**Version:** 2.0.0  
-**Repository Root:** `C:\Users\Naboraj_sarkar\Documents\Codex\CloudDrive`  
-**Current Git Branch:** `main` (Synchronized with `origin/main`)  
-**Application Entry Point:** `NSCloudDrive.exe` (v2.0.0.0) -> `src/launcher/Program.cs` -> `src/NSCloudDrive.ps1`  
-**Author / Developer:** NABORAJ SARKAR  
+- **Last Updated:** 2026-12-04
+- **Upcoming Release:** `v1.1` (Only published release remains [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/latest))
+- **Repository Root:** `C:\Users\Naboraj_sarkar\Documents\Codex\CloudDrive`
+- **Current Git Branch:** `main`
+- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `1.1.0.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
+- **Author / Developer:** NABORAJ SARKAR
 
 ---
 
-## 1. Executive Summary & Current Operational State
+## 1. Executive Summary & Upcoming v1.1 Operational State
 
-NS Cloud Drive is a high-performance Windows desktop application that mounts remote cloud storage providers and remote servers as native Windows virtual drives (`G:`, `T:`, `V:`, `P:`, etc.) in Windows File Explorer via WinFsp and rclone VFS.
+NS Cloud Drive mounts remote cloud storage providers and remote servers as native Windows virtual drives (`G:`, `T:`, `V:`, `P:`, `M:`, `S:`) via WinFsp and rclone VFS, and as directory mounts (`~/CloudDrives/<account>`) via a headless `pwsh` CLI + FUSE 3 on Linux.
 
-### Version 2.0 Operational Pillars:
-1. **Multi-Provider Cloud Ecosystem**:
-   - **Google Drive (`gdrive`)**: Native OAuth PKCE authorization, loopback listener, per-account token encryption, API quota inspection.
-   - **TeraBox (`terabox`)**: Direct web-session token authorization, local CPX WebDAV bridge, bounded concurrency ceiling (2 workers max).
+### Upcoming v1.1 Operational Pillars:
+1. **6 Startup Provider Paths & Multi-Provider Ecosystem (`src/providers/ProviderContract.ps1`)**:
+   - **Google Drive (`gdrive`)**: Native OAuth PKCE authorization, loopback listener, per-account DPAPI token encryption, API quota inspection.
+   - **TeraBox (`terabox`)**: Direct web-session token authorization, local CPX WebDAV bridge (`cpx.exe`) on Windows or direct rclone TeraBox environment on Linux, bounded concurrency ceiling (2 workers max).
    - **Linux VPS / Remote Server (`vps`)**: Direct SSH/SFTP filesystem mount (`V:\`), PEM/OpenSSH private key and password authentication, DPAPI key storage.
-   - **Proton Drive (`proton`)**: Zero-knowledge end-to-end encrypted storage via SRP (Secure Remote Password) authentication, TOTP 2FA, and dual-password mailbox security.
+   - **Proton Drive (`proton`)**: Zero-knowledge end-to-end encrypted storage via SRP authentication, TOTP 2FA, and dual-password mailbox security.
    - **MEGA (`mega`)**: 20 GB free end-to-end encrypted cloud storage via rclone native MEGA backend, DPAPI credential security (`M:\`).
-   - **S3 / Metal Object Storage (`s3`)**: High-performance object storage buckets (AWS S3, Cloudflare R2, MinIO, Wasabi, Metal) with customizable endpoints (`S:\`).
-2. **Autonomous AI Agent File Transfer System**:
-   - **Bridge Service (`src/services/AgentTransferBridge.ps1`)**: High-throughput bidirectional streaming between local device and remote Linux VPS where AI agents run.
-   - **Stream Compression**: Pre-transfer on-the-fly streaming compression (`-Compress` / `--sftp-compress`) for maximum throughput.
-   - **Reverse Webhook Server (`src/services/AgentWebhookServer.ps1`)**: Local HTTP listener on port 5998 enabling remote VPS agents to trigger native Windows desktop toast alerts.
-   - **Automated Sync Pairs & Watchers (`src/services/SyncPairManager.ps1`)**: Continuous folder synchronization with debounced `FileSystemWatcher` triggers.
-   - **Autonomous CLI (`scripts/Invoke-AgentTransfer.ps1`, `scripts/Invoke-SyncPair.ps1`)**: Headless tools for agents to Push, Pull, List, and Sync files with multi-stream acceleration.
-3. **Intelligent Cloud Deduplication & Delta Classifier (`src/services/CloudDeduplicationService.ps1`)**:
-   - Rapid pre-transfer verification preventing re-uploading files already present in the cloud with identical size and format.
-   - Accurately discriminates format differences (e.g. PNG vs JPG) and size mismatches to ensure altered files are always re-sent.
-   - Fast inventory mapping utilizing local VFS mount fast-path or single recursive rclone lsjson batch queries.
-   - Durable cloud deduplication ledger (`%LOCALAPPDATA%\NSCloudDrive\cache\cloud-dedup-ledger.json`) persisting across device restarts.
-4. **Resilient Transfer Queue & Cloud Transfer Engine (`src/services/CloudTransferManager.ps1`)**: Durable JSON queue (`transfer-jobs.json`), streaming directory ingestion, bounded concurrency, worker lease watchdogs, exponential retry backoff, and remote cloud verification.
-5. **Adaptive Bandwidth & Cache Management (`src/services/AdaptiveBandwidthManager.ps1`, `src/services/CacheManager.ps1`)**: Inactivity-based TTL eviction, in-use and dirty file lock protection, and user-configurable bandwidth throttling.
-6. **Native C# Launcher (`src/launcher/Program.cs`)**: Single-instance mutex enforcement, STA runspace hosting, PerMonitorV2 High-DPI scaling, minimize-to-tray lifecycle, and memory working set trimming.
-7. **Automated Verification Harness**: 50 automated test suites spanning unit, provider contract, security, cache reconciliation, deduplication, and STA interactive UI button tests (**50 Passed, 0 Failed**).
+   - **S3 / Metal Object Storage (`s3`)**: Object storage buckets (AWS S3, Cloudflare R2, MinIO, Wasabi, Metal) with customizable endpoints (`S:\`).
+   - **Unified Startup & Reconnect Coverage**: Both `Invoke-StartupAutoMount` and `Invoke-AutoReconnectWatchdog` in `src/NSCloudDrive.ps1` evaluate all 6 provider paths (`gdrive`, `terabox`, and the unified provider-contract path for `vps`, `proton`, `mega`, `s3`) inside background runspaces that dot-source `VirtualDriveManager.ps1` (which loads `ProviderContract.ps1` and all external providers). Legacy account-less fallback remains limited to `gdrive` and `terabox`.
+2. **Persisted Connection Intent (`MountRequested`) & Transaction-Safe Settings (`src/services/SettingsManager.ps1`)**:
+   - Each saved account separates `AutoMount` (startup preference) from `MountRequested` (explicit connection intent, persisted via `Set-CloudAccountMountRequested` inside `Invoke-NSCloudDriveSettingsTransaction`).
+   - Clicking **Disconnect** persists `MountRequested = $false` (rolling back if disconnect fails to start); clicking **Connect** persists `MountRequested = $true`. Startup auto-mount and reconnect check `$account.AutoMount -and $account.MountRequested` so intentionally disconnected drives stay disconnected across restarts.
+   - `Set-NSCloudDriveUiSettings` patches only changed preference keys against freshly loaded `settings.json` inside `Invoke-NSCloudDriveSettingsTransaction`, preventing UI preference saves from erasing newer accounts or connection intent.
+3. **Verified Cache Retention (`src/services/CacheManager.ps1`, `src/services/StagedCacheCleanupWorker.ps1`, `src/services/VirtualDriveManager.ps1`)**:
+   - Mounts use `--vfs-cache-mode writes` so ordinary browsing and previews do not fill the local VFS write cache.
+   - `PostTransferCachePolicy` defaults to `RemoveAfterVerifiedUpload` (`PostTransferCachePolicyVersion = 1`, active mount `--vfs-cache-max-age 5m`), while unversioned legacy `KeepCache` preferences are preserved. `KeepCache` retains up to `45m`, and `CustomRetention` accepts `PostTransferRetentionMinutes` (`1`–`43200`).
+   - `StagedCacheCleanupWorker` / `Invoke-ConfirmedStagedVfsSourceCleanup` deletes only explicitly linked staged payloads and paired `vfsMeta` sidecars after remote upload confirmation, verifying account namespace, live mount ownership, reparse-point safety, file size, UTC modification time, SHA-256 content + metadata fingerprints, and exclusive file handles (`Remove-SafeCacheFileEntry`).
+4. **Detached Dirty Cache Review (`src/services/CacheManager.ps1`, `src/NSCloudDrive.ps1`)**:
+   - Dirty or unverified VFS files (`Dirty: true` or missing/malformed `vfsMeta`) outside any active mount cache root are preserved as **review-only** (never auto-uploaded without an explicit user selection and never bulk-deleted).
+   - `Invoke-SafeCacheCleanup` tracks them separately (`SkippedDetachedDirtyCount` / `SkippedDetachedDirtyBytes`) from mount-owned entries (`SkippedMountOwnedCount`), and `Format-CacheCleanupSummary` notes that an empty current transfer queue does not prove detached uploads finished.
+   - `Get-DetailedCacheFileList` (Cache Inspector) marks them `Upload state unknown or pending` (`IsEvictable = $false`); re-dropping/re-selecting the original source files lets `Start-SelectedStagedCacheLinkWorker` and `Test-RemoteCloudFileDeduplication` verify or resume them safely.
+5. **Autonomous AI Agent File Transfer System & Cloud Deduplication**:
+   - **Bridge & CLI Tools**: `src/services/AgentTransferBridge.ps1`, `src/services/AgentWebhookServer.ps1` (HTTP port 5998), `src/services/SyncPairManager.ps1`, `scripts/Invoke-AgentTransfer.ps1`, `scripts/Invoke-SyncPair.ps1`.
+   - **Cloud Deduplication & Durable Queue (`CloudDeduplicationService.ps1`, `CloudTransferManager.ps1`)**: Exact path/format/byte-size verification against remote inventories, `cloud-dedup-ledger.json`, and durable `transfer-jobs.json` queue with lease watchdogs and retry backoff.
+6. **Windows Desktop vs. Linux CLI / Web UI Scope**:
+   - **Windows Desktop**: Native C# launcher (`NSCloudDrive.exe`), PowerShell 5.1 WPF GUI (`src/NSCloudDrive.ps1`), WinFsp 2.0+ NTFS drives, DPAPI + user/SYSTEM NTFS ACLs, and `cpx.exe` TeraBox bridge.
+   - **Linux & Cross-Platform CLI (`src/cli/nsclouddrive.ps1`, `scripts/nsclouddrive`)**: Headless `pwsh` CLI (`app`/`gui`, `login`, `status`, `accounts`, `mount`, `unmount`, `transfer`, `cloud-copy`, `queue`, `clear-queue`, `recover`, `ui`, `daemon`), FUSE 3 directory mounts (`~/CloudDrives/<account>`), XDG paths (`~/.config/nsclouddrive`, `~/.local/share/nsclouddrive`, `~/CloudCache`), POSIX `chmod 600`/`700`, direct rclone TeraBox remote, `systemd` user units, and optional Python Web UI (`src/web/app.py` on `127.0.0.1:8899`) + Chromium CDP login (`src/web/cdp_interceptor.py`).
+7. **Automated Verification Harness & Scope Limits**:
+   - `tests/Run-AllTests.ps1` registers **54** Windows PowerShell 5.1 regression scripts (run in `.github/workflows/ci.yml` alongside AST syntax and secret scans). Additional standalone Linux, Python (`tests/test_linux_web_dashboard.py`), and E2E scripts reside in `tests/`.
+   - Suites primarily use isolated sandboxes, mocks, or `:local:` rclone remotes; authenticated live uploads across Proton/MEGA/S3, physical reboots, and a multi-distro Linux install matrix are not certified by automated tests alone.
 
 ---
 
 ## 2. Repository & Working Environment Inspection
 
 ### 2.1 Git Status & Architecture Summary
-- **Branch:** `main` (synchronized with `origin/main`).
-- **Installed Providers:** `gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`.
-- **Packaging:** `scripts/Package-Release.ps1` builds `dist/NSCloudDrive-v2.0.0-Windows-x64.zip` (2.12 MB, SHA-256 verified).
-- **Automated Tests:** 50 automated test suites in `tests/` passing with exit code 0.
+- **Branch:** `main`
+- **Registered Providers (`Get-RegisteredCloudProviders`):** `gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`.
+- **Published Release vs. Upcoming Build:** The only published GitHub Release is `v1.0.0` ([`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)); `v1.1` is upcoming on `main`.
+- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'1.1'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 1.1`), producing `dist/NSCloudDrive-v1.1-Windows-x64.zip` and `dist/NSCloudDrive-v1.1-Linux-x64.tar.gz` with `.sha256` checksums.
+- **Automated Tests:** 54 scripts registered in `tests/Run-AllTests.ps1` (run by `.github/workflows/ci.yml` on Windows); additional standalone cross-platform, Python, and E2E scripts live in `tests/`.
 
 ### 2.2 System & Runtime Dependencies
-- **PowerShell Version:** 5.1 (Desktop Edition) running under `Set-StrictMode -Version Latest`.
-- **Operating System:** Windows 10/11 x64.
-- **Virtual Filesystem Driver:** WinFsp (Windows File System Proxy) 2.0+.
-- **FUSE Engine:** Rclone v1.65+ (located in `%LOCALAPPDATA%\NSCloudDrive\tools\rclone\rclone.exe` or PATH).
-- **Embedded Browser:** WebView2 Runtime (Microsoft.Web.WebView2.Core / Wpf).
-- **Security:** Windows DPAPI (`System.Security.Cryptography.ProtectedData`) with current user + SYSTEM ACLs for OAuth tokens, SSH keys, and session secrets.
+- **Windows Desktop:** Windows 10/11 x64, Windows PowerShell 5.1 (`Set-StrictMode -Version Latest`), .NET Framework 4.8, externally installed WinFsp 2.0+, separately sourced Rclone (`RCLONE_EXE_PATH`, `%LOCALAPPDATA%\NSCloudDrive\tools\rclone\rclone.exe`, or `PATH`), separately sourced compatible CloudPlayX `cpx.exe` for Windows TeraBox (`CPX_EXE_PATH`, `%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe`, or `PATH`), Microsoft Edge WebView2 Runtime, Windows DPAPI (`System.Security.Cryptography.ProtectedData`) with User + SYSTEM NTFS ACLs (`icacls` DACL fallback).
+- **Linux CLI & Optional Web UI:** Linux (`x86_64`, `arm64`, `arm32`), PowerShell Core (`pwsh`), `rclone`, `fuse3` (`fusermount3` / `/dev/fuse`), POSIX `chmod 600` / `700` permissions under XDG roots; `python3` (`src/web/app.py`) and Chromium-based browser (`src/web/cdp_interceptor.py`) for optional Web UI / automated TeraBox browser login.
 
 ---
 
@@ -64,9 +68,9 @@ NS Cloud Drive is a high-performance Windows desktop application that mounts rem
          |                                         |                                     |
          v (File Write)                            v (Invoke-AgentTransfer.ps1)           v (Batch Ingest)
 +------------------------+                +-------------------------------+      +--------------------------------+
-| WinFsp / rclone Mount  |                | AgentTransferBridge.ps1       |      | CloudTransferManager Queue     |
-| (--vfs-cache-mode full)|                | (Multi-Stream SFTP 256k / 64M)|      | (Add-CloudTransferFolderBatch) |
-+-----------+------------+                +---------------+---------------+      +---------------+----------------+
+| WinFsp / FUSE Mount    |                | AgentTransferBridge.ps1       |      | CloudTransferManager Queue     |
+| (--vfs-cache-mode      |                | (Multi-Stream SFTP 256k / 64M)|      | (Add-CloudTransferDroppedItems)|
+|  writes)               |                +---------------+---------------+      +---------------+----------------+
             |                                             |                                      |
             v                                             v                                      v
 +------------------------+                +-------------------------------+      +--------------------------------+
@@ -89,7 +93,7 @@ NS Cloud Drive is a high-performance Windows desktop application that mounts rem
 
 ---
 
-## 4. Requirement Verification & Gap Analysis
+## 4. Requirement Verification & Gap Analysis (Historical Pre-v1.1 Baseline — 2026-11-12)
 
 | Requirement | Current Code Status | Verification Evidence | Status |
 | :--- | :--- | :--- | :--- |
@@ -138,3 +142,19 @@ NS Cloud Drive is a high-performance Windows desktop application that mounts rem
 5. **Transfer Queue Inaction in Background UI**:
    - *Root Cause:* While `CloudTransferManager.ps1` had full durable queue logic (`Process-CloudTransferQueue`), neither the background dispatcher timer nor the application startup sequence ever called it.
    - *Remediation:* Wire `Process-CloudTransferQueue` into the background dispatcher loop and `Invoke-StartupTransferQueueRecovery` into `Start-ApplicationStartupSequence`.
+
+---
+
+## 6. Upcoming v1.1 Hardening & Open Release Qualification Scope
+
+For detailed post-`v1.0.0` engineering incident records and exact per-commit test scopes, see [INCIDENTS_AND_FIXES.md](engineering/INCIDENTS_AND_FIXES.md).
+
+- **Completed Code Hardening on `main` for `v1.1`:**
+  - Transaction-safe preference patching (`Set-NSCloudDriveUiSettings`) and persisted per-account connection intent (`MountRequested` via `Set-CloudAccountMountRequested`).
+  - All 6 provider paths wired into startup auto-mount (`Invoke-StartupAutoMount`) and auto-reconnect (`Invoke-AutoReconnectWatchdog`).
+  - Write-mode VFS mounts (`--vfs-cache-mode writes`), policy-driven cache retention (`RemoveAfterVerifiedUpload` default, legacy `KeepCache` preservation, `CustomRetention`), SHA-256 verified staged source cleanup (`StagedCacheCleanupWorker`), and separate reporting/protection for detached dirty/unknown cache entries (`SkippedDetachedDirtyCount` / `SkippedDetachedDirtyBytes`).
+  - Linux `pwsh` CLI (`src/cli/nsclouddrive.ps1`), FUSE 3 mount handling, XDG roots, `systemd` user units, and optional Python Web UI (`src/web/app.py`).
+- **Open Qualification / Release Items:**
+  - Publish GitHub release `v1.1` via `.\scripts\Package-Release.ps1 -Version 1.1` (until published, stable users remain on `v1.0.0` via [`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)).
+  - Provider-backed live verification for Proton Drive, MEGA, and S3 when real accounts are configured.
+  - Physical machine reboot verification and broader Linux desktop/distribution installation matrix testing.
