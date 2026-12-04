@@ -17,7 +17,7 @@
          - assets/, docs/, config/, README.md, LICENSE
 #>
 param(
-    [string]$Version = '1.1'
+    [string]$Version = '2.0.0'
 )
 
 Set-StrictMode -Version Latest
@@ -32,7 +32,7 @@ if ($normalizedVersion -match '[\\/:*?"<>|\s]') {
 }
 $numericCore = ($normalizedVersion -split '[-+]', 2)[0]
 if ($numericCore -notmatch '^\d+(\.\d+){0,3}$') {
-    throw "Invalid version format '$Version'. Expected numeric release prefix (e.g. 1.1 or 1.1.0)."
+    throw "Invalid version format '$Version'. Expected numeric release prefix (e.g. 2.0.0 or 2.0.0.0)."
 }
 
 function Copy-StagedDirectory {
