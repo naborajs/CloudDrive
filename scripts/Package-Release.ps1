@@ -7,6 +7,7 @@
          and standalone NSCloudDrive.exe (+ .sha256 checksum)
          - NSCloudDrive.exe (built from current src/launcher for <Version>)
          - NSCloudDrive.exe.sha256 (matching built executable)
+         - NSCloudDrive.TeraBoxBridge.exe (+ .sha256 checksum, built-in TeraBox WebDAV bridge)
          - src/, assets/, docs/, config/, lib/, README.md, LICENSE
       2. Linux VPS: NSCloudDrive-v<Version>-Linux-x64.tar.gz (+ .sha256 checksum)
          - scripts/nsclouddrive (bash launcher)
@@ -165,6 +166,13 @@ try {
     }
 
     $exeHash = Write-Sha256File -FilePath $stagedExePath -ArtifactName 'NSCloudDrive.exe' -ChecksumPath $stagedExeChecksumPath
+
+    $stagedBridgeExePath = Join-Path $winStageDir 'NSCloudDrive.TeraBoxBridge.exe'
+    $stagedBridgeChecksumPath = Join-Path $winStageDir 'NSCloudDrive.TeraBoxBridge.exe.sha256'
+    if (-not (Test-Path -LiteralPath $stagedBridgeExePath -PathType Leaf)) {
+        throw "Launcher build did not produce expected TeraBox bridge executable at $stagedBridgeExePath"
+    }
+    $null = Write-Sha256File -FilePath $stagedBridgeExePath -ArtifactName 'NSCloudDrive.TeraBoxBridge.exe' -ChecksumPath $stagedBridgeChecksumPath
 
     Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination (Join-Path $winStageDir 'README.md') -Force
     Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $winStageDir 'LICENSE') -Force
