@@ -34,6 +34,7 @@ history unless explicitly noted otherwise.
 | Linux VPS FUSE Support, Silent Background Restart Resumption, and Resumable Progression (20% -> 21%) | WinFsp flags invalid on Linux FUSE, Windows-specific LocalAppData and ACL paths, prompt notifications on restart requiring manual re-drop, and batches resetting to 0% | Implemented cross-platform XDG roots, POSIX permissions, directory FUSE mounts, headless CLI, systemd service, silent automatic restart queue resumption, and 20% -> 21% progress retention |
 | Linux (PowerShell 7.7 / Ubuntu aarch64) Runtime Bugs | Symlink path resolution in scripts/nsclouddrive, unguarded WPF Add-Type terminating on Linux, and $isLinux assignment colliding with read-only automatic variable $IsLinux | Implemented readlink -f in wrapper, guarded Windows-only Add-Type in CloudTransferManager, and renamed local variables to $onLinux across core modules |
 | Windows Startup Scope Resolution, End-to-End UI Suite & Virtual Display Compatibility | $onLinux variable evaluated before definition in VirtualDriveManager, null DispatcherSynchronizationContext in WindowRestoreHelper, FindWindow ANSI charset, and snap DRM dumb buffer failure on TightVNC | Reordered $onLinux definition, bound fallback DispatcherSynchronizationContext, added FindWindowW with CharSet.Unicode, prioritized native desktop browsers, added --disable-gpu flag, and created comprehensive 26-assertion E2E test suite |
+| Windows CI failure in `Test-TeraBoxBridgeManager.ps1` (`cpx.exe` absent) and `Run-AllTests.ps1` aborting on first failure | Source inspection confirmed `Find-CpxBinary` had no explicit override path, `Test-TeraBoxBridgeManager.ps1` required a preinstalled `cpx.exe`, and `Run-AllTests.ps1` ran in-process and called `Write-Error` under `$ErrorActionPreference = 'Stop'` | Added `-CustomPath` / `CPX_EXE_PATH` overrides to `Find-CpxBinary`, updated `Test-TeraBoxBridgeManager.ps1` to test real `Find-CpxBinary` with temporary non-executed fixtures while keeping bridge config and DPAPI checks active, and isolated `Run-AllTests.ps1` into per-test `-NoProfile` child processes without `Write-Error` aborts (CI/local test run pending) |
 
 ## 1. Merged Google cards and wrong provider icon
 
@@ -1249,3 +1250,21 @@ A read-only inventory identified matching Google Drive objects (exact path, file
 ## VPS account missing after restart
 
 Desktop preference saves rewrote the account list captured at application startup. That could erase an account added later or restore a removed account. Startup also handled only Google Drive and TeraBox. Preference saves now apply changed values to freshly loaded settings. Startup uses the provider contract for VPS, Proton Drive, MEGA, and S3. Explicit connection intent is persisted separately from each account's startup preference. Account removal leaves staged cache for guarded inspection and eviction.
+
+## Windows CI `cpx.exe` discovery failure and `Run-AllTests.ps1` early abort (2026-12-04)
+
+**Observed symptoms:**
+1. GitHub Windows CI run `47185826754` failed `tests/Test-TeraBoxBridgeManager.ps1` at `Find-CpxBinary failed to locate cpx.exe.`, which prevented the bridge configuration and DPAPI assertions in that script from running.
+2. `tests/Run-AllTests.ps1` immediately aborted on that first test failure instead of executing the remaining test scripts and reporting the full failure summary.
+
+**Root causes:**
+1. `Find-CpxBinary` in `src/services/TeraBoxBridgeManager.ps1` only probed `%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe`, hardcoded local developer paths, and `PATH`, with no explicit override parameter or environment variable; `tests/Test-TeraBoxBridgeManager.ps1` required a preinstalled `cpx.exe` on the runner.
+2. `tests/Run-AllTests.ps1` set `$ErrorActionPreference = 'Stop'` and called `Write-Error` inside its `catch` block, turning the first caught test failure into an unhandled terminating error that terminated the runner loop.
+3. `tests/Run-AllTests.ps1` also executed all test scripts via `& $script` in a single PowerShell process, sharing `Function:`, `$Global:`/`$script:` state (such as mocked functions or `New-Variable -Name IsLinux -Scope Global`), `Add-Type` definitions, working directory, `TEMP`, and `exit` handling across tests.
+
+**Fix:**
+1. Updated `Find-CpxBinary` in `src/services/TeraBoxBridgeManager.ps1` to accept an optional `[string]$CustomPath = ''` parameter and honor `$env:CPX_EXE_PATH` (both verified with `Test-Path -LiteralPath ... -PathType Leaf`, returning `$null` when an explicit override path is missing), guard empty `$env:LOCALAPPDATA`, and verify `-PathType Leaf` across lookup branches.
+2. Updated `tests/Test-TeraBoxBridgeManager.ps1` to test real `Find-CpxBinary` using temporary zero-byte placeholder `cpx.exe` fixtures (never executed) via `-CustomPath`, `$env:CPX_EXE_PATH`, and a sandboxed `$env:LOCALAPPDATA\NSCloudDrive\tools\cpx\cpx.exe` (plus negative missing-override checks), while preserving all bridge home `settings.json`, DPAPI (`CloudPlayX.v1.secret` entropy), and rclone environment assertions.
+3. Updated `tests/Run-AllTests.ps1` to record test failures without calling `Write-Error` under `$ErrorActionPreference = 'Stop'`, print a failed-tests summary before exiting `1`, run each test script by default in an independent `-NoProfile -NonInteractive` child PowerShell process anchored at the repository root with an isolated per-test `TEMP`/`TMP` directory (preserving `$env:LOCALAPPDATA`), and support optional `-Filter` and `-InProcess` parameters.
+
+**Verification:** Source edits completed and inspected; PowerShell/CI execution was not run in this headless edit-only session and remains pending local/CI verification.
