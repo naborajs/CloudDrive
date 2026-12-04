@@ -1,13 +1,14 @@
 <#
 .SYNOPSIS
-    Packages NS Cloud Drive v2.0.0 for GitHub Release distribution (Windows & Linux).
+    Packages NS Cloud Drive for GitHub Release distribution (Windows & Linux).
 .DESCRIPTION
-    Creates clean, production-ready release distributions:
-      1. Windows: NSCloudDrive-v2.0.0-Windows-x64.zip (+ SHA256 checksum)
-         - NSCloudDrive.exe (native 64-bit Windows executable launcher)
-         - NSCloudDrive.exe.sha256
+    Creates clean, production-ready release distributions in dist/:
+      1. Windows: NSCloudDrive-v<Version>-Windows-x64.zip (+ .sha256 checksum)
+         and standalone NSCloudDrive.exe (+ .sha256 checksum)
+         - NSCloudDrive.exe (built from current src/launcher for <Version>)
+         - NSCloudDrive.exe.sha256 (matching built executable)
          - src/, assets/, docs/, config/, lib/, README.md, LICENSE
-      2. Linux VPS: NSCloudDrive-v2.0.0-Linux-x64.tar.gz (+ SHA256 checksum)
+      2. Linux VPS: NSCloudDrive-v<Version>-Linux-x64.tar.gz (+ .sha256 checksum)
          - scripts/nsclouddrive (bash launcher)
          - scripts/install-linux.sh (one-click Ubuntu/Debian installer)
          - scripts/systemd/nsclouddrive.service (systemd unit file)
@@ -15,113 +16,213 @@
          - assets/, docs/, config/, README.md, LICENSE
 #>
 param(
-    [string]$Version = '2.0.0'
+    [string]$Version = '1.1'
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$normalizedVersion = $Version.Trim().TrimStart('v', 'V')
+if ([string]::IsNullOrWhiteSpace($normalizedVersion)) {
+    throw 'Version must not be empty.'
+}
+if ($normalizedVersion -match '[\\/:*?"<>|\s]') {
+    throw "Invalid version '$Version' for release artifact naming."
+}
+$numericCore = ($normalizedVersion -split '[-+]', 2)[0]
+if ($numericCore -notmatch '^\d+(\.\d+){0,3}$') {
+    throw "Invalid version format '$Version'. Expected numeric release prefix (e.g. 1.1 or 1.1.0)."
+}
+
+function Copy-StagedDirectory {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceDir,
+        [Parameter(Mandatory = $true)][string]$DestinationDir
+    )
+
+    $excludedDirNames = @('.git', 'bin', 'obj', 'cache', 'logs', 'credentials', 'dist', 'build', 'scratch', '__pycache__')
+    $excludedFilePatterns = @('rclone.conf', 'rclone.exe', 'rclone.build.json', '.env', '.env.*', '*.cookie', '*.cookies', '*.session', '*.token', '*.log', '*.old', '*.tmp', '*.pyc')
+
+    if (-not (Test-Path -LiteralPath $DestinationDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $DestinationDir -Force | Out-Null
+    }
+
+    $entries = @(Get-ChildItem -LiteralPath $SourceDir -Force)
+    foreach ($entry in $entries) {
+        if ($entry.PSIsContainer) {
+            $skipDir = $false
+            foreach ($dirName in $excludedDirNames) {
+                if ([string]::Equals($entry.Name, $dirName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $skipDir = $true
+                    break
+                }
+            }
+            if ($skipDir) { continue }
+
+            $childDest = Join-Path $DestinationDir $entry.Name
+            Copy-StagedDirectory -SourceDir $entry.FullName -DestinationDir $childDest
+        } else {
+            $skipFile = $false
+            foreach ($pattern in $excludedFilePatterns) {
+                if ($entry.Name -like $pattern) {
+                    $skipFile = $true
+                    break
+                }
+            }
+            if ($skipFile) { continue }
+
+            Copy-Item -LiteralPath $entry.FullName -Destination (Join-Path $DestinationDir $entry.Name) -Force
+        }
+    }
+}
+
+function Write-Sha256File {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string]$ArtifactName,
+        [Parameter(Mandatory = $true)][string]$ChecksumPath
+    )
+
+    $hash = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($ChecksumPath, "$hash *$ArtifactName`n", $utf8NoBom)
+    return $hash
+}
+
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $distDir = Join-Path $repoRoot 'dist'
 
-$winPkgName = "NSCloudDrive-v$Version-Windows-x64"
-$winStageDir = Join-Path $distDir $winPkgName
+$winPkgName = "NSCloudDrive-v$normalizedVersion-Windows-x64"
 $winZipFile = Join-Path $distDir "$winPkgName.zip"
-$exePath = Join-Path $repoRoot 'NSCloudDrive.exe'
+$winZipChecksumFile = Join-Path $distDir "$winPkgName.zip.sha256"
 
-$linuxPkgName = "NSCloudDrive-v$Version-Linux-x64"
-$linuxStageDir = Join-Path $distDir $linuxPkgName
+$linuxPkgName = "NSCloudDrive-v$normalizedVersion-Linux-x64"
 $linuxTarFile = Join-Path $distDir "$linuxPkgName.tar.gz"
+$linuxTarChecksumFile = Join-Path $distDir "$linuxPkgName.tar.gz.sha256"
+
+$distExeFile = Join-Path $distDir 'NSCloudDrive.exe'
+$distExeChecksumFile = Join-Path $distDir 'NSCloudDrive.exe.sha256'
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "       NS Cloud Drive Unified Release Packager            " -ForegroundColor White
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "Version: $Version"
+Write-Host "Version: $normalizedVersion"
 Write-Host "Targets: Windows x64 (.zip) & Linux x64 (.tar.gz)" -ForegroundColor Yellow
 
-# Clean dist directory
-if (Test-Path -LiteralPath $distDir) {
-    Remove-Item -LiteralPath $distDir -Recurse -Force
-}
-New-Item -ItemType Directory -Path $winStageDir -Force | Out-Null
-New-Item -ItemType Directory -Path $linuxStageDir -Force | Out-Null
+# Ensure dist directory exists without deleting unrelated existing outputs
+New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 
-# ------------------------------------------------------------------------------
-# 1. WINDOWS PACKAGE
-# ------------------------------------------------------------------------------
-Write-Host "`n[1/2] Building Windows Release Package ($winPkgName)..." -ForegroundColor Cyan
+# Stage in an isolated temporary directory so repo root and unrelated dist files remain untouched
+$stageRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("NSCloudDrive-release-$normalizedVersion-" + [Guid]::NewGuid().ToString('N'))
+$winStageDir = Join-Path $stageRoot $winPkgName
+$linuxStageDir = Join-Path $stageRoot $linuxPkgName
+$stagedExePath = Join-Path $winStageDir 'NSCloudDrive.exe'
+$stagedExeChecksumPath = Join-Path $winStageDir 'NSCloudDrive.exe.sha256'
+$tempWinZipFile = Join-Path $stageRoot "$winPkgName.zip"
+$tempLinuxTarFile = Join-Path $stageRoot "$linuxPkgName.tar.gz"
 
-if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-    Write-Host "Building Windows executable first..." -ForegroundColor Yellow
-    & (Join-Path $PSScriptRoot 'Build-Executable.ps1')
-}
+try {
+    New-Item -ItemType Directory -Path $winStageDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $linuxStageDir -Force | Out-Null
 
-Copy-Item -LiteralPath $exePath -Destination $winStageDir
-Copy-Item -LiteralPath (Join-Path $repoRoot 'NSCloudDrive.exe.sha256') -Destination $winStageDir
-Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination $winStageDir
-Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $winStageDir
-if (Test-Path -LiteralPath (Join-Path $repoRoot 'CONTRIBUTING.md')) {
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'CONTRIBUTING.md') -Destination $winStageDir
-}
-if (Test-Path -LiteralPath (Join-Path $repoRoot 'NSCloudDrive.cmd')) {
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'NSCloudDrive.cmd') -Destination $winStageDir
-}
-Copy-Item -LiteralPath (Join-Path $repoRoot 'src') -Destination $winStageDir -Recurse
-Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts') -Destination $winStageDir -Recurse
-Copy-Item -LiteralPath (Join-Path $repoRoot 'assets') -Destination $winStageDir -Recurse
-Copy-Item -LiteralPath (Join-Path $repoRoot 'docs') -Destination $winStageDir -Recurse
-if (Test-Path -LiteralPath (Join-Path $repoRoot 'lib')) {
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'lib') -Destination $winStageDir -Recurse
-}
-if (Test-Path -LiteralPath (Join-Path $repoRoot 'config')) {
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'config') -Destination $winStageDir -Recurse
-}
+    # --------------------------------------------------------------------------
+    # 1. WINDOWS PACKAGE
+    # --------------------------------------------------------------------------
+    Write-Host "`n[1/2] Building Windows Release Package ($winPkgName)..." -ForegroundColor Cyan
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($winStageDir, $winZipFile, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-$winZipHash = (Get-FileHash -LiteralPath $winZipFile -Algorithm SHA256).Hash
-Set-Content -LiteralPath (Join-Path $distDir "$winPkgName.zip.sha256") -Value "$winZipHash *$winPkgName.zip`n" -Encoding UTF8
-Write-Host "  [OK] Windows archive created: $winZipFile" -ForegroundColor Green
-Write-Host "       Size: $([Math]::Round((Get-Item -LiteralPath $winZipFile).Length / 1MB, 2)) MB | SHA-256: $winZipHash"
+    Write-Host "Building version-matched Windows executable from current source..." -ForegroundColor Yellow
+    $null = & (Join-Path $PSScriptRoot 'Build-Executable.ps1') -Version $normalizedVersion -OutputPath $stagedExePath -NoShellIntegration
+    if (-not (Test-Path -LiteralPath $stagedExePath -PathType Leaf)) {
+        throw "Launcher build did not produce expected executable at $stagedExePath"
+    }
 
-# ------------------------------------------------------------------------------
-# 2. LINUX VPS PACKAGE
-# ------------------------------------------------------------------------------
-Write-Host "`n[2/2] Building Linux VPS Package ($linuxPkgName)..." -ForegroundColor Cyan
+    $exeHash = Write-Sha256File -FilePath $stagedExePath -ArtifactName 'NSCloudDrive.exe' -ChecksumPath $stagedExeChecksumPath
 
-Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination $linuxStageDir
-Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $linuxStageDir
-if (Test-Path -LiteralPath (Join-Path $repoRoot 'CONTRIBUTING.md')) {
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'CONTRIBUTING.md') -Destination $linuxStageDir
-}
-Copy-Item -LiteralPath (Join-Path $repoRoot 'src') -Destination $linuxStageDir -Recurse
-Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts') -Destination $linuxStageDir -Recurse
-Copy-Item -LiteralPath (Join-Path $repoRoot 'assets') -Destination $linuxStageDir -Recurse
-Copy-Item -LiteralPath (Join-Path $repoRoot 'docs') -Destination $linuxStageDir -Recurse
-if (Test-Path -LiteralPath (Join-Path $repoRoot 'config')) {
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'config') -Destination $linuxStageDir -Recurse
-}
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination (Join-Path $winStageDir 'README.md') -Force
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $winStageDir 'LICENSE') -Force
+    if (Test-Path -LiteralPath (Join-Path $repoRoot 'CONTRIBUTING.md') -PathType Leaf) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'CONTRIBUTING.md') -Destination (Join-Path $winStageDir 'CONTRIBUTING.md') -Force
+    }
+    if (Test-Path -LiteralPath (Join-Path $repoRoot 'NSCloudDrive.cmd') -PathType Leaf) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'NSCloudDrive.cmd') -Destination (Join-Path $winStageDir 'NSCloudDrive.cmd') -Force
+    }
 
-# Create tar.gz using native tar utility
-$tarCmd = Get-Command 'tar.exe', 'tar' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($tarCmd) {
-    Push-Location $distDir
+    foreach ($dirName in @('src', 'scripts', 'assets', 'docs', 'lib', 'config')) {
+        $sourceSubDir = Join-Path $repoRoot $dirName
+        if (Test-Path -LiteralPath $sourceSubDir -PathType Container) {
+            Copy-StagedDirectory -SourceDir $sourceSubDir -DestinationDir (Join-Path $winStageDir $dirName)
+        }
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($winStageDir, $tempWinZipFile, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+    Copy-Item -LiteralPath $stagedExePath -Destination $distExeFile -Force
+    $null = Write-Sha256File -FilePath $distExeFile -ArtifactName 'NSCloudDrive.exe' -ChecksumPath $distExeChecksumFile
+
+    Copy-Item -LiteralPath $tempWinZipFile -Destination $winZipFile -Force
+    $winZipHash = Write-Sha256File -FilePath $winZipFile -ArtifactName "$winPkgName.zip" -ChecksumPath $winZipChecksumFile
+
+    Write-Host "  [OK] Windows executable emitted: $distExeFile (SHA-256: $exeHash)" -ForegroundColor Green
+    Write-Host "  [OK] Windows archive created: $winZipFile" -ForegroundColor Green
+    Write-Host "       Size: $([Math]::Round((Get-Item -LiteralPath $winZipFile).Length / 1MB, 2)) MB | SHA-256: $winZipHash"
+
+    # --------------------------------------------------------------------------
+    # 2. LINUX VPS PACKAGE
+    # --------------------------------------------------------------------------
+    Write-Host "`n[2/2] Building Linux VPS Package ($linuxPkgName)..." -ForegroundColor Cyan
+
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination (Join-Path $linuxStageDir 'README.md') -Force
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $linuxStageDir 'LICENSE') -Force
+    if (Test-Path -LiteralPath (Join-Path $repoRoot 'CONTRIBUTING.md') -PathType Leaf) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'CONTRIBUTING.md') -Destination (Join-Path $linuxStageDir 'CONTRIBUTING.md') -Force
+    }
+
+    foreach ($dirName in @('src', 'scripts', 'assets', 'docs', 'config')) {
+        $sourceSubDir = Join-Path $repoRoot $dirName
+        if (Test-Path -LiteralPath $sourceSubDir -PathType Container) {
+            Copy-StagedDirectory -SourceDir $sourceSubDir -DestinationDir (Join-Path $linuxStageDir $dirName)
+        }
+    }
+
+    # Create tar.gz using native tar utility from stageRoot using relative paths
+    $tarCmd = Get-Command 'tar.exe', 'tar' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $tarCmd) {
+        throw "tar utility not found; cannot create $linuxTarFile."
+    }
+
+    Push-Location $stageRoot
     try {
-        & $tarCmd.Source -czf $linuxTarFile $linuxPkgName
+        & $tarCmd.Source -czf "$linuxPkgName.tar.gz" $linuxPkgName
+        if ($LASTEXITCODE -ne 0) {
+            throw "tar failed with exit code $LASTEXITCODE while creating $tempLinuxTarFile."
+        }
     } finally {
         Pop-Location
     }
-    $linuxTarHash = (Get-FileHash -LiteralPath $linuxTarFile -Algorithm SHA256).Hash
-    Set-Content -LiteralPath (Join-Path $distDir "$linuxPkgName.tar.gz.sha256") -Value "$linuxTarHash *$linuxPkgName.tar.gz`n" -Encoding UTF8
+
+    if (-not (Test-Path -LiteralPath $tempLinuxTarFile -PathType Leaf)) {
+        throw "Expected Linux archive was not created at $tempLinuxTarFile."
+    }
+
+    Copy-Item -LiteralPath $tempLinuxTarFile -Destination $linuxTarFile -Force
+    $linuxTarHash = Write-Sha256File -FilePath $linuxTarFile -ArtifactName "$linuxPkgName.tar.gz" -ChecksumPath $linuxTarChecksumFile
+
     Write-Host "  [OK] Linux archive created: $linuxTarFile" -ForegroundColor Green
     Write-Host "       Size: $([Math]::Round((Get-Item -LiteralPath $linuxTarFile).Length / 1MB, 2)) MB | SHA-256: $linuxTarHash"
-} else {
-    Write-Host "  [WARN] tar utility not found; created directory $linuxStageDir for manual tarball generation." -ForegroundColor Yellow
+} finally {
+    if (Test-Path -LiteralPath $stageRoot) {
+        Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Write-Host "`n==========================================================" -ForegroundColor Cyan
 Write-Host "         UNIFIED RELEASE DISTRIBUTION READY               " -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "Windows Release: $winZipFile" -ForegroundColor White
-Write-Host "Linux Release:   $linuxTarFile" -ForegroundColor White
-Write-Host "Dist Directory:  $distDir" -ForegroundColor White
+Write-Host "Launcher Binary:  $distExeFile" -ForegroundColor White
+Write-Host "Launcher Checksum:$distExeChecksumFile" -ForegroundColor White
+Write-Host "Windows Release:  $winZipFile" -ForegroundColor White
+Write-Host "Windows Checksum: $winZipChecksumFile" -ForegroundColor White
+Write-Host "Linux Release:    $linuxTarFile" -ForegroundColor White
+Write-Host "Linux Checksum:   $linuxTarChecksumFile" -ForegroundColor White
+Write-Host "Dist Directory:   $distDir" -ForegroundColor White
