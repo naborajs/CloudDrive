@@ -786,6 +786,62 @@ function Get-VirtualDriveStatus(
     }
 }
 
+function Format-ExplorerVolumeLabel {
+    param(
+        [string]$VolumeLabel = '',
+        [string]$RemoteName = '',
+        [int]$MaxLength = 24
+    )
+
+    $cleaned = if (-not [string]::IsNullOrWhiteSpace($VolumeLabel)) {
+        [regex]::Replace($VolumeLabel, '["\r\n]', '').Trim()
+    } else {
+        ''
+    }
+
+    if ([string]::IsNullOrWhiteSpace($cleaned)) {
+        if ($RemoteName -match '(?i)gdrive|google') { return 'Google Drive' }
+        if ($RemoteName -match '(?i)terabox') { return 'TeraBox' }
+        if ($RemoteName -match '(?i)vps') { return 'VPS Remote' }
+        if ($RemoteName -match '(?i)proton') { return 'Proton Drive' }
+        return 'NS Cloud Drive'
+    }
+
+    if ($MaxLength -lt 4 -or $cleaned.Length -le $MaxLength) {
+        return $cleaned
+    }
+
+    # Windows File Explorer This PC Tiles view has a 3-line height; volume labels over ~24 chars
+    # wrap with " (X:)" onto 2 lines and clip the "X free of Y" capacity line off the tile.
+    $compact = [regex]::Replace($cleaned, '^Google Drive(?=\s|\()', 'GDrive')
+    $compact = [regex]::Replace($compact, '^Proton Drive(?=\s|\()', 'Proton')
+    $compact = [regex]::Replace($compact, '^NS Cloud Drive(?=\s|\()', 'NSDrive')
+    if ($compact.Length -le $MaxLength) {
+        return $compact
+    }
+
+    $parenMatch = [regex]::Match($compact, '^([^(]+?)\s*\(([^)]+)\)$')
+    if ($parenMatch.Success) {
+        $prefix = $parenMatch.Groups[1].Value.Trim()
+        $inner = $parenMatch.Groups[2].Value.Trim()
+        $words = @($inner -split '\s+' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($words.Count -ge 2 -and $words[$words.Count - 1].Length -ge 1) {
+            $shortInner = "$($words[0]) $($words[$words.Count - 1].Substring(0, 1))."
+            $candidate = "$prefix ($shortInner)"
+            if ($candidate.Length -le $MaxLength) {
+                return $candidate
+            }
+        }
+        $availInner = $MaxLength - $prefix.Length - 3
+        if ($availInner -ge 4 -and $inner.Length -gt $availInner) {
+            $trimInner = $inner.Substring(0, $availInner - 3).TrimEnd() + '...'
+            return "$prefix ($trimInner)"
+        }
+    }
+
+    return ($compact.Substring(0, $MaxLength - 3).TrimEnd() + '...')
+}
+
 function Build-RcloneMountArguments(
     [string]$RemoteName,
     [string]$DriveLetter = $script:DefaultDriveLetter,
@@ -842,20 +898,16 @@ function Build-RcloneMountArguments(
 
     $safeCache = Resolve-SafeCacheDirectory $CacheDirectory
 
-    $volName = if (-not [string]::IsNullOrEmpty($VolumeLabel)) {
-        [regex]::Replace($VolumeLabel, '["\r\n]', '').Trim()
-    } elseif ($RemoteName -match '(?i)gdrive|google') {
-        'Google Drive'
-    } elseif ($RemoteName -match '(?i)terabox') {
-        'TeraBox'
-    } elseif ($RemoteName -match '(?i)vps') {
-        'VPS Remote'
-    } elseif ($RemoteName -match '(?i)proton') {
-        'Proton Drive'
+    $volName = if ($onLinux) {
+        if (-not [string]::IsNullOrEmpty($VolumeLabel)) {
+            $sanitized = [regex]::Replace($VolumeLabel, '["\r\n]', '').Trim()
+            if ([string]::IsNullOrWhiteSpace($sanitized)) { 'NS Cloud Drive' } else { $sanitized }
+        } else {
+            Format-ExplorerVolumeLabel -VolumeLabel '' -RemoteName $RemoteName
+        }
     } else {
-        'NS Cloud Drive'
+        Format-ExplorerVolumeLabel -VolumeLabel $VolumeLabel -RemoteName $RemoteName
     }
-    if ([string]::IsNullOrWhiteSpace($volName)) { $volName = 'NS Cloud Drive' }
 
     $cleanRemote = [regex]::Replace($RemoteName, '[^a-zA-Z0-9_\-]', '_')
     $args = @(
@@ -1091,6 +1143,10 @@ function Start-VirtualDriveMount(
         'S3 Storage'
     } else {
         'NS Cloud Drive'
+    }
+
+    if (-not $onLinux) {
+        $volName = Format-ExplorerVolumeLabel -VolumeLabel $volName -RemoteName $RemoteName
     }
 
     # Clean any stale/orphaned network or subst mapping for this drive letter to prevent Explorer red X artifacts
