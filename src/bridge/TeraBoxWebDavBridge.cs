@@ -17,8 +17,8 @@ using System.Xml;
 [assembly: AssemblyTitle("NSCloudDrive.TeraBoxBridge")]
 [assembly: AssemblyDescription("NS Cloud Drive Built-in TeraBox WebDAV Bridge")]
 [assembly: AssemblyProduct("NS Cloud Drive")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
 
 namespace NSCloudDrive.Bridge
 {
