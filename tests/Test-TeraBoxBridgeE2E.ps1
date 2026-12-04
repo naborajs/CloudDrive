@@ -1,0 +1,461 @@
+# Test-TeraBoxBridgeE2E.ps1 - End-to-end verification of the built-in TeraBox WebDAV bridge with real rclone
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+. (Join-Path $PSScriptRoot '..\src\services\VirtualDriveManager.ps1')
+. (Join-Path $PSScriptRoot '..\src\services\TeraBoxBridgeManager.ps1')
+
+Write-Output 'Testing built-in TeraBox WebDAV Bridge E2E with rclone...'
+
+function Get-FreeLoopbackPort {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    try {
+        return ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+    } finally {
+        $listener.Stop()
+    }
+}
+
+$rcloneBinary = Find-RcloneBinary
+if (-not $rcloneBinary -or -not (Test-Path -LiteralPath $rcloneBinary -PathType Leaf)) {
+    throw 'rclone.exe was not found; cannot run TeraBox WebDAV bridge E2E test.'
+}
+
+$origLocalAppData = $env:LOCALAPPDATA
+$origCpxExePath = $env:CPX_EXE_PATH
+$testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("NSCloudDrive_Bridge_E2E_" + [Guid]::NewGuid().ToString('N'))
+
+$mockPort = Get-FreeLoopbackPort
+$bridgePort = Get-FreeLoopbackPort
+$accountId = 'terabox_e2e_test'
+
+$mockRunspace = $null
+$mockPs = $null
+$mockStopEvent = [System.Threading.ManualResetEventSlim]::new($false)
+$mockListener = $null
+
+try {
+    $sandboxLocalAppData = Join-Path $testRoot 'localappdata'
+    $workDir = Join-Path $testRoot 'work'
+    [void](New-Item -ItemType Directory -Path $sandboxLocalAppData, $workDir -Force)
+
+    # Isolate from any user-installed external cpx.exe so the built-in bridge is exercised
+    $env:LOCALAPPDATA = $sandboxLocalAppData
+    $env:CPX_EXE_PATH = $null
+
+    $builtInExe = Find-CpxBinary
+    if (-not $builtInExe -or -not (Test-Path -LiteralPath $builtInExe -PathType Leaf)) {
+        throw 'Built-in TeraBox WebDAV bridge executable was not resolved.'
+    }
+    Write-Output "  [INFO] Using bridge binary: $builtInExe"
+
+    # Shared state for mock TeraBox HTTP server
+    $entriesTable = New-Object System.Collections.Hashtable([System.StringComparer]::Ordinal)
+    $entriesTable['/readme.txt'] = @{
+        fs_id = [int64]1000
+        path = '/readme.txt'
+        server_filename = 'readme.txt'
+        isdir = 0
+        size = [int64]17
+        server_mtime = [int64]1733000000
+        md5 = '00000000000000000000000000000000'
+        bytes = [System.Text.Encoding]::UTF8.GetBytes('HelloFromTeraBox!')
+    }
+    $shared = [hashtable]::Synchronized(@{
+        BaseUrl = "http://127.0.0.1:$mockPort"
+        NextFsId = [int64]1001
+        Entries = [hashtable]::Synchronized($entriesTable)
+        Uploads = [hashtable]::Synchronized(@{})
+        LastRequestError = $null
+    })
+
+    $mockListener = [System.Net.HttpListener]::new()
+    $mockListener.Prefixes.Add("http://127.0.0.1:$mockPort/")
+    $mockListener.Start()
+
+    $mockRunspace = [runspacefactory]::CreateRunspace()
+    $mockRunspace.Open()
+    $mockRunspace.SessionStateProxy.SetVariable('Listener', $mockListener)
+    $mockRunspace.SessionStateProxy.SetVariable('Shared', $shared)
+    $mockRunspace.SessionStateProxy.SetVariable('StopEvent', $mockStopEvent)
+
+    $mockPs = [powershell]::Create()
+    $mockPs.Runspace = $mockRunspace
+    [void]$mockPs.AddScript({
+        Add-Type -AssemblyName System.Web
+        function Write-JsonResponse($resp, [int]$code, $obj) {
+            $json = ConvertTo-Json -InputObject $obj -Depth 8 -Compress
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+            $resp.StatusCode = $code
+            $resp.ContentType = 'application/json; charset=utf-8'
+            $resp.ContentLength64 = $bytes.Length
+            $resp.OutputStream.Write($bytes, 0, $bytes.Length)
+        }
+        function Parse-FormBody([string]$bodyText) {
+            $parsed = [System.Web.HttpUtility]::ParseQueryString($bodyText)
+            $dict = @{}
+            foreach ($k in $parsed.AllKeys) {
+                if ($null -ne $k) { $dict[$k] = $parsed[$k] }
+            }
+            return $dict
+        }
+        function Read-RequestBytes($req) {
+            $ms = [System.IO.MemoryStream]::new()
+            $req.InputStream.CopyTo($ms)
+            return $ms.ToArray()
+        }
+        function Extract-MultipartFileBytes([byte[]]$bodyBytes, [string]$contentType) {
+            $m = [regex]::Match($contentType, 'boundary=([^\s;]+)')
+            if (-not $m.Success) { return $bodyBytes }
+            $boundary = $m.Groups[1].Value.Trim('"')
+            $sepStr = "--$boundary"
+            $latin = [System.Text.Encoding]::GetEncoding('ISO-8859-1')
+            $text = $latin.GetString($bodyBytes)
+            $startMarker = $text.IndexOf($sepStr)
+            if ($startMarker -lt 0) { return $bodyBytes }
+            $hdrEnd = $text.IndexOf("`r`n`r`n", $startMarker)
+            if ($hdrEnd -lt 0) { return $bodyBytes }
+            $dataStart = $hdrEnd + 4
+            $endMarker = $text.IndexOf("`r`n$sepStr", $dataStart)
+            if ($endMarker -lt $dataStart) { return $bodyBytes }
+            $len = $endMarker - $dataStart
+            $out = New-Object byte[] $len
+            [System.Buffer]::BlockCopy($bodyBytes, $dataStart, $out, 0, $len)
+            return $out
+        }
+
+        while (-not $StopEvent.IsSet -and $Listener.IsListening) {
+            try {
+                $ctx = $Listener.GetContext()
+            } catch {
+                break
+            }
+            $req = $ctx.Request
+            $resp = $ctx.Response
+            try {
+                $path = $req.Url.AbsolutePath
+                $qs = [System.Web.HttpUtility]::ParseQueryString($req.Url.Query)
+
+                if ($path -eq '/api/check/login') {
+                    Write-JsonResponse $resp 200 @{ errno = 0; username = 'e2e_mock_user'; uk = 123456; vip_type = 0 }
+                } elseif ($path -eq '/api/quota') {
+                    Write-JsonResponse $resp 200 @{ errno = 0; total = [int64]1099511627776; used = [int64]17 }
+                } elseif ($path -eq '/api/list') {
+                    $dir = [string]$qs['dir']
+                    if ([string]::IsNullOrEmpty($dir)) { $dir = '/' }
+                    if ($dir -ne '/' -and (-not $Shared.Entries.ContainsKey($dir) -or $Shared.Entries[$dir].isdir -ne 1)) {
+                        Write-JsonResponse $resp 200 @{ errno = -9; list = @() }
+                    } else {
+                        $items = @()
+                        foreach ($key in @($Shared.Entries.Keys)) {
+                            $entry = $Shared.Entries[$key]
+                            $lastSlash = $key.LastIndexOf('/')
+                            $parent = if ($lastSlash -le 0) { '/' } else { $key.Substring(0, $lastSlash) }
+                            if ($parent -eq $dir) {
+                                $items += @{
+                                    fs_id = $entry.fs_id
+                                    path = $entry.path
+                                    server_filename = $entry.server_filename
+                                    isdir = $entry.isdir
+                                    size = $entry.size
+                                    server_mtime = $entry.server_mtime
+                                    md5 = $entry.md5
+                                }
+                            }
+                        }
+                        Write-JsonResponse $resp 200 @{ errno = 0; list = $items }
+                    }
+                } elseif ($path -eq '/api/filemetas') {
+                    $fsidsText = [string]$qs['fsids']
+                    $m = [regex]::Match($fsidsText, '(\d+)')
+                    $fsid = if ($m.Success) { [int64]$m.Groups[1].Value } else { 0 }
+                    $found = $null
+                    foreach ($key in @($Shared.Entries.Keys)) {
+                        if ($Shared.Entries[$key].fs_id -eq $fsid) { $found = $Shared.Entries[$key]; break }
+                    }
+                    if ($null -eq $found) {
+                        Write-JsonResponse $resp 200 @{ errno = -9; info = @() }
+                    } else {
+                        Write-JsonResponse $resp 200 @{
+                            errno = 0
+                            info = @(@{ fs_id = $found.fs_id; dlink = "$($Shared.BaseUrl)/mock-download/$($found.fs_id)" })
+                        }
+                    }
+                } elseif ($path -match '^/mock-download/(\d+)$') {
+                    $fsid = [int64]$matches[1]
+                    $found = $null
+                    foreach ($key in @($Shared.Entries.Keys)) {
+                        if ($Shared.Entries[$key].fs_id -eq $fsid) { $found = $Shared.Entries[$key]; break }
+                    }
+                    if ($null -eq $found) {
+                        $resp.StatusCode = 404
+                        $resp.ContentLength64 = 0
+                    } else {
+                        $allBytes = [byte[]]$found.bytes
+                        $rangeHdr = $req.Headers['Range']
+                        if ($rangeHdr -and $rangeHdr -match '^bytes=(\d+)-(\d*)$') {
+                            $start = [int]$matches[1]
+                            $end = if ($matches[2]) { [int]$matches[2] } else { $allBytes.Length - 1 }
+                            if ($end -ge $allBytes.Length) { $end = $allBytes.Length - 1 }
+                            $len = $end - $start + 1
+                            $resp.StatusCode = 206
+                            $resp.AddHeader('Content-Range', "bytes $start-$end/$($allBytes.Length)")
+                            $resp.ContentLength64 = $len
+                            $resp.OutputStream.Write($allBytes, $start, $len)
+                        } else {
+                            $resp.StatusCode = 200
+                            $resp.ContentLength64 = $allBytes.Length
+                            $resp.OutputStream.Write($allBytes, 0, $allBytes.Length)
+                        }
+                    }
+                } elseif ($path -eq '/api/precreate') {
+                    $raw = [System.Text.Encoding]::UTF8.GetString((Read-RequestBytes $req))
+                    $form = Parse-FormBody $raw
+                    $upId = [Guid]::NewGuid().ToString('N')
+                    $Shared.Uploads[$upId] = @{ path = $form['path']; chunks = @{} }
+                    Write-JsonResponse $resp 200 @{ errno = 0; return_type = 1; uploadid = $upId }
+                } elseif ($path -eq '/rest/2.0/pcs/file' -and $qs['method'] -eq 'locateupload') {
+                    Write-JsonResponse $resp 200 @{ errno = 0; host = $Shared.BaseUrl; servers = @(@{ server = $Shared.BaseUrl }) }
+                } elseif ($path -eq '/rest/2.0/pcs/superfile2' -and $qs['method'] -eq 'upload') {
+                    $upId = [string]$qs['uploadid']
+                    $partSeq = [int]$qs['partseq']
+                    $rawBytes = Read-RequestBytes $req
+                    $chunkBytes = Extract-MultipartFileBytes $rawBytes $req.ContentType
+                    if ($Shared.Uploads.ContainsKey($upId)) {
+                        $Shared.Uploads[$upId].chunks[$partSeq] = $chunkBytes
+                    }
+                    Write-JsonResponse $resp 200 @{ md5 = 'ok' }
+                } elseif ($path -eq '/api/create') {
+                    $raw = [System.Text.Encoding]::UTF8.GetString((Read-RequestBytes $req))
+                    $form = Parse-FormBody $raw
+                    $targetPath = [string]$form['path']
+                    $isDir = ([string]$form['isdir'] -eq '1')
+                    $leaf = $targetPath.Substring($targetPath.LastIndexOf('/') + 1)
+                    $newId = [System.Threading.Interlocked]::Increment([ref]$Shared.NextFsId)
+                    if ($isDir) {
+                        $Shared.Entries[$targetPath] = @{
+                            fs_id = $newId
+                            path = $targetPath
+                            server_filename = $leaf
+                            isdir = 1
+                            size = [int64]0
+                            server_mtime = [int64]1733000100
+                            md5 = ''
+                            bytes = [byte[]]@()
+                        }
+                    } else {
+                        $upId = [string]$form['uploadid']
+                        $ms = [System.IO.MemoryStream]::new()
+                        if ($upId -and $Shared.Uploads.ContainsKey($upId)) {
+                            $chunks = $Shared.Uploads[$upId].chunks
+                            foreach ($idx in ($chunks.Keys | Sort-Object)) {
+                                $b = [byte[]]$chunks[$idx]
+                                $ms.Write($b, 0, $b.Length)
+                            }
+                            $Shared.Uploads.Remove($upId)
+                        }
+                        $finalBytes = $ms.ToArray()
+                        $Shared.Entries[$targetPath] = @{
+                            fs_id = $newId
+                            path = $targetPath
+                            server_filename = $leaf
+                            isdir = 0
+                            size = [int64]$finalBytes.Length
+                            server_mtime = [int64]1733000200
+                            md5 = 'uploaded'
+                            bytes = $finalBytes
+                        }
+                    }
+                    Write-JsonResponse $resp 200 @{ errno = 0; fs_id = $newId; path = $targetPath }
+                } elseif ($path -eq '/api/filemanager') {
+                    $opera = [string]$qs['opera']
+                    $raw = [System.Text.Encoding]::UTF8.GetString((Read-RequestBytes $req))
+                    $form = Parse-FormBody $raw
+                    $listObj = ConvertFrom-Json $form['filelist']
+                    if ($opera -eq 'delete') {
+                        foreach ($p in @($listObj)) {
+                            $pStr = [string]$p
+                            foreach ($k in @($Shared.Entries.Keys)) {
+                                if ($k -eq $pStr -or $k.StartsWith("$pStr/")) {
+                                    $Shared.Entries.Remove($k)
+                                }
+                            }
+                        }
+                    } elseif ($opera -eq 'rename' -or $opera -eq 'move') {
+                        foreach ($op in @($listObj)) {
+                            $src = [string]$op.path
+                            $newName = [string]$op.newname
+                            $destDir = if ($opera -eq 'rename') {
+                                $ls = $src.LastIndexOf('/')
+                                if ($ls -le 0) { '/' } else { $src.Substring(0, $ls) }
+                            } else {
+                                [string]$op.dest
+                            }
+                            $dst = if ($destDir -eq '/') { "/$newName" } else { "$destDir/$newName" }
+                            if ($Shared.Entries.ContainsKey($src)) {
+                                $item = $Shared.Entries[$src]
+                                $Shared.Entries.Remove($src)
+                                $item.path = $dst
+                                $item.server_filename = $newName
+                                $Shared.Entries[$dst] = $item
+                            }
+                        }
+                    }
+                    Write-JsonResponse $resp 200 @{ errno = 0 }
+                } else {
+                    $resp.StatusCode = 404
+                    $resp.ContentLength64 = 0
+                }
+            } catch {
+                $Shared.LastRequestError = $_.Exception.Message
+                try { $resp.StatusCode = 500; $resp.ContentLength64 = 0 } catch { }
+            } finally {
+                try { $resp.Close() } catch { }
+            }
+        }
+    })
+    $mockAsync = $mockPs.BeginInvoke()
+
+    # Configure DPAPI bridge home & session pointing at mock TeraBox server
+    $homeDir = Get-TeraBoxBridgeHomeDirectory -AccountId $accountId
+    $mockSession = @{
+        Secret = 'ndus=mock_e2e_cookie_token'
+        BaseUrl = "http://127.0.0.1:$mockPort"
+        UserAgent = 'NSCloudDrive-E2E/1.0'
+        JsToken = 'e2e_jstoken'
+    }
+    [void](Set-TeraBoxBridgeSecrets -Session $mockSession -HomeDirectory $homeDir)
+
+    # Start the built-in TeraBox WebDAV bridge process
+    $bridgeStatus = Start-TeraBoxBridge -SessionOverride $mockSession -AccountId $accountId -Port $bridgePort -WaitTimeoutSec 15
+    if (-not $bridgeStatus.Success) {
+        throw 'Start-TeraBoxBridge did not return Success = $true.'
+    }
+    Write-Output "  [PASS] Built-in bridge started on port $bridgePort (PID $($bridgeStatus.ProcessId))"
+
+    # Verify health & status endpoints
+    if (-not (Test-TeraBoxBridgeHealth -Port $bridgePort -BridgePassword $bridgeStatus.Password)) {
+        throw 'Test-TeraBoxBridgeHealth failed for running built-in bridge.'
+    }
+    $status = Get-TeraBoxBridgeStatus -AccountId $accountId -Port $bridgePort -BridgePassword $bridgeStatus.Password
+    if (-not $status.Success -or $status.User -ne 'e2e_mock_user' -or $status.QuotaTotal -ne 1099511627776) {
+        throw "Unexpected Get-TeraBoxBridgeStatus output: $($status | ConvertTo-Json -Compress)"
+    }
+    Write-Output '  [PASS] Bridge health and status endpoints verified'
+
+    # Configure rclone WebDAV env vars and run real rclone operations
+    $rcloneEnv = Get-TeraBoxBridgeRcloneEnvironment -BridgePassword $bridgeStatus.Password -Port $bridgePort -RcloneBinary $rcloneBinary -RemoteName 'terabox'
+    $savedEnv = @{}
+    foreach ($k in $rcloneEnv.Keys) {
+        $savedEnv[$k] = [System.Environment]::GetEnvironmentVariable($k, 'Process')
+        [System.Environment]::SetEnvironmentVariable($k, $rcloneEnv[$k], 'Process')
+    }
+
+    try {
+        $lsOut = & $rcloneBinary lsf 'terabox:' 2>&1
+        if ($LASTEXITCODE -ne 0 -or ($lsOut -notcontains 'readme.txt')) {
+            throw "rclone lsf failed or missed readme.txt: $lsOut"
+        }
+
+        $rangeOut = & $rcloneBinary cat 'terabox:readme.txt' --offset 5 --count 4 2>&1
+        if ($LASTEXITCODE -ne 0 -or ($rangeOut -join '') -ne 'From') {
+            throw "rclone range cat mismatch: expected 'From', got '$($rangeOut -join '')'"
+        }
+        Write-Output '  [PASS] rclone WebDAV listing and HTTP Range download verified'
+
+        & $rcloneBinary mkdir 'terabox:E2EFolder' 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "rclone mkdir failed with exit $LASTEXITCODE" }
+
+        $localFile = Join-Path $workDir 'sample.bin'
+        $payloadBytes = [System.Text.Encoding]::UTF8.GetBytes(('NSCloudDrive-Bridge-Payload-' * 500))
+        [System.IO.File]::WriteAllBytes($localFile, $payloadBytes)
+
+        & $rcloneBinary copyto $localFile 'terabox:E2EFolder/sample.bin' 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "rclone copyto failed with exit $LASTEXITCODE" }
+
+        $downFile = Join-Path $workDir 'downloaded.bin'
+        & $rcloneBinary copyto 'terabox:E2EFolder/sample.bin' $downFile 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "rclone copyto download failed with exit $LASTEXITCODE" }
+
+        $downBytes = [System.IO.File]::ReadAllBytes($downFile)
+        if ($downBytes.Length -ne $payloadBytes.Length -or [System.Linq.Enumerable]::SequenceEqual($payloadBytes, $downBytes) -eq $false) {
+            throw 'Downloaded payload bytes did not match uploaded bytes.'
+        }
+        Write-Output '  [PASS] rclone WebDAV upload (precreate/superfile2/create) and full download verified'
+
+        & $rcloneBinary moveto 'terabox:E2EFolder/sample.bin' 'terabox:E2EFolder/Sample.bin' 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "rclone case-only moveto failed with exit $LASTEXITCODE" }
+
+        $caseFolderList = & $rcloneBinary lsf 'terabox:E2EFolder' 2>&1
+        if ($LASTEXITCODE -ne 0 -or ($caseFolderList -cnotcontains 'Sample.bin')) {
+            throw "rclone case-only moveto did not produce Sample.bin: $caseFolderList"
+        }
+
+        & $rcloneBinary moveto 'terabox:E2EFolder/Sample.bin' 'terabox:E2EFolder/renamed.bin' 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "rclone moveto failed with exit $LASTEXITCODE" }
+
+        $folderList = & $rcloneBinary lsf 'terabox:E2EFolder' 2>&1
+        if ($LASTEXITCODE -ne 0 -or ($folderList -notcontains 'renamed.bin')) {
+            throw "rclone moveto result missing renamed.bin: $folderList"
+        }
+
+        # Verify path traversal in WebDAV Destination returns HTTP 400 (not 500)
+        Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue
+        $httpClient = [System.Net.Http.HttpClient]::new()
+        try {
+            $moveReq = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new('MOVE'), "http://127.0.0.1:$bridgePort/E2EFolder/renamed.bin")
+            $moveReq.Headers.TryAddWithoutValidation('Authorization', 'Basic ' + [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("cpx:$($bridgeStatus.Password)"))) | Out-Null
+            $moveReq.Headers.TryAddWithoutValidation('Destination', '/E2EFolder/../escape.txt') | Out-Null
+            $moveResp = $httpClient.SendAsync($moveReq).GetAwaiter().GetResult()
+            $badStatus = [int]$moveResp.StatusCode
+            $moveResp.Dispose()
+            $moveReq.Dispose()
+            if ($badStatus -ne 400) {
+                throw "Expected HTTP 400 for path traversal Destination, got $badStatus"
+            }
+        } finally {
+            $httpClient.Dispose()
+        }
+
+        & $rcloneBinary deletefile 'terabox:E2EFolder/renamed.bin' 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "rclone deletefile failed with exit $LASTEXITCODE" }
+
+        & $rcloneBinary rmdir 'terabox:E2EFolder' 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "rclone rmdir failed with exit $LASTEXITCODE" }
+        Write-Output '  [PASS] rclone WebDAV mkdir, moveto, deletefile, and rmdir verified'
+    } finally {
+        foreach ($k in $savedEnv.Keys) {
+            [System.Environment]::SetEnvironmentVariable($k, $savedEnv[$k], 'Process')
+        }
+    }
+
+    # Stop bridge cleanly and verify shutdown
+    [void](Stop-TeraBoxBridge -AccountId $accountId -Port $bridgePort -BridgePassword $bridgeStatus.Password)
+    Start-Sleep -Milliseconds 300
+    if (Test-TeraBoxBridgeHealth -Port $bridgePort -BridgePassword $bridgeStatus.Password -TimeoutSec 1) {
+        throw 'Bridge remained healthy after Stop-TeraBoxBridge.'
+    }
+    Write-Output '  [PASS] Clean bridge shutdown verified'
+
+    if ($shared.LastRequestError) {
+        throw "Mock server reported unexpected error: $($shared.LastRequestError)"
+    }
+} finally {
+    try { Stop-TeraBoxBridge -AccountId $accountId -Port $bridgePort | Out-Null } catch { }
+    $mockStopEvent.Set()
+    try { if ($mockListener) { $mockListener.Stop(); $mockListener.Close() } } catch { }
+    try { if ($mockPs) { $mockPs.Dispose() } } catch { }
+    try { if ($mockRunspace) { $mockRunspace.Close(); $mockRunspace.Dispose() } } catch { }
+    $mockStopEvent.Dispose()
+
+    $env:CPX_EXE_PATH = $origCpxExePath
+    $env:LOCALAPPDATA = $origLocalAppData
+    try {
+        if (Test-Path -LiteralPath $testRoot) {
+            Remove-Item -Recurse -Force -LiteralPath $testRoot -ErrorAction SilentlyContinue
+        }
+    } catch { }
+}
+
+Write-Output 'All TeraBox WebDAV Bridge E2E tests passed.'
