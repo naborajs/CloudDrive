@@ -89,6 +89,34 @@ function Write-Sha256File {
     return $hash
 }
 
+function ConvertTo-LinuxShellLf {
+    param(
+        [Parameter(Mandatory = $true)][string]$StageDir
+    )
+
+    if (-not (Test-Path -LiteralPath $StageDir -PathType Container)) {
+        return
+    }
+
+    # Windows working trees may check out CRLF; normalize staged Linux shell entry points to LF (UTF-8 no BOM) before tar.
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $stagedFiles = @(Get-ChildItem -LiteralPath $StageDir -Recurse -File)
+    foreach ($file in $stagedFiles) {
+        $isShellScript = [string]::Equals($file.Extension, '.sh', [System.StringComparison]::OrdinalIgnoreCase)
+        $isNamedEntry = (
+            [string]::Equals($file.Name, 'nsclouddrive', [System.StringComparison]::OrdinalIgnoreCase) -or
+            [string]::Equals($file.Name, 'nsclouddrive-app', [System.StringComparison]::OrdinalIgnoreCase)
+        )
+        if (-not ($isShellScript -or $isNamedEntry)) {
+            continue
+        }
+
+        $content = [System.IO.File]::ReadAllText($file.FullName, $utf8NoBom)
+        $normalized = $content.Replace("`r`n", "`n").Replace("`r", "`n")
+        [System.IO.File]::WriteAllText($file.FullName, $normalized, $utf8NoBom)
+    }
+}
+
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $distDir = Join-Path $repoRoot 'dist'
 
@@ -184,6 +212,8 @@ try {
             Copy-StagedDirectory -SourceDir $sourceSubDir -DestinationDir (Join-Path $linuxStageDir $dirName)
         }
     }
+
+    ConvertTo-LinuxShellLf -StageDir $linuxStageDir
 
     # Create tar.gz using native tar utility from stageRoot using relative paths
     $tarCmd = Get-Command 'tar.exe', 'tar' -ErrorAction SilentlyContinue | Select-Object -First 1
