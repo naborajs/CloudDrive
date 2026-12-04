@@ -1,13 +1,13 @@
 # NS Cloud Drive
 
-**A High-Performance Windows Virtual Filesystem Manager for Google Drive & TeraBox**
+**A High-Performance Virtual Filesystem & Cloud Transfer Manager for Windows & Linux**
 
-Developed by **NABORAJ SARKAR**  
-Copyright © 2026 NABORAJ SARKAR. All rights reserved.  
-Contact: [nishant.ns.business@gmail.com](mailto:nishant.ns.business@gmail.com)  
-Repository: [https://github.com/naborajs/CloudDrive](https://github.com/naborajs/CloudDrive)  
-Community Discussion: [https://github.com/naborajs/CloudDrive/discussions/1](https://github.com/naborajs/CloudDrive/discussions/1)  
-Issue Tracker: [https://github.com/naborajs/CloudDrive/issues/new](https://github.com/naborajs/CloudDrive/issues/new)
+- **Developed by:** NABORAJ SARKAR
+- **Copyright:** © 2026 NABORAJ SARKAR. All rights reserved.
+- **Contact:** [nishant.ns.business@gmail.com](mailto:nishant.ns.business@gmail.com)
+- **Repository:** [https://github.com/naborajs/CloudDrive](https://github.com/naborajs/CloudDrive)
+- **Community Discussion:** [https://github.com/naborajs/CloudDrive/discussions/1](https://github.com/naborajs/CloudDrive/discussions/1)
+- **Issue Tracker:** [https://github.com/naborajs/CloudDrive/issues/new](https://github.com/naborajs/CloudDrive/issues/new)
 
 ---
 
@@ -16,11 +16,12 @@ Issue Tracker: [https://github.com/naborajs/CloudDrive/issues/new](https://githu
 </p>
 
 <p align="center">
-  <a href="#system-requirements"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-blue.svg" alt="Platform" /></a>
-  <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/.NET%20Framework-4.8%20WPF-purple.svg" alt="Framework" /></a>
-  <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/VFS%20Engine-rclone%20%2B%20WinFsp-orange.svg" alt="VFS Engine" /></a>
+  <a href="#system-requirements"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(64--bit)%20WPF-blue.svg" alt="Windows Platform" /></a>
+  <a href="#windows-vs-linux-cli-scope"><img src="https://img.shields.io/badge/Linux-pwsh%20CLI%20%2B%20FUSE%203-teal.svg" alt="Linux CLI Platform" /></a>
+  <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/VFS%20Engine-rclone%20%2B%20WinFsp%20%2F%20FUSE-orange.svg" alt="VFS Engine" /></a>
+  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Published%20Release-v1.0.0%20(v1.1%20Upcoming)-brightgreen.svg" alt="Published Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source--Available%20(Non--Commercial)-blue.svg" alt="License" /></a>
-  <a href="#automated-test-suites"><img src="https://img.shields.io/badge/Build-Passing%20(100%25%20Verified)-brightgreen.svg" alt="Build Status" /></a>
+  <a href="#automated-test-suites"><img src="https://img.shields.io/badge/CI%20Suites-Windows%20PS%205.1%20(54%20Scripts)-informational.svg" alt="CI Test Suites" /></a>
 </p>
 
 <p align="center">
@@ -37,19 +38,23 @@ Issue Tracker: [https://github.com/naborajs/CloudDrive/issues/new](https://githu
 
 ## ⬇️ Download & Quick Launch
 
-[![Download Standalone EXE](https://img.shields.io/badge/Download-NSCloudDrive.exe%20(Launcher)-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive.exe)
-&nbsp;&nbsp;
-[![Download Full Portable Package](https://img.shields.io/badge/Download-Complete%20Release%20ZIP%20(2.1%20MB)-0969da?style=for-the-badge&logo=zip&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive-v1.0.0-Windows-x64.zip)
+> [!NOTE]
+> **Release status:** The only currently published GitHub Release is **`v1.0.0`**, while **`v1.1`** is currently in preparation on `main`. Stable users should download from **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** until `v1.1` is published.
 
-| Download Package | Description | Direct Link | Checksum |
+[![Download Latest Stable Release](https://img.shields.io/badge/Latest%20Stable%20Release-releases%2Flatest%20(v1.0.0)-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
+&nbsp;&nbsp;
+[![Download v1.0.0 Portable ZIP](https://img.shields.io/badge/Download-v1.0.0%20Windows%20ZIP-0969da?style=for-the-badge&logo=zip&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive-v1.0.0-Windows-x64.zip)
+
+| Download / Channel | Description | Direct Link | Status |
 | :--- | :--- | :--- | :--- |
-| **`NSCloudDrive.exe`** | 64-bit Standalone Launcher (High-DPI, AppUserModelID, zero-console) | [⬇️ **Download EXE**](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive.exe) | [SHA-256](NSCloudDrive.exe.sha256) |
-| **`NSCloudDrive-v1.0.0-Windows-x64.zip`** | **Complete Portable Release** (Includes WebView2 runtime, configs, launcher, and docs) | [📦 **Download Release ZIP**](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive-v1.0.0-Windows-x64.zip) | [SHA-256](dist/NSCloudDrive-v1.0.0-Windows-x64.zip.sha256) |
-| **`GitHub Releases`** | Release notes, asset tags, and source code | [🚀 **View Release v1.0.0**](https://github.com/naborajs/CloudDrive/releases/tag/v1.0.0) | `v1.0.0` |
+| **`GitHub Latest Release`** | Recommended entry point for stable users (currently **`v1.0.0`** until `v1.1` is published) | [🚀 **Open releases/latest**](https://github.com/naborajs/CloudDrive/releases/latest) | **Live (`v1.0.0`)** |
+| **`NSCloudDrive.exe` (`v1.0.0`)** | Published 64-bit Windows Standalone Launcher | [⬇️ **Download EXE (`v1.0.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive.exe) | Published |
+| **`NSCloudDrive-v1.0.0-Windows-x64.zip`** | Published Portable Windows Release Archive | [📦 **Download ZIP (`v1.0.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive-v1.0.0-Windows-x64.zip) | [SHA-256](dist/NSCloudDrive-v1.0.0-Windows-x64.zip.sha256) |
+| **`Upcoming v1.1 (main)`** | Source preview & packager target (`.\scripts\Package-Release.ps1 -Version 1.1`) | [📂 **View Repository `main`**](https://github.com/naborajs/CloudDrive) | In preparation |
 | **`Community Hub`** | Feature requests, future releases, Q&A, and community chat | [💬 **Join Discussion #1**](https://github.com/naborajs/CloudDrive/discussions/1) | Active |
 
 > [!TIP]
-> **First-time users:** Download the **Complete Release ZIP**, extract it to any folder (e.g. `C:\Tools\NSCloudDrive`), and double-click **`NSCloudDrive.exe`** to start mounting your drives immediately!
+> **First-time stable users:** Open **[releases/latest](https://github.com/naborajs/CloudDrive/releases/latest)**, download the latest published portable archive (currently **`v1.0.0`**), extract it to a folder such as `C:\Tools\NSCloudDrive`, and run **`NSCloudDrive.exe`**.
 
 </div>
 
@@ -60,36 +65,40 @@ Issue Tracker: [https://github.com/naborajs/CloudDrive/issues/new](https://githu
 2. [Overview](#overview)
 3. [Visual Tour & Interface](#visual-tour--interface)
 4. [Key Features](#key-features)
-5. [Architecture & Technology Stack](#architecture--technology-stack)
-6. [System Requirements](#system-requirements)
-7. [Quick Start & Installation](#quick-start--installation)
-8. [Windows SmartScreen & Unsigned Binary Notice](#windows-smartscreen--unsigned-binary-notice)
-9. [Cloud Account Setup Guide](#cloud-account-setup-guide)
+5. [Windows vs Linux CLI Scope](#windows-vs-linux-cli-scope)
+6. [Architecture & Technology Stack](#architecture--technology-stack)
+7. [System Requirements](#system-requirements)
+8. [Quick Start, Packaging & Installation](#quick-start-packaging--installation)
+9. [Windows SmartScreen & Unsigned Binary Notice](#windows-smartscreen--unsigned-binary-notice)
+10. [Cloud Account Setup Guide](#cloud-account-setup-guide)
    - [Google Drive (OAuth 2.0 PKCE)](#google-drive-setup)
    - [TeraBox (Bridge Mode)](#terabox-setup)
-10. [Transfer Engine & Telemetry](#transfer-engine--telemetry)
-11. [On-Demand Analytics & Performance Monitoring](#on-demand-analytics--performance-monitoring)
-12. [Adaptive Bandwidth & Gaming Optimization](#adaptive-bandwidth--gaming-optimization)
-13. [Cache Management & Inactivity TTL](#cache-management--inactivity-ttl)
-14. [Desktop UI & Theme System](#desktop-ui--theme-system)
-15. [Memory Optimization & System Tray](#memory-optimization--system-tray)
-16. [Security, Privacy & DPAPI Storage](#security-privacy--dpapi-storage)
-17. [Automated Test Suites](#automated-test-suites)
-18. [Troubleshooting & FAQ](#troubleshooting--faq)
-19. [Known Limitations](#known-limitations)
-20. [Contributing](#contributing)
-21. [License & Permitted Use](#license--permitted-use)
-22. [Questions, Suggestions, and Contact](#questions-suggestions-and-contact)
+11. [Transfer Engine & Telemetry](#transfer-engine--telemetry)
+12. [On-Demand Analytics & Performance Monitoring](#on-demand-analytics--performance-monitoring)
+13. [Adaptive Bandwidth & Gaming Optimization](#adaptive-bandwidth--gaming-optimization)
+14. [Cache Management, Verified Retention & Detached Dirty Cache Review](#cache-management-verified-retention--detached-dirty-cache-review)
+15. [Desktop UI & Theme System](#desktop-ui--theme-system)
+16. [Memory Optimization & System Tray](#memory-optimization--system-tray)
+17. [Security, Privacy & DPAPI Storage](#security-privacy--dpapi-storage)
+18. [Automated Test Suites](#automated-test-suites)
+19. [Troubleshooting & FAQ](#troubleshooting--faq)
+20. [Known Limitations](#known-limitations)
+21. [Contributing](#contributing)
+22. [License & Permitted Use](#license--permitted-use)
+23. [Questions, Suggestions, and Contact](#questions-suggestions-and-contact)
 
 ---
 
 ## Overview
 
-**NS Cloud Drive** transforms your cloud storage accounts (**Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, and **S3 / Metal Object Storage**) and remote servers (**Linux VPS via SSH/SFTP**) into native Windows virtual drives visible directly in File Explorer. Files appear and behave just like native local hard drives—complete with volume capacity bars, instant folder browsing, drag-and-drop transfers, and on-demand streaming.
+**NS Cloud Drive** transforms your cloud storage accounts (**Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, and **S3 / Metal Object Storage**) and remote servers (**Linux VPS via SSH/SFTP**) into native Windows virtual drives in File Explorer—and directory mounts via a headless CLI and companion Web UI on Linux. Files appear like local drives with capacity bars, folder browsing, drag-and-drop transfers, and on-demand streaming.
 
-With **Version 2.0**, NS Cloud Drive introduces first-class **VPS & Autonomous AI Agent Integration**, **Automated Sync Pairs & File Watchers**, and an **Intelligent Cloud Deduplication & Delta Classifier Engine**. When transferring batches of files, NS Cloud Drive instantly inspects the destination in the cloud: files already present with identical format and byte size are skipped immediately, saving time, bandwidth, and API quotas. If format (e.g. PNG vs JPG) or file size differs, the file is automatically recognized as modified and re-sent. The deduplication ledger persists across device restarts so you never have to re-upload previously transferred files from scratch.
-
-Unlike sync clients that mirror entire cloud storage repositories to expensive local hard drives, NS Cloud Drive uses a high-speed SSD staging and read-ahead cache. Files stream seamlessly when opened, and newly written files are safely staged locally before uploading to the cloud or VPS in the background.
+Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v1.1** adds:
+- **Persisted Connection Intent & 6 Startup Provider Paths**: Explicit per-account `MountRequested` state persisted independently from `AutoMount` and UI preferences, plus unified startup restore and auto-reconnect support across all **6 providers** (`gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`).
+- **Verified Cache Retention**: Mounts use `--vfs-cache-mode writes` so ordinary browsing and previews do not fill the VFS cache. New configurations default to `RemoveAfterVerifiedUpload` (while preserving legacy `KeepCache` user preferences), and background staged cleanup removes exact source payloads and paired `vfsMeta` files only after remote confirmation and SHA-256 verification.
+- **Detached Dirty Cache Review**: Unverified or dirty VFS files left outside active mount cache roots are never auto-uploaded or bulk-deleted; they are preserved for review, reported separately during cache cleanup, and surfaced in Cache Inspector as `Upload state unknown or pending`.
+- **Cross-Platform Linux CLI & Web Dashboard**: Headless `pwsh` CLI (`scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1`), FUSE 3 directory mounts, systemd user services, and an optional local Python Web UI (`src/web/app.py`).
+- **Intelligent Cloud Deduplication & Durable Queue**: Pre-transfer verification against remote inventories skips exact path/format/byte-size matches while detecting format or size changes and persisting queue/ledger state across restarts.
 
 ---
 
@@ -121,22 +130,36 @@ Unlike sync clients that mirror entire cloud storage repositories to expensive l
 ## Key Features
 
 - **Native Windows Explorer Disks**: Drives mount under **Devices and drives** as native `Local Disk` volumes with active storage capacity bars showing real free and total gigabytes.
-- **6 Supported Cloud & Remote Storage Providers**: Mount and manage accounts across **Google Drive**, **TeraBox**, **Linux VPS (SSH/SFTP)**, **Proton Drive**, **MEGA (20 GB E2EE)**, and **S3 / Metal Object Storage (AWS, Cloudflare R2, MinIO, Wasabi, Metal)** simultaneously with non-conflicting mount letters (`G:`, `T:`, `V:`, `P:`, `M:`, `S:`).
-- **Intelligent Cloud Deduplication & Delta Classifier**: Rapid pre-transfer verification preventing re-uploading files already present in the cloud with identical size and format. Distinguishes format changes (e.g. PNG vs JPG) and size mismatches to ensure altered files are always re-sent. Deduplication ledger persists across device restarts so restarts never re-queue duplicate files.
-- **Remote Agent & VPS Workstation Pipeline**: Mount remote VPS environments (hosting AI agents, background batch runners, or application servers) as native Windows drive letters (e.g., `V:`), enabling effortless bidirectional streaming and massive multi-gigabyte file transfers.
-- **Remote Agent Reverse Webhook & Windows Alerts**: Built-in HTTP listener on port 5998 enabling autonomous AI agents on Linux VPS or localhost to trigger native Windows desktop toast notifications upon task completion.
-- **Pre-Transfer Stream Compression**: Integrated on-the-fly streaming compression (`-Compress`) for high-speed agent and VPS transfers over low-bandwidth or metered links.
-- **Automated Sync Pairs & File Watchers**: Persistent directory sync pairs with scheduled intervals and debounced `FileSystemWatcher` triggers for real-time synchronization between local folders and remote agent workspaces.
-- **Proton Drive Zero-Knowledge Storage**: Native end-to-end encrypted storage mounting via Proton SRP authentication and isolated DPAPI session encryption.
-- **MEGA End-to-End Encrypted Storage**: Full 20 GB free E2EE cloud drive mounting via rclone native MEGA backend and DPAPI credential protection.
-- **S3 & Metal Object Storage Engine**: Direct mounting for AWS S3, Cloudflare R2, MinIO, Wasabi, and Metal object storage buckets with customizable endpoints and access keys.
-- **Drag & Drop Drive Reordering**: Effortlessly customize the order of your cloud drives on the dashboard using intuitive drag handles (`⋮⋮`) or keyboard Up/Down shortcuts; settings persist across restarts via `CardDisplayOrder`.
-- **Adaptive Bandwidth Throttling**: Automatically adjusts cloud upload/download speeds based on real-time network latency probes, with automatic backoff when gaming, streaming, or video conferencing processes are active.
-- **Smart Notification Engine**: Intelligently groups folder uploads to prevent balloon tip spam, eliminates false 0 B background sync notifications, and supports customizable snooze timers (15m, 1h, 4h).
-- **Inactivity Cache TTL & Safe Eviction**: 6-step safe cache cleanup with size-dependent inactivity eviction rules (5m for <1GB, 20m for 1-3GB, 45m for >3GB) and strict file-lock protection (`Test-FileInUse`).
-- **On-Demand Analytics Dashboard**: Hardware resource snapshots, per-account storage quotas, and transfer performance graphs collected strictly on-demand—zero idle background CPU polling when closed.
-- **Triple-Engine Theme Design**: Built-in support for **Pure Black** (high-contrast OLED), **Translucent Liquid Glass** (Windows DWM acrylic), and **Pure White** (crisp high-contrast light mode).
-- **Ultra-Low Memory Footprint**: Background tray mode operates with minimal RAM usage, employing periodic Win32 `EmptyWorkingSet` memory trimming and suspended UI dispatcher cycles.
+- **6 Supported Cloud & Remote Storage Providers**: Mount and manage accounts across **Google Drive** (`gdrive`), **TeraBox** (`terabox`), **Linux VPS (SSH/SFTP)** (`vps`), **Proton Drive** (`proton`), **MEGA (20 GB E2EE)** (`mega`), and **S3 / Metal Object Storage** (`s3` — AWS, Cloudflare R2, MinIO, Wasabi, Metal) simultaneously with non-conflicting mount letters (`G:`, `T:`, `V:`, `P:`, `M:`, `S:`).
+- **Persisted Connection Intent (`MountRequested`) & 6 Startup Provider Paths**: Clicking **Connect** or **Disconnect** persists per-account `MountRequested` state atomically via `Set-CloudAccountMountRequested` inside a named settings mutex (`Invoke-NSCloudDriveSettingsTransaction`). On startup (`Invoke-StartupAutoMount`) and during watchdog cycles (`Invoke-AutoReconnectWatchdog`), all **6 provider paths** are evaluated only for accounts with both `AutoMount` and `MountRequested` enabled—so manually disconnected drives stay disconnected across restarts, and UI preference saves (`Set-NSCloudDriveUiSettings`) patch only changed keys without overwriting newer accounts or connection intent.
+- **Intelligent Cloud Deduplication & Delta Classifier**: Pre-transfer verification preventing re-uploading files already present in the cloud with identical path, format, and byte size. Distinguishes format changes (e.g. PNG vs JPG) and size mismatches to ensure altered files are always re-sent, with durable queue (`transfer-jobs.json`) and deduplication ledger (`cloud-dedup-ledger.json`) persistence across restarts.
+- **Remote Agent & VPS Workstation Pipeline**: Mount remote VPS environments as native Windows drive letters (`V:`) or transfer directly via `AgentTransferBridge.ps1` and `scripts/Invoke-AgentTransfer.ps1` with optional stream compression (`-Compress`).
+- **Remote Agent Reverse Webhook & Windows Alerts**: Built-in HTTP listener on port 5998 (`AgentWebhookServer.ps1`) enabling autonomous AI agents on Linux VPS or localhost to trigger native Windows desktop toast notifications upon task completion.
+- **Automated Sync Pairs & File Watchers**: Persistent directory sync pairs (`SyncPairManager.ps1` / `scripts/Invoke-SyncPair.ps1`) with scheduled intervals and debounced `FileSystemWatcher` triggers.
+- **Proton Drive, MEGA & S3 Storage Providers**: SRP + 2FA support for Proton Drive, native rclone MEGA backend, and S3-compatible endpoint/bucket configuration via the shared `ProviderContract.ps1` surface.
+- **Drag & Drop Drive Reordering**: Reorder cloud drive cards on the dashboard using drag handles; settings persist across restarts via `CardDisplayOrder`.
+- **Adaptive Bandwidth Throttling**: Adjusts upload/download limits based on real-time network latency probes (`Measure-NetworkLatencyProbe`), with optional backoff when gaming or conferencing processes are detected (`Test-GamingWorkloadActive`).
+- **Smart Notification Engine**: Groups folder uploads, suppresses 0 B background sync notifications, and supports snooze timers (15m, 1h, 4h).
+- **Verified Cache Retention & Detached Dirty Cache Review**: Write-mode VFS mounts (`--vfs-cache-mode writes`), policy-driven post-transfer cleanup (`RemoveAfterVerifiedUpload` default, `KeepCache`, `CustomRetention`), SHA-256 verified staged source cleanup (`StagedCacheCleanupWorker`), strict file-lock protection (`Test-FileInUse`), and review-only protection for detached dirty/ambiguous VFS entries.
+- **On-Demand Analytics Dashboard**: Hardware resource snapshots, per-account storage quotas, and transfer telemetry collected strictly on-demand—zero idle background CPU polling when closed.
+- **Triple-Engine Theme Design**: Options UI offers **Pure Black** and **Pure White**, while the theme engine also retains **Translucent Liquid Glass** (Windows DWM acrylic via `Enable-GlassBackdrop`) for configuration/compatibility use.
+- **Ultra-Low Memory Footprint**: Background tray mode throttles UI timer ticks and invokes Win32 `EmptyWorkingSet` memory trimming.
+
+---
+
+## Windows vs Linux CLI Scope
+
+NS Cloud Drive shares its core provider contract, settings schema, deduplication service, and durable transfer queue across platforms, while adapting the presentation and filesystem layer to each OS:
+
+| Capability | Windows Desktop (`NSCloudDrive.exe` / `src/NSCloudDrive.ps1`) | Linux & Headless CLI (`scripts/nsclouddrive` / `src/cli/nsclouddrive.ps1`) |
+| :--- | :--- | :--- |
+| **Runtime & Host** | Windows PowerShell 5.1 + .NET Framework 4.8 C# launcher (`src/launcher/Program.cs`) + WPF GUI | PowerShell Core (`pwsh` 7+) headless CLI (`src/cli/nsclouddrive.ps1`) with bash wrapper (`scripts/nsclouddrive`) |
+| **VFS & Mount Driver** | WinFsp 2.0+ (`--network-mode`, `--fuse-flag --ThreadCount=64`, `--fuse-flag --FileSystemName=NTFS`) mounted as drive letters (`G:\`, `T:\`, etc.) | Kernel FUSE 3 (`fusermount3` / `/dev/fuse`, `--allow-other`) mounted as directories under `~/CloudDrives/<account>` |
+| **TeraBox Backend** | Local `cpx.exe` WebDAV bridge daemon (`TeraBoxBridgeManager.ps1`) + WebView2 / manual session | Direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`), bypassing Windows `cpx.exe` |
+| **Config, Data & Cache** | `%LOCALAPPDATA%\NSCloudDrive` (config/data) and `D:\CloudCache` default cache | XDG paths (`~/.config/nsclouddrive`, `~/.local/share/nsclouddrive`) and `~/CloudCache` default cache |
+| **Credential Security** | Windows DPAPI (`ProtectedData`) + User/SYSTEM NTFS ACLs (with `icacls` DACL fallback) | POSIX permissions (`chmod 700` / `chmod 600` via `Set-CloudCredentialAcl`) |
+| **GUI / Service Mode** | Native WPF dashboard, System Tray icon, Explorer `MountPoints2` cleanup & DriveIcons | `nsclouddrive daemon` (`systemd` user units) + optional local Python Web UI (`src/web/app.py` on `127.0.0.1:8899`) & Chromium CDP login (`src/web/cdp_interceptor.py`) |
+| **CLI Commands** | Supports `src/cli/nsclouddrive.ps1` (`status`, `accounts`, `mount`, `unmount`, `transfer`, `cloud-copy`, `queue`, `clear-queue`, `recover`, `daemon`, `ui`, `login`) | Same CLI command surface plus `app` / `gui` desktop wrapper (`scripts/nsclouddrive-app`) and GTK bookmark registration |
 
 ---
 
@@ -203,48 +226,68 @@ flowchart TD
 
 ### Component Breakdown
 - **Native Launcher (`NSCloudDrive.exe`)**: 64-bit Windows executable compiled with .NET Framework 4.8 `csc.exe`. Guarantees single-instance window restoration, PerMonitorV2 DPI awareness, and zero black console flashes.
-- **Filesystem Engine (`rclone` + `WinFsp`)**: Leverages rclone's Virtual File System (VFS) with full file-chunk caching (`--vfs-cache-mode full`). WinFsp mounts drives as native Windows Local Disks with fixed volume labels.
-- **TeraBox Bridge (`cpx.exe`)**: High-performance local WebDAV daemon providing bi-directional bridge streaming for TeraBox accounts.
-- **Security & Cryptography**: Native Windows Data Protection API (DPAPI) encrypts all OAuth tokens, refresh tokens, and session cookies with per-user ACL isolation.
+- **Filesystem Engine (`rclone` + `WinFsp` / `FUSE 3`)**: Uses an externally installed `rclone` binary and Virtual File System (VFS) in write-caching mode (`--vfs-cache-mode writes`) with configurable post-transfer retention (`--vfs-cache-max-age`). WinFsp mounts drives as native Windows Local Disks, while Linux uses `fusermount3` directory mounts.
+- **TeraBox Bridge (`cpx.exe` on Windows)**: Uses a separately sourced compatible CloudPlayX (`cpx.exe`) WebDAV bridge daemon for TeraBox accounts on Windows; Linux CLI mounts use the direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`).
+- **Security & Cryptography**: Native Windows Data Protection API (DPAPI) encrypts OAuth tokens, refresh tokens, and session cookies with per-user + SYSTEM ACL isolation on Windows, and POSIX `chmod 600` / `700` permissions on Linux.
 
 ---
 
 ## System Requirements
 
+### Windows Desktop
 - **Operating System**: Windows 10 (version 1809 or higher) or Windows 11 (64-bit).
-- **Runtime Environment**: Microsoft .NET Framework 4.8 (pre-installed on Windows 10/11).
-- **Virtual Filesystem Driver**: [WinFsp](https://winfsp.dev/) (version 2.0 or higher).
-- **Web Engine**: Microsoft Edge WebView2 Runtime (installed by default on Windows 10/11).
+- **Runtime Environment**: Microsoft .NET Framework 4.8 and Windows PowerShell 5.1 (pre-installed on Windows 10/11).
+- **Rclone (`rclone.exe`, required, not bundled)**: Install [rclone](https://rclone.org/) separately and make it available on `PATH`, via `RCLONE_EXE_PATH`, or in app-local tools (`%LOCALAPPDATA%\NSCloudDrive\tools\rclone\rclone.exe`).
+- **Virtual Filesystem Driver (`WinFsp`, required, not bundled)**: Install [WinFsp](https://winfsp.dev/) (version 2.0 or higher) separately for native Windows drive mounting.
+- **TeraBox Bridge (`cpx.exe`, required for Windows TeraBox only, not bundled)**: Windows TeraBox mounts require a separately sourced compatible CloudPlayX `cpx.exe` binary. Provide it via `PATH`, the `CPX_EXE_PATH` environment variable, or app-local tools (`%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe`).
+- **Web Engine (`WebView2`, external dependency)**: Microsoft Edge WebView2 Runtime (installed by default on most Windows 10/11 systems, or available separately from Microsoft if missing; used for in-app browser authentication such as TeraBox session capture).
 - **Local Storage**: 10 GB or more free SSD space recommended for staging cache (e.g., `D:\CloudCache`).
+
+### Linux CLI & Optional Web Dashboard
+- **Operating System**: Linux (`x86_64`, `arm64`, or `arm32`; `scripts/install-linux.sh` supports APT, DNF, YUM, Pacman, Zypper, and APK environments).
+- **Runtime & Tools**: PowerShell Core (`pwsh`), `rclone`, and `fuse3` (`fusermount3` / `/dev/fuse`); `python3` and a Chromium-based browser are required only for the optional local Web UI (`src/web/app.py`) and automated TeraBox browser sign-in (`src/web/cdp_interceptor.py`).
 
 ---
 
-## Quick Start & Installation
+## Quick Start, Packaging & Installation
 
-### Option 1: Complete Portable Release (Recommended for New Users)
-1. Download **[`NSCloudDrive-v1.0.0-Windows-x64.zip`](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive-v1.0.0-Windows-x64.zip)**.
-2. Extract the archive to any folder (e.g. `C:\Tools\NSCloudDrive`).
+### Option 1: Published Release (Recommended for Stable Users)
+1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (currently **`v1.0.0`** until `v1.1` is published).
+2. Download **`NSCloudDrive-v1.0.0-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
 3. Double-click **`NSCloudDrive.exe`** to launch the dashboard.
 
 ### Option 2: Native Executable Launcher (For Cloned Repository)
 If you have cloned this repository, simply double-click **[`NSCloudDrive.exe`](NSCloudDrive.exe)** located directly in the root directory.
 
-### Option 3: Windows Command Prompt
+### Option 3: Windows Command Prompt / PowerShell Terminal
 ```cmd
 .\NSCloudDrive.cmd
 ```
-
-### Option 4: PowerShell Terminal
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\src\NSCloudDrive.ps1
 ```
+
+### Option 4: Linux CLI & Daemon Setup (From Repository or Linux Tarball)
+```bash
+bash ./scripts/install-linux.sh
+nsclouddrive status
+nsclouddrive mount all
+nsclouddrive ui start
+```
+
+### Building Upcoming v1.1 Release Packages from Source
+`scripts/Package-Release.ps1` defaults `-Version` to `'1.1'` (or pass `-Version 1.1` explicitly) when building upcoming v1.1 Windows and Linux archives:
+```powershell
+.\scripts\Package-Release.ps1 -Version 1.1
+```
+This outputs `dist/NSCloudDrive-v1.1-Windows-x64.zip` and `dist/NSCloudDrive-v1.1-Linux-x64.tar.gz` along with `.sha256` checksum files.
 
 ---
 
 ## Windows SmartScreen & Unsigned Binary Notice
 
 > [!NOTE]
-> When launching `NSCloudDrive.exe` for the first time, Windows Defender SmartScreen may display an alert stating:  
+> When launching `NSCloudDrive.exe` for the first time, Windows Defender SmartScreen may display an alert stating:
 > **"Windows protected your PC — Microsoft Defender SmartScreen prevented an unrecognized app from starting."**
 
 ### Why does this appear?
@@ -253,12 +296,10 @@ Commercial Extended Validation (EV) code-signing certificates cost hundreds of d
 ### How to proceed safely:
 1. Click **More info** on the SmartScreen dialog.
 2. Click **Run anyway**.
-3. You can verify the integrity of your download by comparing its SHA-256 checksum against `NSCloudDrive.exe.sha256`:
+3. Verify the integrity of your download against the `.sha256` checksum published with the GitHub release (or against [`NSCloudDrive.exe.sha256`](NSCloudDrive.exe.sha256) when running directly from a cloned repository):
 ```powershell
 Get-FileHash -Path .\NSCloudDrive.exe -Algorithm SHA256
 ```
-Verified Release Hash:
-`0DE503E5671C66DBC5BABBD18960F13BA879DA5A233429B04395C97F860E87EE`
 
 ---
 
@@ -273,9 +314,12 @@ Verified Release Hash:
 6. The drive mounts instantly and appears in File Explorer as a Local Disk.
 
 ### TeraBox Setup
+> [!NOTE]
+> **Windows prerequisite (not bundled):** Windows TeraBox mounts require a separately sourced compatible CloudPlayX `cpx.exe` binary (resolved from `CPX_EXE_PATH`, `%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe`, or `PATH`), alongside `rclone`, WinFsp, and WebView2 Runtime for WebView2 session login. Linux CLI mounts bypass `cpx.exe` and use the direct rclone TeraBox environment.
+
 1. Open NS Cloud Drive and click **Add Cloud Disk** -> **TeraBox**.
 2. Select an available drive letter (e.g., `T:`, `I:`).
-3. Authenticate using your TeraBox session credentials. The internal `cpx.exe` WebDAV bridge daemon connects and initializes virtual drive communication.
+3. Authenticate using your TeraBox session credentials. The external compatible CloudPlayX (`cpx.exe`) WebDAV bridge daemon connects and initializes virtual drive communication.
 4. TeraBox accounts are isolated in distinct directories and mount points.
 
 > [!IMPORTANT]
@@ -322,16 +366,23 @@ NS Cloud Drive ensures cloud synchronization never interrupts competitive gaming
 
 ---
 
-## Cache Management & Inactivity TTL
+## Cache Management, Verified Retention & Detached Dirty Cache Review
 
-Virtual drives stage writes and cache reads locally to provide near-instantaneous file access. NS Cloud Drive manages local disk footprint via a 6-step safe eviction engine:
-1. **Inactivity TTL Eviction**:
-   - Files `< 1 GB`: Evicted after **5 minutes** of inactivity.
-   - Files `1 GB – 3 GB`: Evicted after **20 minutes** of inactivity.
-   - Files `> 3 GB`: Evicted after **45 minutes** of inactivity.
-2. **In-Use Protection (`Test-FileInUse`)**: Files currently open in media players, editors, or office suites are never evicted.
-3. **Dirty Upload Protection**: Unsynchronized local writes (`Dirty: true` in `vfsMeta`) are strictly preserved until remote cloud upload is fully confirmed.
-4. **Cache Inspector Modal**: Click **Inspect Cache** on the Disks page to view every cached item, file sizes, in-use statuses, and evict individual files on demand.
+Virtual drives use `--vfs-cache-mode writes` so normal folder browsing, streaming, and file previews do not fill local storage with read cache. Local cache cleanup is governed by **verified cache retention** and **detached dirty cache review**:
+
+1. **Verified Cache Retention (`PostTransferCachePolicy`)**:
+   - **`RemoveAfterVerifiedUpload` (default for new settings)**: Sets active mount `--vfs-cache-max-age` to `5m`, and removes explicitly selected staged payloads plus paired `vfsMeta` files only after remote upload confirmation (`StagedCacheCleanupWorker` / `Invoke-ConfirmedStagedVfsSourceCleanup`) verifies account namespace, live mount ownership, reparse-point safety, file size, UTC timestamp, and SHA-256 content and metadata fingerprints.
+   - **`KeepCache`**: Retains verified write cache for up to `45m` (`--vfs-cache-max-age 45m`). Unversioned legacy `KeepCache` preferences in existing `settings.json` files are preserved rather than silently overwritten.
+   - **`CustomRetention`**: Allows configuring `PostTransferRetentionMinutes` (`1` to `43200` minutes / 30 days).
+2. **Inactivity TTL Eviction (`Invoke-InactivityCacheEviction`)**:
+   - Non-VFS local cache uses size-dependent inactivity windows (`< 1 GB`: **5 minutes**, `1–3 GB`: **20 minutes**, `> 3 GB`: **45 minutes**).
+   - Clean VFS files inside inactive historical roots expire only after the configured retention window when mount ownership is known and `vfsMeta` explicitly reports `Dirty: false`.
+3. **In-Use & Ownership Protection**:
+   - Files locked by external processes (`Test-FileInUse`) and files inside active or unknown-ownership VFS roots are never evicted (`Remove-SafeCacheFileEntry` fails closed when mount ownership cannot be verified).
+4. **Detached Dirty Cache Review**:
+   - When a remount creates a new VFS namespace or an earlier session leaves dirty/unverified VFS files (`Dirty: true` or missing/malformed `vfsMeta`) outside any active mount cache root, NS Cloud Drive keeps them **review-only**—it neither auto-uploads orphaned cache without an explicit user selection nor bulk-deletes it.
+   - **Clean Cache** (`Invoke-SafeCacheCleanup`) reports preserved detached dirty/unknown writes separately (`SkippedDetachedDirtyCount` / `SkippedDetachedDirtyBytes`) from mount-owned files (`SkippedMountOwnedCount`), and warns: *"An empty current transfer queue does not prove detached uploads finished."*
+   - **Cache Inspector** marks detached dirty/unverified VFS entries as `Upload state unknown or pending` (`IsEvictable = $false`). Re-drop or re-select the original local source files to link matching staged revisions (`Start-SelectedStagedCacheLinkWorker` + `Test-RemoteCloudFileDeduplication`) or queue remaining unsent files.
 
 ---
 
@@ -376,22 +427,19 @@ NS Cloud Drive is engineered to run permanently in the background without wastin
 
 ## Automated Test Suites
 
-NS Cloud Drive includes an extensive regression test suite executed cleanly in Windows PowerShell (`Set-StrictMode -Version Latest`):
+NS Cloud Drive includes an automated regression suite executed under `Set-StrictMode -Version Latest`. The Windows CI workflow (`.github/workflows/ci.yml`) runs PowerShell AST syntax validation, a tracked-file secret scan, and the Windows PowerShell 5.1 master runner:
 
-| Test Suite | Scope & Coverage | Status |
-| :--- | :--- | :--- |
-| `Test-VirtualDriveManager.ps1` | Mount builders, volume labels, conflict resolution, rclone flags | **PASS (14/14)** |
-| `Test-SettingsManager.ps1` | Settings CRUD, DPAPI persistence, atomic file writes | **PASS (6/6)** |
-| `Test-BackendCorrectnessAndSync.ps1` | Staged upload discovery, cancellation, inactivity TTL, TeraBox limits | **PASS (4/4)** |
-| `Test-CacheManagement.ps1` | In-use protection, LRU eviction, quota enforcement, safety boundaries | **PASS (7/7)** |
-| `Test-CloudTransferManager.ps1` | EMA speed smoothing, jitter-free ETA, path traversal defense | **PASS (7/7)** |
-| `Test-OptionsPage.ps1` | WPF options controls, dynamic theming, memory trimming modal | **PASS (47/47)** |
-| `Test-SecurityAudit.ps1` | DPAPI ACLs, OAuth CSRF validation, log secret sanitization | **PASS (25/25)** |
-
-To execute all tests locally:
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-BackendCorrectnessAndSync.ps1
+.\tests\Run-AllTests.ps1
 ```
+
+| Runner / Suite Group | Scope & Coverage | Verification Notes |
+| :--- | :--- | :--- |
+| `tests/Run-AllTests.ps1` (54 scripts) | Settings transactions & `MountRequested` persistence (`Test-SettingsManager.ps1`), 6-provider contracts (`Test-ProviderContracts.ps1`), mount builders & ownership (`Test-VirtualDriveManager.ps1`, `Test-MountOwnershipSafety.ps1`), transfer direction/deduplication/queue recovery (`Test-TransferDirectionAndIdentity.ps1`, `Test-CloudTransferManager.ps1`, `Test-BackendCorrectnessAndSync.ps1`), verified cache cleanup & UI workers (`Test-CacheManagement.ps1`, `Test-CacheUiOperationManager.ps1`, `Test-StagedCacheCleanupWorker.ps1`), WPF UI & security (`Test-OptionsPage.ps1`, `Test-DesktopUIRegression.ps1`, `Test-StartupAutoMountTimer.ps1`, `Test-SecurityAudit.ps1`) | Runs in Windows PowerShell 5.1 (`Test-TeraBoxBridgeManager.ps1` requires `cpx.exe` on the host) |
+| Standalone Cross-Platform, Web UI & E2E Tests | `tests/Test-LinuxCrossPlatformSupport.ps1`, `tests/Test-LinuxDesktopApp.ps1`, `tests/Test-LinuxE2EOpaqueBox.ps1`, `tests/Test-CloudCopySameProviderE2E.ps1`, `tests/Test-WebUiAndBrowserLogin.ps1`, `tests/Test-FullWindowsUIEndToEnd.ps1`, `tests/test_linux_web_dashboard.py` | Executed selectively on Windows / Ubuntu WSL (`pwsh` + `python3` unittest) |
+
+> [!NOTE]
+> **Test scope limits:** Automated suites primarily rely on isolated sandboxes, mocked provider responses, or local `:local:` rclone remotes (with read-only listing checks in specific scripts). They do **not** certify authenticated live uploads across every provider, physical machine reboots, or a full multi-distribution Linux installation matrix. See [docs/engineering/INCIDENTS_AND_FIXES.md](docs/engineering/INCIDENTS_AND_FIXES.md) for per-incident evidence and limits.
 
 ---
 
