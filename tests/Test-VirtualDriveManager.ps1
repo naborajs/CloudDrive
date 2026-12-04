@@ -520,6 +520,15 @@ $vpsMountArgs = Build-RcloneMountArguments -RemoteName 'vps' -DriveLetter 'V' -C
 if ($vpsMountArgs -notcontains '--volname' -or $vpsMountArgs[$vpsMountArgs.IndexOf('--volname') + 1] -ne 'VPS Remote') {
     throw "VPS volume name missing or incorrect: $($vpsMountArgs -join ' ')"
 }
+$longGdMountArgs = Build-RcloneMountArguments -RemoteName 'gdrive' -DriveLetter 'G' -VolumeLabel 'Google Drive (Bidyutraj Sarkar)' -CacheDirectory $env:TEMP -ConfigPath ''
+$longGdVol = $longGdMountArgs[$longGdMountArgs.IndexOf('--volname') + 1]
+if ($longGdVol.Length -gt 24 -or $longGdVol -ne 'GDrive (Bidyutraj S.)') {
+    throw "Long Google Drive volume name was not compacted for Windows Explorer 1-line tile display: '$longGdVol'"
+}
+$exactFitTbArgs = Build-RcloneMountArguments -RemoteName 'terabox' -DriveLetter 'T' -VolumeLabel 'TeraBox Bidyutraj Sarkar' -CacheDirectory $env:TEMP -ConfigPath ''
+if ($exactFitTbArgs[$exactFitTbArgs.IndexOf('--volname') + 1] -ne 'TeraBox Bidyutraj Sarkar') {
+    throw "Short/24-char TeraBox volume label should remain unchanged."
+}
 Write-Output '  [PASS] Distinct provider volume labels verified'
 
 # 9. Test Cache usage statistics calculation
