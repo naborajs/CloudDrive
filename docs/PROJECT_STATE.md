@@ -1,19 +1,19 @@
 # NS Cloud Drive — Project Technical State & Architectural Map
 
 - **Last Updated:** 2026-12-05
-- **Upcoming Release:** `v1.1` (Only published release remains [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/latest))
+- **Upcoming Release:** `v2.0.0` (Only published release remains [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/latest))
 - **Repository Root:** `C:\Users\Naboraj_sarkar\Documents\Codex\CloudDrive`
 - **Current Git Branch:** `main`
-- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `1.1.0.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
+- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `2.0.0.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
 - **Author / Developer:** NABORAJ SARKAR
 
 ---
 
-## 1. Executive Summary & Upcoming v1.1 Operational State
+## 1. Executive Summary & Upcoming v2.0.0 Operational State
 
 NS Cloud Drive mounts remote cloud storage providers and remote servers as native Windows virtual drives (`G:`, `T:`, `V:`, `P:`, `M:`, `S:`) via WinFsp and rclone VFS, and as directory mounts (`~/CloudDrives/<account>`) via a headless `pwsh` CLI + FUSE 3 on Linux.
 
-### Upcoming v1.1 Operational Pillars:
+### Upcoming v2.0.0 Operational Pillars:
 1. **6 Startup Provider Paths & Multi-Provider Ecosystem (`src/providers/ProviderContract.ps1`)**:
    - **Google Drive (`gdrive`)**: Native OAuth PKCE authorization, loopback listener, per-account DPAPI token encryption, API quota inspection.
    - **TeraBox (`terabox`)**: Direct web-session token authorization, built-in WebDAV bridge (`NSCloudDrive.TeraBoxBridge.exe`, with optional external `cpx.exe` override) on Windows or direct rclone TeraBox environment on Linux, bounded concurrency ceiling (2 workers max).
@@ -51,8 +51,8 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 ### 2.1 Git Status & Architecture Summary
 - **Branch:** `main`
 - **Registered Providers (`Get-RegisteredCloudProviders`):** `gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`.
-- **Published Release vs. Upcoming Build:** The only published GitHub Release is `v1.0.0` ([`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)); `v1.1` is upcoming on `main`.
-- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'1.1'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 1.1`), producing `dist/NSCloudDrive-v1.1-Windows-x64.zip` and `dist/NSCloudDrive-v1.1-Linux-x64.tar.gz` with `.sha256` checksums.
+- **Published Release vs. Upcoming Build:** The only published GitHub Release is `v1.0.0` ([`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)); `v2.0.0` is upcoming on `main`.
+- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'2.0.0'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 2.0.0`), producing `dist/NSCloudDrive-v2.0.0-Windows-x64.zip` and `dist/NSCloudDrive-v2.0.0-Linux-x64.tar.gz` with `.sha256` checksums.
 - **Automated Tests:** 55 scripts registered in `tests/Run-AllTests.ps1` (run by `.github/workflows/ci.yml` on Windows); additional standalone cross-platform, Python, and E2E scripts live in `tests/`.
 
 ### 2.2 System & Runtime Dependencies
@@ -145,16 +145,16 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 
 ---
 
-## 6. Upcoming v1.1 Hardening & Open Release Qualification Scope
+## 6. Upcoming v2.0.0 Hardening & Open Release Qualification Scope
 
 For detailed post-`v1.0.0` engineering incident records and exact per-commit test scopes, see [INCIDENTS_AND_FIXES.md](engineering/INCIDENTS_AND_FIXES.md).
 
-- **Completed Code Hardening on `main` for `v1.1`:**
+- **Completed Code Hardening on `main` for `v2.0.0`:**
   - Transaction-safe preference patching (`Set-NSCloudDriveUiSettings`) and persisted per-account connection intent (`MountRequested` via `Set-CloudAccountMountRequested`).
   - All 6 provider paths wired into startup auto-mount (`Invoke-StartupAutoMount`) and auto-reconnect (`Invoke-AutoReconnectWatchdog`).
   - Write-mode VFS mounts (`--vfs-cache-mode writes`), policy-driven cache retention (`RemoveAfterVerifiedUpload` default, legacy `KeepCache` preservation, `CustomRetention`), SHA-256 verified staged source cleanup (`StagedCacheCleanupWorker`), and separate reporting/protection for detached dirty/unknown cache entries (`SkippedDetachedDirtyCount` / `SkippedDetachedDirtyBytes`).
   - Linux `pwsh` CLI (`src/cli/nsclouddrive.ps1`), FUSE 3 mount handling, XDG roots, `systemd` user units, and optional Python Web UI (`src/web/app.py`).
 - **Open Qualification / Release Items:**
-  - Publish GitHub release `v1.1` via `.\scripts\Package-Release.ps1 -Version 1.1` (until published, stable users remain on `v1.0.0` via [`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)).
+  - Publish GitHub release `v2.0.0` via `.\scripts\Package-Release.ps1 -Version 2.0.0` (until published, stable users remain on `v1.0.0` via [`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)).
   - Provider-backed live verification for Proton Drive, MEGA, and S3 when real accounts are configured.
   - Physical machine reboot verification and broader Linux desktop/distribution installation matrix testing.
