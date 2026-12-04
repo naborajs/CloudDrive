@@ -22,6 +22,101 @@ function Get-TeraBoxBridgePort([string]$AccountId = '') {
     return 30000 + [int]($value % 10000)
 }
 
+function Resolve-BuiltInTeraBoxBridgeBinary {
+    [CmdletBinding()]
+    param()
+
+    $rootCandidate = Join-Path $PSScriptRoot '..\..\NSCloudDrive.TeraBoxBridge.exe'
+    if (Test-Path -LiteralPath $rootCandidate -PathType Leaf) {
+        return ([System.IO.Path]::GetFullPath($rootCandidate))
+    }
+
+    $sourceCs = Join-Path $PSScriptRoot '..\bridge\TeraBoxWebDavBridge.cs'
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $localBridge = Join-Path $env:LOCALAPPDATA 'NSCloudDrive\tools\bridge\NSCloudDrive.TeraBoxBridge.exe'
+        $needsBuild = -not (Test-Path -LiteralPath $localBridge -PathType Leaf)
+        if (-not $needsBuild -and (Test-Path -LiteralPath $sourceCs -PathType Leaf)) {
+            $csItem = Get-Item -LiteralPath $sourceCs
+            $exeItem = Get-Item -LiteralPath $localBridge
+            if ($csItem.LastWriteTimeUtc -gt $exeItem.LastWriteTimeUtc) {
+                $needsBuild = $true
+            }
+        }
+
+        if (-not $needsBuild) {
+            return $localBridge
+        }
+
+        if (Test-Path -LiteralPath $sourceCs -PathType Leaf) {
+            $cscPath = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+            if (-not (Test-Path -LiteralPath $cscPath -PathType Leaf)) {
+                $cscPath = Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
+            }
+            if (Test-Path -LiteralPath $cscPath -PathType Leaf) {
+                $bridgeDir = Split-Path -Path $localBridge -Parent
+                if (-not (Test-Path -LiteralPath $bridgeDir -PathType Container)) {
+                    [void](New-Item -ItemType Directory -Path $bridgeDir -Force)
+                }
+                $tempOut = Join-Path $bridgeDir ("NSCloudDrive.TeraBoxBridge." + [Guid]::NewGuid().ToString('N') + ".tmp.exe")
+                try {
+                    $cscArgs = @(
+                        '/nologo',
+                        '/target:exe',
+                        '/platform:x64',
+                        '/optimize+',
+                        "/out:`"$tempOut`"",
+                        '/r:System.dll',
+                        '/r:System.Core.dll',
+                        '/r:System.Net.Http.dll',
+                        '/r:System.Security.dll',
+                        '/r:System.Web.Extensions.dll',
+                        '/r:System.Xml.dll',
+                        "`"$([System.IO.Path]::GetFullPath($sourceCs))`""
+                    )
+                    $pinfo = [System.Diagnostics.ProcessStartInfo]::new()
+                    $pinfo.FileName = $cscPath
+                    $pinfo.Arguments = ($cscArgs -join ' ')
+                    $pinfo.RedirectStandardOutput = $true
+                    $pinfo.RedirectStandardError = $true
+                    $pinfo.UseShellExecute = $false
+                    $pinfo.CreateNoWindow = $true
+                    $proc = [System.Diagnostics.Process]::Start($pinfo)
+                    [void]$proc.StandardOutput.ReadToEnd()
+                    [void]$proc.StandardError.ReadToEnd()
+                    $proc.WaitForExit()
+                    if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath $tempOut -PathType Leaf)) {
+                        if (Test-Path -LiteralPath $localBridge -PathType Leaf) {
+                            try {
+                                $stream = [System.IO.File]::Open($localBridge, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                                $stream.Close()
+                                $stream.Dispose()
+                            } catch {
+                                $oldBackup = "$localBridge.old"
+                                if (Test-Path -LiteralPath $oldBackup -PathType Leaf) {
+                                    Remove-Item -LiteralPath $oldBackup -Force -ErrorAction SilentlyContinue
+                                }
+                                Move-Item -LiteralPath $localBridge -Destination $oldBackup -Force -ErrorAction SilentlyContinue
+                            }
+                        }
+                        Move-Item -LiteralPath $tempOut -Destination $localBridge -Force
+                        return $localBridge
+                    }
+                } catch {
+                    if (Test-Path -LiteralPath $localBridge -PathType Leaf) {
+                        return $localBridge
+                    }
+                } finally {
+                    if (Test-Path -LiteralPath $tempOut) {
+                        Remove-Item -LiteralPath $tempOut -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+        }
+    }
+
+    return $null
+}
+
 function Find-CpxBinary {
     [CmdletBinding()]
     param(
@@ -43,7 +138,7 @@ function Find-CpxBinary {
         return $null
     }
 
-    # 1. Pinned local app tools directory
+    # 1. Pinned local app tools directory (external cpx.exe if explicitly installed)
     if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
         $localTool = Join-Path $env:LOCALAPPDATA 'NSCloudDrive\tools\cpx\cpx.exe'
         if (Test-Path -LiteralPath $localTool -PathType Leaf) {
@@ -51,19 +146,25 @@ function Find-CpxBinary {
         }
     }
 
-    # 2. Extracted downloads package
+    # 2. Built-in NS Cloud Drive TeraBox WebDAV bridge (compiled or auto-compiled via .NET 4.8)
+    $builtInBridge = Resolve-BuiltInTeraBoxBridgeBinary
+    if ($builtInBridge) {
+        return $builtInBridge
+    }
+
+    # 3. Extracted downloads package
     $downloadPath = 'C:\Users\Naboraj_sarkar\Downloads\CloudPlayX_extracted\CloudPlayX\cpx.exe'
     if (Test-Path -LiteralPath $downloadPath -PathType Leaf) {
         return $downloadPath
     }
 
-    # 3. Reference project bin / publish folder
+    # 4. Reference project bin / publish folder
     $refCli = 'D:\Projects\CloudPlayX\src\CloudPlayX.Cli\bin\Debug\net10.0-windows\cpx.exe'
     if (Test-Path -LiteralPath $refCli -PathType Leaf) {
         return $refCli
     }
 
-    # 4. PATH lookup
+    # 5. PATH lookup
     $cmd = Get-Command 'cpx.exe' -ErrorAction SilentlyContinue
     if ($cmd -and $cmd.PSObject.Properties['Source'] -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) {
         return $cmd.Source
@@ -311,7 +412,7 @@ function Start-TeraBoxBridge {
 
     $cpx = Find-CpxBinary
     if (-not $cpx) {
-        throw 'CPX WebDAV bridge daemon executable (cpx.exe) was not found.'
+        throw 'TeraBox WebDAV bridge executable (NSCloudDrive.TeraBoxBridge.exe or cpx.exe) was not found.'
     }
 
     $session = if ($SessionOverride) {
@@ -427,7 +528,7 @@ function Stop-TeraBoxBridge {
     # account bridges; match the quoted argument value itself instead.
     try {
         $expectedHome = [System.IO.Path]::GetFullPath($homeDir).TrimEnd('\')
-        $procs = Get-CimInstance Win32_Process -Filter "Name = 'cpx.exe'" -ErrorAction SilentlyContinue
+        $procs = Get-CimInstance Win32_Process -Filter "Name = 'cpx.exe' OR Name = 'NSCloudDrive.TeraBoxBridge.exe'" -ErrorAction SilentlyContinue
         foreach ($p in $procs) {
             if (-not $p.CommandLine -or -not $p.CommandLine.Contains('terabox-bridge')) { continue }
             $homeArgMatch = [regex]::Match($p.CommandLine, '--home\s+"([^"]+)"|--home\s+([^\s"]+)')
