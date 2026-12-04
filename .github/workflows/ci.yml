@@ -67,6 +67,59 @@ jobs:
           }
           Write-Host "Secret scan passed cleanly. Zero unredacted credentials found."
 
+      - name: Provision Rclone (Pinned Official Windows amd64)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $rcloneVersion = 'v1.73.5'
+          $archiveName = "rclone-$rcloneVersion-windows-amd64.zip"
+          $expectedSha256 = '201567c54304935112b06dfac4ad754786287fb5acfad8889feca8d1cdeba92b'
+          $baseUrl = "https://downloads.rclone.org/$rcloneVersion"
+          $zipPath = Join-Path $env:RUNNER_TEMP $archiveName
+          $sumsPath = Join-Path $env:RUNNER_TEMP "rclone-$rcloneVersion-SHA256SUMS"
+          $extractDir = Join-Path $env:RUNNER_TEMP "rclone-$rcloneVersion"
+
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS" -OutFile $sumsPath -UseBasicParsing
+          Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -UseBasicParsing
+
+          $sumsLine = Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match "^\s*([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($archiveName))\s*$" } | Select-Object -First 1
+          if (-not $sumsLine) {
+              throw "Official SHA256SUMS for $rcloneVersion did not contain an entry for $archiveName."
+          }
+          $officialSha256 = ([regex]::Match($sumsLine, '^\s*([0-9a-fA-F]{64})\b').Groups[1].Value).ToLowerInvariant()
+          if ($officialSha256 -ne $expectedSha256.ToLowerInvariant()) {
+              throw "Official SHA256SUMS mismatch for ${archiveName}: expected $expectedSha256, got $officialSha256."
+          }
+
+          $actualSha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256.ToLowerInvariant()) {
+              throw "Downloaded ${archiveName} SHA256 mismatch: expected $expectedSha256, got $actualSha256."
+          }
+
+          if (Test-Path -LiteralPath $extractDir) {
+              Remove-Item -LiteralPath $extractDir -Recurse -Force
+          }
+          Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+
+          $rcloneExe = Join-Path $extractDir "rclone-$rcloneVersion-windows-amd64\rclone.exe"
+          if (-not (Test-Path -LiteralPath $rcloneExe -PathType Leaf)) {
+              $found = Get-ChildItem -LiteralPath $extractDir -Filter 'rclone.exe' -Recurse -File | Select-Object -First 1
+              if (-not $found) {
+                  throw "Extracted rclone archive did not contain rclone.exe."
+              }
+              $rcloneExe = $found.FullName
+          }
+
+          & $rcloneExe version | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+              throw "Provisioned rclone.exe failed version check with exit code $LASTEXITCODE."
+          }
+
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "RCLONE_EXE_PATH=$rcloneExe`n", [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Provisioned $archiveName (SHA256 verified: $actualSha256) at $rcloneExe"
+
       - name: Run Test Suites
         shell: powershell
         run: |
