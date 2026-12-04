@@ -16,8 +16,8 @@ The repository has synthetic and structural regression tests, but no penetration
 ### B. Trust Boundaries
 1. **Interactive User Session:** NS Cloud Drive runs strictly with the standard interactive user's privileges. It never requires or requests administrative elevation, preventing privilege escalation vulnerabilities.
 2. **Provider Cloud Endpoints:** Google Drive APIs (`googleapis.com`) and TeraBox servers (`terabox.com`). All network communication is enforced over TLS 1.2/1.3 with certificate validation.
-3. **Local Loopback Daemons:** The local CPX WebDAV bridge daemon and rclone communicate strictly over loopback (`127.0.0.1`) with dynamically generated cryptographically random DPAPI-protected bearer/basic passwords. No interfaces are bound to external network adapters.
-4. **Child Process Execution:** External executables (`rclone.exe`, `cpx.exe`, `explorer.exe`) are launched using sanitized, parameter-escaped command-line arguments. User-controlled paths cannot inject arbitrary CLI flags.
+3. **Local Loopback Daemons:** The local TeraBox WebDAV bridge daemon (`NSCloudDrive.TeraBoxBridge.exe` or optional `cpx.exe`) and rclone communicate strictly over loopback (`127.0.0.1`) with dynamically generated cryptographically random DPAPI-protected bearer/basic passwords. No interfaces are bound to external network adapters.
+4. **Child Process Execution:** Child executables (`rclone.exe`, `NSCloudDrive.TeraBoxBridge.exe`, `cpx.exe`, `explorer.exe`) are launched using sanitized, parameter-escaped command-line arguments. User-controlled paths cannot inject arbitrary CLI flags.
 5. **Local Storage & Cache:** `%LOCALAPPDATA%\NSCloudDrive` and the configured cache directory (`D:\CloudCache`). Access is restricted by private NTFS access control lists.
 
 ### C. Authentication & Session Security
