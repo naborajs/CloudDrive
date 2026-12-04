@@ -1,6 +1,6 @@
 # NS Cloud Drive — Project Technical State & Architectural Map
 
-- **Last Updated:** 2026-12-04
+- **Last Updated:** 2026-12-05
 - **Upcoming Release:** `v1.1` (Only published release remains [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/latest))
 - **Repository Root:** `C:\Users\Naboraj_sarkar\Documents\Codex\CloudDrive`
 - **Current Git Branch:** `main`
@@ -16,7 +16,7 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 ### Upcoming v1.1 Operational Pillars:
 1. **6 Startup Provider Paths & Multi-Provider Ecosystem (`src/providers/ProviderContract.ps1`)**:
    - **Google Drive (`gdrive`)**: Native OAuth PKCE authorization, loopback listener, per-account DPAPI token encryption, API quota inspection.
-   - **TeraBox (`terabox`)**: Direct web-session token authorization, local CPX WebDAV bridge (`cpx.exe`) on Windows or direct rclone TeraBox environment on Linux, bounded concurrency ceiling (2 workers max).
+   - **TeraBox (`terabox`)**: Direct web-session token authorization, built-in WebDAV bridge (`NSCloudDrive.TeraBoxBridge.exe`, with optional external `cpx.exe` override) on Windows or direct rclone TeraBox environment on Linux, bounded concurrency ceiling (2 workers max).
    - **Linux VPS / Remote Server (`vps`)**: Direct SSH/SFTP filesystem mount (`V:\`), PEM/OpenSSH private key and password authentication, DPAPI key storage.
    - **Proton Drive (`proton`)**: Zero-knowledge end-to-end encrypted storage via SRP authentication, TOTP 2FA, and dual-password mailbox security.
    - **MEGA (`mega`)**: 20 GB free end-to-end encrypted cloud storage via rclone native MEGA backend, DPAPI credential security (`M:\`).
@@ -38,10 +38,10 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
    - **Bridge & CLI Tools**: `src/services/AgentTransferBridge.ps1`, `src/services/AgentWebhookServer.ps1` (HTTP port 5998), `src/services/SyncPairManager.ps1`, `scripts/Invoke-AgentTransfer.ps1`, `scripts/Invoke-SyncPair.ps1`.
    - **Cloud Deduplication & Durable Queue (`CloudDeduplicationService.ps1`, `CloudTransferManager.ps1`)**: Exact path/format/byte-size verification against remote inventories, `cloud-dedup-ledger.json`, and durable `transfer-jobs.json` queue with lease watchdogs and retry backoff.
 6. **Windows Desktop vs. Linux CLI / Web UI Scope**:
-   - **Windows Desktop**: Native C# launcher (`NSCloudDrive.exe`), PowerShell 5.1 WPF GUI (`src/NSCloudDrive.ps1`), WinFsp 2.0+ NTFS drives, DPAPI + user/SYSTEM NTFS ACLs, and `cpx.exe` TeraBox bridge.
+   - **Windows Desktop**: Native C# launcher (`NSCloudDrive.exe`), PowerShell 5.1 WPF GUI (`src/NSCloudDrive.ps1`), WinFsp 2.0+ NTFS drives, DPAPI + user/SYSTEM NTFS ACLs, and built-in `NSCloudDrive.TeraBoxBridge.exe` TeraBox WebDAV bridge (`src/bridge/TeraBoxWebDavBridge.cs`).
    - **Linux & Cross-Platform CLI (`src/cli/nsclouddrive.ps1`, `scripts/nsclouddrive`)**: Headless `pwsh` CLI (`app`/`gui`, `login`, `status`, `accounts`, `mount`, `unmount`, `transfer`, `cloud-copy`, `queue`, `clear-queue`, `recover`, `ui`, `daemon`), FUSE 3 directory mounts (`~/CloudDrives/<account>`), XDG paths (`~/.config/nsclouddrive`, `~/.local/share/nsclouddrive`, `~/CloudCache`), POSIX `chmod 600`/`700`, direct rclone TeraBox remote, `systemd` user units, and optional Python Web UI (`src/web/app.py` on `127.0.0.1:8899`) + Chromium CDP login (`src/web/cdp_interceptor.py`).
 7. **Automated Verification Harness & Scope Limits**:
-   - `tests/Run-AllTests.ps1` registers **54** Windows PowerShell 5.1 regression scripts (run in `.github/workflows/ci.yml` alongside AST syntax and secret scans). Additional standalone Linux, Python (`tests/test_linux_web_dashboard.py`), and E2E scripts reside in `tests/`.
+   - `tests/Run-AllTests.ps1` registers **55** Windows PowerShell 5.1 regression scripts (run in `.github/workflows/ci.yml` alongside AST syntax and secret scans). Additional standalone Linux, Python (`tests/test_linux_web_dashboard.py`), and E2E scripts reside in `tests/`.
    - Suites primarily use isolated sandboxes, mocks, or `:local:` rclone remotes; authenticated live uploads across Proton/MEGA/S3, physical reboots, and a multi-distro Linux install matrix are not certified by automated tests alone.
 
 ---
@@ -53,10 +53,10 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 - **Registered Providers (`Get-RegisteredCloudProviders`):** `gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`.
 - **Published Release vs. Upcoming Build:** The only published GitHub Release is `v1.0.0` ([`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)); `v1.1` is upcoming on `main`.
 - **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'1.1'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 1.1`), producing `dist/NSCloudDrive-v1.1-Windows-x64.zip` and `dist/NSCloudDrive-v1.1-Linux-x64.tar.gz` with `.sha256` checksums.
-- **Automated Tests:** 54 scripts registered in `tests/Run-AllTests.ps1` (run by `.github/workflows/ci.yml` on Windows); additional standalone cross-platform, Python, and E2E scripts live in `tests/`.
+- **Automated Tests:** 55 scripts registered in `tests/Run-AllTests.ps1` (run by `.github/workflows/ci.yml` on Windows); additional standalone cross-platform, Python, and E2E scripts live in `tests/`.
 
 ### 2.2 System & Runtime Dependencies
-- **Windows Desktop:** Windows 10/11 x64, Windows PowerShell 5.1 (`Set-StrictMode -Version Latest`), .NET Framework 4.8, externally installed WinFsp 2.0+, separately sourced Rclone (`RCLONE_EXE_PATH`, `%LOCALAPPDATA%\NSCloudDrive\tools\rclone\rclone.exe`, or `PATH`), separately sourced compatible CloudPlayX `cpx.exe` for Windows TeraBox (`CPX_EXE_PATH`, `%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe`, or `PATH`), Microsoft Edge WebView2 Runtime, Windows DPAPI (`System.Security.Cryptography.ProtectedData`) with User + SYSTEM NTFS ACLs (`icacls` DACL fallback).
+- **Windows Desktop:** Windows 10/11 x64, Windows PowerShell 5.1 (`Set-StrictMode -Version Latest`), .NET Framework 4.8, externally installed WinFsp 2.0+, separately sourced Rclone (`RCLONE_EXE_PATH`, `%LOCALAPPDATA%\NSCloudDrive\tools\rclone\rclone.exe`, or `PATH`), built-in `NSCloudDrive.TeraBoxBridge.exe` for Windows TeraBox (bundled in release archives and auto-compiled via `.NET 4.8` `csc.exe`, with optional `CPX_EXE_PATH` / `%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe` / `PATH` override), Microsoft Edge WebView2 Runtime, Windows DPAPI (`System.Security.Cryptography.ProtectedData`) with User + SYSTEM NTFS ACLs (`icacls` DACL fallback).
 - **Linux CLI & Optional Web UI:** Linux (`x86_64`, `arm64`, `arm32`), PowerShell Core (`pwsh`), `rclone`, `fuse3` (`fusermount3` / `/dev/fuse`), POSIX `chmod 600` / `700` permissions under XDG roots; `python3` (`src/web/app.py`) and Chromium-based browser (`src/web/cdp_interceptor.py`) for optional Web UI / automated TeraBox browser login.
 
 ---
