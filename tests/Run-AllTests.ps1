@@ -25,6 +25,7 @@ $testScripts = @(
     (Join-Path $PSScriptRoot 'Test-AnalyticsPage.ps1'),
     (Join-Path $PSScriptRoot 'Test-TeraBoxProvider.ps1'),
     (Join-Path $PSScriptRoot 'Test-TeraBoxBridgeManager.ps1'),
+    (Join-Path $PSScriptRoot 'Test-TeraBoxBridgeE2E.ps1'),
     (Join-Path $PSScriptRoot 'Test-GoogleDriveProvider.ps1'),
     (Join-Path $PSScriptRoot 'Test-VpsProvider.ps1'),
     (Join-Path $PSScriptRoot 'Test-ProtonDriveProvider.ps1'),
