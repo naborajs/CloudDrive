@@ -24,29 +24,48 @@ function Get-TeraBoxBridgePort([string]$AccountId = '') {
 
 function Find-CpxBinary {
     [CmdletBinding()]
-    param()
+    param(
+        [string]$CustomPath = ''
+    )
+
+    # 0. Explicit override (parameter first, then environment variable)
+    if (-not [string]::IsNullOrWhiteSpace($CustomPath)) {
+        if (Test-Path -LiteralPath $CustomPath -PathType Leaf) {
+            return $CustomPath
+        }
+        return $null
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($env:CPX_EXE_PATH)) {
+        if (Test-Path -LiteralPath $env:CPX_EXE_PATH -PathType Leaf) {
+            return $env:CPX_EXE_PATH
+        }
+        return $null
+    }
 
     # 1. Pinned local app tools directory
-    $localTool = Join-Path $env:LOCALAPPDATA 'NSCloudDrive\tools\cpx\cpx.exe'
-    if (Test-Path -LiteralPath $localTool) {
-        return $localTool
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $localTool = Join-Path $env:LOCALAPPDATA 'NSCloudDrive\tools\cpx\cpx.exe'
+        if (Test-Path -LiteralPath $localTool -PathType Leaf) {
+            return $localTool
+        }
     }
 
     # 2. Extracted downloads package
     $downloadPath = 'C:\Users\Naboraj_sarkar\Downloads\CloudPlayX_extracted\CloudPlayX\cpx.exe'
-    if (Test-Path -LiteralPath $downloadPath) {
+    if (Test-Path -LiteralPath $downloadPath -PathType Leaf) {
         return $downloadPath
     }
 
     # 3. Reference project bin / publish folder
     $refCli = 'D:\Projects\CloudPlayX\src\CloudPlayX.Cli\bin\Debug\net10.0-windows\cpx.exe'
-    if (Test-Path -LiteralPath $refCli) {
+    if (Test-Path -LiteralPath $refCli -PathType Leaf) {
         return $refCli
     }
 
     # 4. PATH lookup
     $cmd = Get-Command 'cpx.exe' -ErrorAction SilentlyContinue
-    if ($cmd) {
+    if ($cmd -and $cmd.PSObject.Properties['Source'] -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) {
         return $cmd.Source
     }
 
