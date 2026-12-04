@@ -11,6 +11,15 @@
       - Handles single-instance detection and window restoration automatically.
       - Seamlessly hosts and monitors the PowerShell WPF application.
 
+.PARAMETER Version
+    Release version string embedded in the compiled executable metadata (default: 1.1).
+
+.PARAMETER OutputPath
+    Optional output path for the compiled NSCloudDrive.exe binary (default: repo root).
+
+.PARAMETER NoShellIntegration
+    Skips Windows registry AppUserModelID registration, shortcuts, and shell icon cache refresh.
+
 .PARAMETER CreateDesktopShortcut
     Creates a shortcut on the user's Desktop pointing to NSCloudDrive.exe.
 
@@ -21,6 +30,9 @@
     Updates the Windows Startup registry (HKCU\...\Run) to execute NSCloudDrive.exe on login.
 #>
 param(
+    [string]$Version = '1.1',
+    [string]$OutputPath = '',
+    [switch]$NoShellIntegration,
     [switch]$CreateDesktopShortcut,
     [switch]$CreateStartMenuShortcut,
     [switch]$UpdateStartupRegistry
@@ -29,9 +41,48 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$cleanVersion = $Version.Trim().TrimStart('v', 'V')
+if ([string]::IsNullOrWhiteSpace($cleanVersion)) {
+    throw 'Version must not be empty.'
+}
+
+$numericCore = ($cleanVersion -split '[-+]', 2)[0]
+$rawParts = @($numericCore -split '\.')
+if ($rawParts.Count -lt 1 -or $rawParts.Count -gt 4) {
+    throw "Invalid version format '$Version'. Expected 1 to 4 numeric components (e.g. 1.1 or 1.1.0.0)."
+}
+
+$normalizedParts = New-Object System.Collections.Generic.List[string]
+foreach ($part in $rawParts) {
+    if ($part -notmatch '^\d+$') {
+        throw "Invalid numeric version component '$part' in '$Version'."
+    }
+    $parsedPart = [int]$part
+    if ($parsedPart -lt 0 -or $parsedPart -gt 65534) {
+        throw "Version component '$part' in '$Version' must be between 0 and 65534."
+    }
+    $normalizedParts.Add($parsedPart.ToString())
+}
+while ($normalizedParts.Count -lt 4) {
+    $normalizedParts.Add('0')
+}
+$assemblyFourPartVersion = ($normalizedParts.ToArray()) -join '.'
+
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $launcherDir = Join-Path $repoRoot 'src\launcher'
-$outputExe = Join-Path $repoRoot 'NSCloudDrive.exe'
+if ([string]::IsNullOrWhiteSpace($OutputPath)) {
+    $outputExe = Join-Path $repoRoot 'NSCloudDrive.exe'
+} elseif ([System.IO.Path]::IsPathRooted($OutputPath)) {
+    $outputExe = [System.IO.Path]::GetFullPath($OutputPath)
+} else {
+    $outputExe = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).ProviderPath $OutputPath))
+}
+
+$outputDir = Split-Path -Path $outputExe -Parent
+if (-not (Test-Path -LiteralPath $outputDir -PathType Container)) {
+    New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+}
+
 $iconPath = Join-Path $repoRoot 'assets\logos\clouddrive.ico'
 $pngLogo = Join-Path $repoRoot 'assets\logos\clouddrive.png'
 $manifestPath = Join-Path $launcherDir 'app.manifest'
@@ -39,6 +90,7 @@ $programCs = Join-Path $launcherDir 'Program.cs'
 $assemblyCs = Join-Path $launcherDir 'AssemblyInfo.cs'
 
 Write-Host "=== NS Cloud Drive Executable Builder ===" -ForegroundColor Cyan
+Write-Host "Version:       $cleanVersion ($assemblyFourPartVersion)"
 Write-Host "Target output: $outputExe"
 
 # 1. Ensure high-resolution compliant .ico exists
@@ -89,48 +141,77 @@ if (Test-Path -LiteralPath $smaPath -PathType Leaf) {
     $compilerArgs += "/r:`"$smaPath`""
 }
 
-if ($iconPath -and (Test-Path -LiteralPath $iconPath -PathType Leaf)) {
-    $compilerArgs += "/win32icon:`"$iconPath`""
-}
-if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
-    $compilerArgs += "/win32manifest:`"$manifestPath`""
-}
+$tempBuildDir = Join-Path ([System.IO.Path]::GetTempPath()) ("NSCloudDrive-build-" + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tempBuildDir -Force | Out-Null
 
-$compilerArgs += "`"$programCs`""
-$compilerArgs += "`"$assemblyCs`""
-
-# Handle locked executable if currently running
-if (Test-Path -LiteralPath $outputExe -PathType Leaf) {
-    try {
-        $testStream = [System.IO.File]::Open($outputExe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-        $testStream.Close()
-        $testStream.Dispose()
-    } catch {
-        $oldBackup = "$outputExe.old"
-        if (Test-Path -LiteralPath $oldBackup) { Remove-Item -LiteralPath $oldBackup -Force -ErrorAction SilentlyContinue }
-        Move-Item -LiteralPath $outputExe -Destination $oldBackup -Force
-        Write-Host "Existing running executable moved to $oldBackup for replacement." -ForegroundColor Yellow
+try {
+    # Generate version-matched metadata in a temp directory so clean worktrees are never modified
+    $assemblyText = [System.IO.File]::ReadAllText($assemblyCs, [System.Text.Encoding]::UTF8)
+    $assemblyText = [regex]::Replace($assemblyText, '(\[assembly:\s*AssemblyVersion\(")[^"]*("\)\])', ('${1}' + $assemblyFourPartVersion + '${2}'))
+    $assemblyText = [regex]::Replace($assemblyText, '(\[assembly:\s*AssemblyFileVersion\(")[^"]*("\)\])', ('${1}' + $assemblyFourPartVersion + '${2}'))
+    $escapedCleanVersion = $cleanVersion.Replace('$', '$$')
+    if ($assemblyText -match '\[assembly:\s*AssemblyInformationalVersion\("[^"]*"\)\]') {
+        $assemblyText = [regex]::Replace($assemblyText, '(\[assembly:\s*AssemblyInformationalVersion\(")[^"]*("\)\])', ('${1}' + $escapedCleanVersion + '${2}'))
+    } else {
+        $assemblyText = $assemblyText.TrimEnd() + "`r`n[assembly: AssemblyInformationalVersion(`"$cleanVersion`")]`r`n"
     }
-}
+    $buildAssemblyCs = Join-Path $tempBuildDir 'AssemblyInfo.cs'
+    [System.IO.File]::WriteAllText($buildAssemblyCs, $assemblyText, (New-Object System.Text.UTF8Encoding($true)))
 
-# 4. Compile
-Write-Host "Compiling NSCloudDrive.exe..." -ForegroundColor Cyan
-$pinfo = New-Object System.Diagnostics.ProcessStartInfo
-$pinfo.FileName = $cscPath
-$pinfo.Arguments = ($compilerArgs -join ' ')
-$pinfo.RedirectStandardOutput = $true
-$pinfo.RedirectStandardError = $true
-$pinfo.UseShellExecute = $false
-$pinfo.CreateNoWindow = $true
+    $buildManifestPath = $null
+    if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+        $manifestText = [System.IO.File]::ReadAllText($manifestPath, [System.Text.Encoding]::UTF8)
+        $manifestText = [regex]::Replace($manifestText, '(<assemblyIdentity\s+[^>]*version=")[^"]*(")', ('${1}' + $assemblyFourPartVersion + '${2}'))
+        $buildManifestPath = Join-Path $tempBuildDir 'app.manifest'
+        [System.IO.File]::WriteAllText($buildManifestPath, $manifestText, (New-Object System.Text.UTF8Encoding($false)))
+    }
 
-$proc = [System.Diagnostics.Process]::Start($pinfo)
-$stdout = $proc.StandardOutput.ReadToEnd()
-$stderr = $proc.StandardError.ReadToEnd()
-$proc.WaitForExit()
+    if ($iconPath -and (Test-Path -LiteralPath $iconPath -PathType Leaf)) {
+        $compilerArgs += "/win32icon:`"$iconPath`""
+    }
+    if ($buildManifestPath -and (Test-Path -LiteralPath $buildManifestPath -PathType Leaf)) {
+        $compilerArgs += "/win32manifest:`"$buildManifestPath`""
+    }
 
-if ($proc.ExitCode -ne 0) {
-    Write-Error "Compilation failed with exit code $($proc.ExitCode):`n$stdout`n$stderr"
-    return $false
+    $compilerArgs += "`"$programCs`""
+    $compilerArgs += "`"$buildAssemblyCs`""
+
+    # Handle locked executable if currently running
+    if (Test-Path -LiteralPath $outputExe -PathType Leaf) {
+        try {
+            $testStream = [System.IO.File]::Open($outputExe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            $testStream.Close()
+            $testStream.Dispose()
+        } catch {
+            $oldBackup = "$outputExe.old"
+            if (Test-Path -LiteralPath $oldBackup) { Remove-Item -LiteralPath $oldBackup -Force -ErrorAction SilentlyContinue }
+            Move-Item -LiteralPath $outputExe -Destination $oldBackup -Force
+            Write-Host "Existing running executable moved to $oldBackup for replacement." -ForegroundColor Yellow
+        }
+    }
+
+    # 4. Compile
+    Write-Host "Compiling NSCloudDrive.exe..." -ForegroundColor Cyan
+    $pinfo = New-Object System.Diagnostics.ProcessStartInfo
+    $pinfo.FileName = $cscPath
+    $pinfo.Arguments = ($compilerArgs -join ' ')
+    $pinfo.RedirectStandardOutput = $true
+    $pinfo.RedirectStandardError = $true
+    $pinfo.UseShellExecute = $false
+    $pinfo.CreateNoWindow = $true
+
+    $proc = [System.Diagnostics.Process]::Start($pinfo)
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+
+    if ($proc.ExitCode -ne 0) {
+        throw "Compilation failed with exit code $($proc.ExitCode):`n$stdout`n$stderr"
+    }
+} finally {
+    if (Test-Path -LiteralPath $tempBuildDir) {
+        Remove-Item -LiteralPath $tempBuildDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if (-not (Test-Path -LiteralPath $outputExe -PathType Leaf)) {
@@ -146,88 +227,98 @@ $versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($outputExe)
 Write-Host "File Description: $($versionInfo.FileDescription)"
 Write-Host "Product Name:     $($versionInfo.ProductName)"
 Write-Host "Company Name:     $($versionInfo.CompanyName)"
+Write-Host "File Version:     $($versionInfo.FileVersion)"
 Write-Host "Product Version:  $($versionInfo.ProductVersion)"
 
-# 5. Optional: Desktop Shortcut
-if ($CreateDesktopShortcut) {
+if ($versionInfo.FileVersion -ne $assemblyFourPartVersion) {
+    throw "Built executable FileVersion '$($versionInfo.FileVersion)' does not match expected '$assemblyFourPartVersion'."
+}
+if ($versionInfo.ProductVersion -ne $cleanVersion) {
+    throw "Built executable ProductVersion '$($versionInfo.ProductVersion)' does not match expected '$cleanVersion'."
+}
+
+if (-not $NoShellIntegration) {
+    # 5. Optional: Desktop Shortcut
+    if ($CreateDesktopShortcut) {
+        try {
+            $desktopDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+            $shortcutPath = Join-Path $desktopDir 'NS Cloud Drive.lnk'
+            $wsh = New-Object -ComObject WScript.Shell
+            $sc = $wsh.CreateShortcut($shortcutPath)
+            $sc.TargetPath = $outputExe
+            $sc.WorkingDirectory = $repoRoot
+            $sc.Description = 'NS Cloud Drive Virtual Filesystem Manager'
+            if ($iconPath -and (Test-Path -LiteralPath $iconPath)) {
+                $sc.IconLocation = "$outputExe,0"
+            }
+            $sc.Save()
+            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($sc) | Out-Null
+            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh) | Out-Null
+            Write-Host "Desktop shortcut created: $shortcutPath" -ForegroundColor Green
+        } catch {
+            Write-Warning "Could not create desktop shortcut: $($_.Exception.Message)"
+        }
+    }
+
+    # 6. Optional: Start Menu Shortcut
+    if ($CreateStartMenuShortcut) {
+        try {
+            $programsDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+            $shortcutPath = Join-Path $programsDir 'NS Cloud Drive.lnk'
+            $wsh = New-Object -ComObject WScript.Shell
+            $sc = $wsh.CreateShortcut($shortcutPath)
+            $sc.TargetPath = $outputExe
+            $sc.WorkingDirectory = $repoRoot
+            $sc.Description = 'NS Cloud Drive Virtual Filesystem Manager'
+            if ($iconPath -and (Test-Path -LiteralPath $iconPath)) {
+                $sc.IconLocation = "$outputExe,0"
+            }
+            $sc.Save()
+            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($sc) | Out-Null
+            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh) | Out-Null
+            Write-Host "Start Menu shortcut created: $shortcutPath" -ForegroundColor Green
+        } catch {
+            Write-Warning "Could not create Start Menu shortcut: $($_.Exception.Message)"
+        }
+    }
+
+    # 6b. Register AppUserModelID for Windows Shell Toast Notifications
     try {
-        $desktopDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
-        $shortcutPath = Join-Path $desktopDir 'NS Cloud Drive.lnk'
-        $wsh = New-Object -ComObject WScript.Shell
-        $sc = $wsh.CreateShortcut($shortcutPath)
-        $sc.TargetPath = $outputExe
-        $sc.WorkingDirectory = $repoRoot
-        $sc.Description = 'NS Cloud Drive Virtual Filesystem Manager'
+        $aumidKey = 'HKCU:\Software\Classes\AppUserModelId\NSCloud.NSCloudDrive'
+        if (-not (Test-Path -LiteralPath $aumidKey)) {
+            New-Item -Path $aumidKey -Force | Out-Null
+        }
+        Set-ItemProperty -Path $aumidKey -Name 'DisplayName' -Value 'NS Cloud Drive' -Type String -Force
         if ($iconPath -and (Test-Path -LiteralPath $iconPath)) {
-            $sc.IconLocation = "$outputExe,0"
+            Set-ItemProperty -Path $aumidKey -Name 'IconUri' -Value $iconPath -Type String -Force
         }
-        $sc.Save()
-        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($sc) | Out-Null
-        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh) | Out-Null
-        Write-Host "Desktop shortcut created: $shortcutPath" -ForegroundColor Green
+        Set-ItemProperty -Path $aumidKey -Name 'IconBackgroundColor' -Value '0' -Type String -Force
+        Write-Host "AppUserModelID registered for Windows Shell Toast notifications." -ForegroundColor Green
     } catch {
-        Write-Warning "Could not create desktop shortcut: $($_.Exception.Message)"
+        Write-Warning "Could not register AppUserModelID: $($_.Exception.Message)"
     }
-}
 
-# 6. Optional: Start Menu Shortcut
-if ($CreateStartMenuShortcut) {
+    # 7. Optional: Update Windows Startup Registry
+    if ($UpdateStartupRegistry) {
+        try {
+            . (Join-Path $repoRoot 'src\services\SettingsManager.ps1')
+            $settings = Get-NSCloudDriveSettings
+            if ($settings -and $settings.AutoStartWithWindows) {
+                Set-WindowsStartupEnabled -Enable $true
+                Write-Host "Windows Startup registry updated to point to NSCloudDrive.exe." -ForegroundColor Green
+            }
+        } catch {
+            Write-Warning "Could not update startup registry: $($_.Exception.Message)"
+        }
+    }
+
+    # 8. Flush Windows Shell Icon Cache
     try {
-        $programsDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
-        $shortcutPath = Join-Path $programsDir 'NS Cloud Drive.lnk'
-        $wsh = New-Object -ComObject WScript.Shell
-        $sc = $wsh.CreateShortcut($shortcutPath)
-        $sc.TargetPath = $outputExe
-        $sc.WorkingDirectory = $repoRoot
-        $sc.Description = 'NS Cloud Drive Virtual Filesystem Manager'
-        if ($iconPath -and (Test-Path -LiteralPath $iconPath)) {
-            $sc.IconLocation = "$outputExe,0"
-        }
-        $sc.Save()
-        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($sc) | Out-Null
-        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh) | Out-Null
-        Write-Host "Start Menu shortcut created: $shortcutPath" -ForegroundColor Green
-    } catch {
-        Write-Warning "Could not create Start Menu shortcut: $($_.Exception.Message)"
-    }
+        Add-Type -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);' -Name 'ShellNotify' -Namespace 'NSCloudDrive' -ErrorAction SilentlyContinue
+        [NSCloudDrive.ShellNotify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero) # SHCNE_ASSOCCHANGED
+        Write-Host "Windows Shell icon cache refreshed." -ForegroundColor Green
+    } catch { }
 }
-
-# 6b. Register AppUserModelID for Windows Shell Toast Notifications
-try {
-    $aumidKey = 'HKCU:\Software\Classes\AppUserModelId\NSCloud.NSCloudDrive'
-    if (-not (Test-Path -LiteralPath $aumidKey)) {
-        New-Item -Path $aumidKey -Force | Out-Null
-    }
-    Set-ItemProperty -Path $aumidKey -Name 'DisplayName' -Value 'NS Cloud Drive' -Type String -Force
-    if ($iconPath -and (Test-Path -LiteralPath $iconPath)) {
-        Set-ItemProperty -Path $aumidKey -Name 'IconUri' -Value $iconPath -Type String -Force
-    }
-    Set-ItemProperty -Path $aumidKey -Name 'IconBackgroundColor' -Value '0' -Type String -Force
-    Write-Host "AppUserModelID registered for Windows Shell Toast notifications." -ForegroundColor Green
-} catch {
-    Write-Warning "Could not register AppUserModelID: $($_.Exception.Message)"
-}
-
-# 7. Optional: Update Windows Startup Registry
-if ($UpdateStartupRegistry) {
-    try {
-        . (Join-Path $repoRoot 'src\services\SettingsManager.ps1')
-        $settings = Get-NSCloudDriveSettings
-        if ($settings -and $settings.AutoStartWithWindows) {
-            Set-WindowsStartupEnabled -Enable $true
-            Write-Host "Windows Startup registry updated to point to NSCloudDrive.exe." -ForegroundColor Green
-        }
-    } catch {
-        Write-Warning "Could not update startup registry: $($_.Exception.Message)"
-    }
-}
-
-# 8. Flush Windows Shell Icon Cache
-try {
-    Add-Type -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);' -Name 'ShellNotify' -Namespace 'NSCloudDrive' -ErrorAction SilentlyContinue
-    [NSCloudDrive.ShellNotify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero) # SHCNE_ASSOCCHANGED
-    Write-Host "Windows Shell icon cache refreshed." -ForegroundColor Green
-} catch { }
 
 Write-Host "Done! NSCloudDrive.exe is ready for use." -ForegroundColor Cyan
 return $true
