@@ -1932,7 +1932,11 @@ function Get-TransferRetryDelaySeconds {
         return [Math]::Max(1.0, [Math]::Min(3600.0, [double]$Matches[1]))
     }
     $exponent = [Math]::Max(0, [Math]::Min(9, $RetryCount))
-    return [Math]::Min(300.0, [Math]::Pow(2.0, $exponent))
+    $delay = [Math]::Min(300.0, [Math]::Pow(2.0, $exponent))
+    if ($RetryCount -ge 1) {
+        $delay = [Math]::Max(10.0, $delay)
+    }
+    return $delay
 }
 
 # ==============================================================================
