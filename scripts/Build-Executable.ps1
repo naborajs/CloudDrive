@@ -12,7 +12,7 @@
       - Seamlessly hosts and monitors the PowerShell WPF application.
 
 .PARAMETER Version
-    Release version string embedded in the compiled executable metadata (default: 1.1).
+    Release version string embedded in the compiled executable metadata (default: 2.0.0).
 
 .PARAMETER OutputPath
     Optional output path for the compiled NSCloudDrive.exe binary (default: repo root).
@@ -30,7 +30,7 @@
     Updates the Windows Startup registry (HKCU\...\Run) to execute NSCloudDrive.exe on login.
 #>
 param(
-    [string]$Version = '1.1',
+    [string]$Version = '2.0.0',
     [string]$OutputPath = '',
     [switch]$NoShellIntegration,
     [switch]$CreateDesktopShortcut,
@@ -49,7 +49,7 @@ if ([string]::IsNullOrWhiteSpace($cleanVersion)) {
 $numericCore = ($cleanVersion -split '[-+]', 2)[0]
 $rawParts = @($numericCore -split '\.')
 if ($rawParts.Count -lt 1 -or $rawParts.Count -gt 4) {
-    throw "Invalid version format '$Version'. Expected 1 to 4 numeric components (e.g. 1.1 or 1.1.0.0)."
+    throw "Invalid version format '$Version'. Expected 1 to 4 numeric components (e.g. 2.0.0 or 2.0.0.0)."
 }
 
 $normalizedParts = New-Object System.Collections.Generic.List[string]
