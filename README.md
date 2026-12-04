@@ -155,7 +155,7 @@ NS Cloud Drive shares its core provider contract, settings schema, deduplication
 | :--- | :--- | :--- |
 | **Runtime & Host** | Windows PowerShell 5.1 + .NET Framework 4.8 C# launcher (`src/launcher/Program.cs`) + WPF GUI | PowerShell Core (`pwsh` 7+) headless CLI (`src/cli/nsclouddrive.ps1`) with bash wrapper (`scripts/nsclouddrive`) |
 | **VFS & Mount Driver** | WinFsp 2.0+ (`--network-mode`, `--fuse-flag --ThreadCount=64`, `--fuse-flag --FileSystemName=NTFS`) mounted as drive letters (`G:\`, `T:\`, etc.) | Kernel FUSE 3 (`fusermount3` / `/dev/fuse`, `--allow-other`) mounted as directories under `~/CloudDrives/<account>` |
-| **TeraBox Backend** | Local `cpx.exe` WebDAV bridge daemon (`TeraBoxBridgeManager.ps1`) + WebView2 / manual session | Direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`), bypassing Windows `cpx.exe` |
+| **TeraBox Backend** | Built-in `NSCloudDrive.TeraBoxBridge.exe` WebDAV bridge (`TeraBoxBridgeManager.ps1`, optional `cpx.exe` override) + WebView2 / manual session | Direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`), bypassing Windows WebDAV bridge |
 | **Config, Data & Cache** | `%LOCALAPPDATA%\NSCloudDrive` (config/data) and `D:\CloudCache` default cache | XDG paths (`~/.config/nsclouddrive`, `~/.local/share/nsclouddrive`) and `~/CloudCache` default cache |
 | **Credential Security** | Windows DPAPI (`ProtectedData`) + User/SYSTEM NTFS ACLs (with `icacls` DACL fallback) | POSIX permissions (`chmod 700` / `chmod 600` via `Set-CloudCredentialAcl`) |
 | **GUI / Service Mode** | Native WPF dashboard, System Tray icon, Explorer `MountPoints2` cleanup & DriveIcons | `nsclouddrive daemon` (`systemd` user units) + optional local Python Web UI (`src/web/app.py` on `127.0.0.1:8899`) & Chromium CDP login (`src/web/cdp_interceptor.py`) |
@@ -185,7 +185,7 @@ flowchart TD
 
     subgraph Providers ["Cloud & Remote Integrations"]
         GD["Google Drive API v3\n(OAuth 2.0 PKCE Loopback)"]
-        TB["TeraBox WebDAV Bridge\n(cpx.exe Daemon + Cookie Auth)"]
+        TB["TeraBox WebDAV Bridge\n(Built-in NSCloudDrive.TeraBoxBridge.exe + Cookie Auth)"]
         VPS["VPS / Remote Server\n(SSH & SFTP / Key & Pass Auth)"]
         PD["Proton Drive\n(Zero-Knowledge SRP / Encryption)"]
         MG["MEGA Storage\n(20 GB E2EE / rclone mega backend)"]
@@ -435,7 +435,7 @@ NS Cloud Drive includes an automated regression suite executed under `Set-Strict
 
 | Runner / Suite Group | Scope & Coverage | Verification Notes |
 | :--- | :--- | :--- |
-| `tests/Run-AllTests.ps1` (54 scripts) | Settings transactions & `MountRequested` persistence (`Test-SettingsManager.ps1`), 6-provider contracts (`Test-ProviderContracts.ps1`), mount builders & ownership (`Test-VirtualDriveManager.ps1`, `Test-MountOwnershipSafety.ps1`), transfer direction/deduplication/queue recovery (`Test-TransferDirectionAndIdentity.ps1`, `Test-CloudTransferManager.ps1`, `Test-BackendCorrectnessAndSync.ps1`), verified cache cleanup & UI workers (`Test-CacheManagement.ps1`, `Test-CacheUiOperationManager.ps1`, `Test-StagedCacheCleanupWorker.ps1`), WPF UI & security (`Test-OptionsPage.ps1`, `Test-DesktopUIRegression.ps1`, `Test-StartupAutoMountTimer.ps1`, `Test-SecurityAudit.ps1`) | Runs in Windows PowerShell 5.1 (`Test-TeraBoxBridgeManager.ps1` requires `cpx.exe` on the host) |
+| `tests/Run-AllTests.ps1` (55 scripts) | Settings transactions & `MountRequested` persistence (`Test-SettingsManager.ps1`), 6-provider contracts (`Test-ProviderContracts.ps1`), built-in TeraBox WebDAV bridge & live `rclone` E2E (`Test-TeraBoxBridgeManager.ps1`, `Test-TeraBoxBridgeE2E.ps1`), mount builders & ownership (`Test-VirtualDriveManager.ps1`, `Test-MountOwnershipSafety.ps1`), transfer direction/deduplication/queue recovery (`Test-TransferDirectionAndIdentity.ps1`, `Test-CloudTransferManager.ps1`, `Test-BackendCorrectnessAndSync.ps1`), verified cache cleanup & UI workers (`Test-CacheManagement.ps1`, `Test-CacheUiOperationManager.ps1`, `Test-StagedCacheCleanupWorker.ps1`), WPF UI & security (`Test-OptionsPage.ps1`, `Test-DesktopUIRegression.ps1`, `Test-StartupAutoMountTimer.ps1`, `Test-SecurityAudit.ps1`) | Runs in Windows PowerShell 5.1 (`NSCloudDrive.TeraBoxBridge.exe` auto-compiles via `.NET 4.8` `csc.exe` when absent) |
 | Standalone Cross-Platform, Web UI & E2E Tests | `tests/Test-LinuxCrossPlatformSupport.ps1`, `tests/Test-LinuxDesktopApp.ps1`, `tests/Test-LinuxE2EOpaqueBox.ps1`, `tests/Test-CloudCopySameProviderE2E.ps1`, `tests/Test-WebUiAndBrowserLogin.ps1`, `tests/Test-FullWindowsUIEndToEnd.ps1`, `tests/test_linux_web_dashboard.py` | Executed selectively on Windows / Ubuntu WSL (`pwsh` + `python3` unittest) |
 
 > [!NOTE]
