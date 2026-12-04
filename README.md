@@ -19,9 +19,9 @@
   <a href="#system-requirements"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(64--bit)%20WPF-blue.svg" alt="Windows Platform" /></a>
   <a href="#windows-vs-linux-cli-scope"><img src="https://img.shields.io/badge/Linux-pwsh%20CLI%20%2B%20FUSE%203-teal.svg" alt="Linux CLI Platform" /></a>
   <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/VFS%20Engine-rclone%20%2B%20WinFsp%20%2F%20FUSE-orange.svg" alt="VFS Engine" /></a>
-  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Published%20Release-v1.0.0%20(v1.1%20Upcoming)-brightgreen.svg" alt="Published Release" /></a>
+  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Published%20Release-v1.0.0%20(v2.0.0%20Upcoming)-brightgreen.svg" alt="Published Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source--Available%20(Non--Commercial)-blue.svg" alt="License" /></a>
-  <a href="#automated-test-suites"><img src="https://img.shields.io/badge/CI%20Suites-Windows%20PS%205.1%20(54%20Scripts)-informational.svg" alt="CI Test Suites" /></a>
+  <a href="#automated-test-suites"><img src="https://img.shields.io/badge/CI%20Suites-Windows%20PS%205.1%20(55%20Scripts)-informational.svg" alt="CI Test Suites" /></a>
 </p>
 
 <p align="center">
@@ -39,7 +39,7 @@
 ## ⬇️ Download & Quick Launch
 
 > [!NOTE]
-> **Release status:** The only currently published GitHub Release is **`v1.0.0`**, while **`v1.1`** is currently in preparation on `main`. Stable users should download from **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** until `v1.1` is published.
+> **Release status:** The only currently published GitHub Release is **`v1.0.0`**, while **`v2.0.0`** is currently in preparation on `main`. Stable users should download from **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** until `v2.0.0` is published.
 
 [![Download Latest Stable Release](https://img.shields.io/badge/Latest%20Stable%20Release-releases%2Flatest%20(v1.0.0)-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
 &nbsp;&nbsp;
@@ -47,10 +47,10 @@
 
 | Download / Channel | Description | Direct Link | Status |
 | :--- | :--- | :--- | :--- |
-| **`GitHub Latest Release`** | Recommended entry point for stable users (currently **`v1.0.0`** until `v1.1` is published) | [🚀 **Open releases/latest**](https://github.com/naborajs/CloudDrive/releases/latest) | **Live (`v1.0.0`)** |
+| **`GitHub Latest Release`** | Recommended entry point for stable users (currently **`v1.0.0`** until `v2.0.0` is published) | [🚀 **Open releases/latest**](https://github.com/naborajs/CloudDrive/releases/latest) | **Live (`v1.0.0`)** |
 | **`NSCloudDrive.exe` (`v1.0.0`)** | Published 64-bit Windows Standalone Launcher | [⬇️ **Download EXE (`v1.0.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive.exe) | Published |
 | **`NSCloudDrive-v1.0.0-Windows-x64.zip`** | Published Portable Windows Release Archive | [📦 **Download ZIP (`v1.0.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive-v1.0.0-Windows-x64.zip) | [SHA-256](dist/NSCloudDrive-v1.0.0-Windows-x64.zip.sha256) |
-| **`Upcoming v1.1 (main)`** | Source preview & packager target (`.\scripts\Package-Release.ps1 -Version 1.1`) | [📂 **View Repository `main`**](https://github.com/naborajs/CloudDrive) | In preparation |
+| **`Upcoming v2.0.0 (main)`** | Source preview & packager target (`.\scripts\Package-Release.ps1 -Version 2.0.0`) | [📂 **View Repository `main`**](https://github.com/naborajs/CloudDrive) | In preparation |
 | **`Community Hub`** | Feature requests, future releases, Q&A, and community chat | [💬 **Join Discussion #1**](https://github.com/naborajs/CloudDrive/discussions/1) | Active |
 
 > [!TIP]
@@ -93,7 +93,7 @@
 
 **NS Cloud Drive** transforms your cloud storage accounts (**Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, and **S3 / Metal Object Storage**) and remote servers (**Linux VPS via SSH/SFTP**) into native Windows virtual drives in File Explorer—and directory mounts via a headless CLI and companion Web UI on Linux. Files appear like local drives with capacity bars, folder browsing, drag-and-drop transfers, and on-demand streaming.
 
-Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v1.1** adds:
+Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v2.0.0** adds:
 - **Persisted Connection Intent & 6 Startup Provider Paths**: Explicit per-account `MountRequested` state persisted independently from `AutoMount` and UI preferences, plus unified startup restore and auto-reconnect support across all **6 providers** (`gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`).
 - **Verified Cache Retention**: Mounts use `--vfs-cache-mode writes` so ordinary browsing and previews do not fill the VFS cache. New configurations default to `RemoveAfterVerifiedUpload` (while preserving legacy `KeepCache` user preferences), and background staged cleanup removes exact source payloads and paired `vfsMeta` files only after remote confirmation and SHA-256 verification.
 - **Detached Dirty Cache Review**: Unverified or dirty VFS files left outside active mount cache roots are never auto-uploaded or bulk-deleted; they are preserved for review, reported separately during cache cleanup, and surfaced in Cache Inspector as `Upload state unknown or pending`.
@@ -252,7 +252,7 @@ flowchart TD
 ## Quick Start, Packaging & Installation
 
 ### Option 1: Published Release (Recommended for Stable Users)
-1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (currently **`v1.0.0`** until `v1.1` is published).
+1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (currently **`v1.0.0`** until `v2.0.0` is published).
 2. Download **`NSCloudDrive-v1.0.0-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
 3. Double-click **`NSCloudDrive.exe`** to launch the dashboard.
 
@@ -275,12 +275,12 @@ nsclouddrive mount all
 nsclouddrive ui start
 ```
 
-### Building Upcoming v1.1 Release Packages from Source
-`scripts/Package-Release.ps1` defaults `-Version` to `'1.1'` (or pass `-Version 1.1` explicitly) when building upcoming v1.1 Windows and Linux archives:
+### Building Upcoming v2.0.0 Release Packages from Source
+`scripts/Package-Release.ps1` defaults `-Version` to `'2.0.0'` (or pass `-Version 2.0.0` explicitly) when building upcoming v2.0.0 Windows and Linux archives:
 ```powershell
-.\scripts\Package-Release.ps1 -Version 1.1
+.\scripts\Package-Release.ps1 -Version 2.0.0
 ```
-This outputs `dist/NSCloudDrive-v1.1-Windows-x64.zip` and `dist/NSCloudDrive-v1.1-Linux-x64.tar.gz` along with `.sha256` checksum files.
+This outputs `dist/NSCloudDrive-v2.0.0-Windows-x64.zip` and `dist/NSCloudDrive-v2.0.0-Linux-x64.tar.gz` along with `.sha256` checksum files.
 
 ---
 
