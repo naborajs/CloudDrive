@@ -62,6 +62,14 @@ try {
     }
     Write-Output "  [PASS] Real Find-CpxBinary verified with explicit override fixtures: $cpxCustom"
 
+    # 1b. Verify built-in bridge discovery/auto-compile when external cpx.exe is absent
+    Remove-Item -LiteralPath $sandboxLocalCpx -Force
+    $builtInBridge = Find-CpxBinary
+    if (-not $builtInBridge -or -not (Test-Path -LiteralPath $builtInBridge -PathType Leaf)) {
+        throw "Find-CpxBinary failed to resolve or build the built-in TeraBox WebDAV bridge when cpx.exe is absent."
+    }
+    Write-Output "  [PASS] Built-in TeraBox WebDAV bridge resolved without external cpx.exe: $builtInBridge"
+
     # 2. Test bridge home initialization
     $initDir = Initialize-TeraBoxBridgeHome -HomeDirectory $testHome
     if ($initDir -ne $testHome) {
