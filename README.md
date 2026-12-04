@@ -227,7 +227,7 @@ flowchart TD
 ### Component Breakdown
 - **Native Launcher (`NSCloudDrive.exe`)**: 64-bit Windows executable compiled with .NET Framework 4.8 `csc.exe`. Guarantees single-instance window restoration, PerMonitorV2 DPI awareness, and zero black console flashes.
 - **Filesystem Engine (`rclone` + `WinFsp` / `FUSE 3`)**: Uses an externally installed `rclone` binary and Virtual File System (VFS) in write-caching mode (`--vfs-cache-mode writes`) with configurable post-transfer retention (`--vfs-cache-max-age`). WinFsp mounts drives as native Windows Local Disks, while Linux uses `fusermount3` directory mounts.
-- **TeraBox Bridge (`cpx.exe` on Windows)**: Uses a separately sourced compatible CloudPlayX (`cpx.exe`) WebDAV bridge daemon for TeraBox accounts on Windows; Linux CLI mounts use the direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`).
+- **TeraBox Bridge (Built-in `NSCloudDrive.TeraBoxBridge.exe` on Windows)**: Bundles a native, zero-dependency .NET Framework 4.8 WebDAV bridge daemon (`src/bridge/TeraBoxWebDavBridge.cs`) managed by `TeraBoxBridgeManager.ps1` (with optional external `cpx.exe` override via `CPX_EXE_PATH`); Linux CLI mounts use the direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`).
 - **Security & Cryptography**: Native Windows Data Protection API (DPAPI) encrypts OAuth tokens, refresh tokens, and session cookies with per-user + SYSTEM ACL isolation on Windows, and POSIX `chmod 600` / `700` permissions on Linux.
 
 ---
@@ -239,7 +239,7 @@ flowchart TD
 - **Runtime Environment**: Microsoft .NET Framework 4.8 and Windows PowerShell 5.1 (pre-installed on Windows 10/11).
 - **Rclone (`rclone.exe`, required, not bundled)**: Install [rclone](https://rclone.org/) separately and make it available on `PATH`, via `RCLONE_EXE_PATH`, or in app-local tools (`%LOCALAPPDATA%\NSCloudDrive\tools\rclone\rclone.exe`).
 - **Virtual Filesystem Driver (`WinFsp`, required, not bundled)**: Install [WinFsp](https://winfsp.dev/) (version 2.0 or higher) separately for native Windows drive mounting.
-- **TeraBox Bridge (`cpx.exe`, required for Windows TeraBox only, not bundled)**: Windows TeraBox mounts require a separately sourced compatible CloudPlayX `cpx.exe` binary. Provide it via `PATH`, the `CPX_EXE_PATH` environment variable, or app-local tools (`%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe`).
+- **TeraBox Bridge (Included on Windows)**: Built-in `NSCloudDrive.TeraBoxBridge.exe` is bundled directly in the Windows package and auto-compiled via .NET Framework 4.8 `csc.exe` when running from source — no external `cpx.exe` download is required. Optional overrides remain supported via `CPX_EXE_PATH`, `PATH`, or `%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe`.
 - **Web Engine (`WebView2`, external dependency)**: Microsoft Edge WebView2 Runtime (installed by default on most Windows 10/11 systems, or available separately from Microsoft if missing; used for in-app browser authentication such as TeraBox session capture).
 - **Local Storage**: 10 GB or more free SSD space recommended for staging cache (e.g., `D:\CloudCache`).
 
@@ -315,11 +315,11 @@ Get-FileHash -Path .\NSCloudDrive.exe -Algorithm SHA256
 
 ### TeraBox Setup
 > [!NOTE]
-> **Windows prerequisite (not bundled):** Windows TeraBox mounts require a separately sourced compatible CloudPlayX `cpx.exe` binary (resolved from `CPX_EXE_PATH`, `%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe`, or `PATH`), alongside `rclone`, WinFsp, and WebView2 Runtime for WebView2 session login. Linux CLI mounts bypass `cpx.exe` and use the direct rclone TeraBox environment.
+> **Windows prerequisites:** Windows TeraBox mounts use the **built-in** `NSCloudDrive.TeraBoxBridge.exe` WebDAV bridge (bundled in the Windows release archive and auto-compiled from source when needed — no external `cpx.exe` required), alongside `rclone`, WinFsp, and WebView2 Runtime for WebView2 session login. Linux CLI mounts bypass the Windows bridge and use the direct rclone TeraBox environment.
 
 1. Open NS Cloud Drive and click **Add Cloud Disk** -> **TeraBox**.
 2. Select an available drive letter (e.g., `T:`, `I:`).
-3. Authenticate using your TeraBox session credentials. The external compatible CloudPlayX (`cpx.exe`) WebDAV bridge daemon connects and initializes virtual drive communication.
+3. Authenticate using your TeraBox session credentials. The built-in TeraBox WebDAV bridge daemon (`NSCloudDrive.TeraBoxBridge.exe`) connects and initializes virtual drive communication automatically.
 4. TeraBox accounts are isolated in distinct directories and mount points.
 
 > [!IMPORTANT]
