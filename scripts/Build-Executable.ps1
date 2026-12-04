@@ -237,6 +237,88 @@ if ($versionInfo.ProductVersion -ne $cleanVersion) {
     throw "Built executable ProductVersion '$($versionInfo.ProductVersion)' does not match expected '$cleanVersion'."
 }
 
+# 4b. Compile built-in TeraBox WebDAV bridge executable alongside NSCloudDrive.exe
+$bridgeSourceCs = Join-Path $repoRoot 'src\bridge\TeraBoxWebDavBridge.cs'
+$outputBridgeExe = Join-Path $outputDir 'NSCloudDrive.TeraBoxBridge.exe'
+if (Test-Path -LiteralPath $bridgeSourceCs -PathType Leaf) {
+    $bridgeTempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("NSCloudDrive-bridge-build-" + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $bridgeTempDir -Force | Out-Null
+    try {
+        $bridgeSrcText = [System.IO.File]::ReadAllText($bridgeSourceCs, [System.Text.Encoding]::UTF8)
+        $bridgeSrcText = [regex]::Replace($bridgeSrcText, '(\[assembly:\s*AssemblyVersion\(")[^"]*("\)\])', ('${1}' + $assemblyFourPartVersion + '${2}'))
+        $bridgeSrcText = [regex]::Replace($bridgeSrcText, '(\[assembly:\s*AssemblyFileVersion\(")[^"]*("\)\])', ('${1}' + $assemblyFourPartVersion + '${2}'))
+        if ($bridgeSrcText -match '\[assembly:\s*AssemblyInformationalVersion\("[^"]*"\)\]') {
+            $bridgeSrcText = [regex]::Replace($bridgeSrcText, '(\[assembly:\s*AssemblyInformationalVersion\(")[^"]*("\)\])', ('${1}' + $escapedCleanVersion + '${2}'))
+        } else {
+            $bridgeSrcText = [regex]::Replace(
+                $bridgeSrcText,
+                '(\[assembly:\s*AssemblyFileVersion\("[^"]*"\)\])',
+                ('${1}' + "`r`n[assembly: AssemblyInformationalVersion(`"$escapedCleanVersion`")]")
+            )
+        }
+
+        $stagedBridgeCs = Join-Path $bridgeTempDir 'TeraBoxWebDavBridge.cs'
+        [System.IO.File]::WriteAllText($stagedBridgeCs, $bridgeSrcText, (New-Object System.Text.UTF8Encoding($true)))
+
+        if (Test-Path -LiteralPath $outputBridgeExe -PathType Leaf) {
+            try {
+                $testBridgeStream = [System.IO.File]::Open($outputBridgeExe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                $testBridgeStream.Close()
+                $testBridgeStream.Dispose()
+            } catch {
+                $oldBridgeBackup = "$outputBridgeExe.old"
+                if (Test-Path -LiteralPath $oldBridgeBackup) { Remove-Item -LiteralPath $oldBridgeBackup -Force -ErrorAction SilentlyContinue }
+                Move-Item -LiteralPath $outputBridgeExe -Destination $oldBridgeBackup -Force
+            }
+        }
+
+        $bridgeCompilerArgs = @(
+            '/nologo',
+            '/target:exe',
+            '/platform:x64',
+            '/optimize+',
+            '/highentropyva+',
+            "/out:`"$outputBridgeExe`"",
+            '/r:System.dll',
+            '/r:System.Core.dll',
+            '/r:System.Net.Http.dll',
+            '/r:System.Security.dll',
+            '/r:System.Web.Extensions.dll',
+            '/r:System.Xml.dll',
+            "`"$stagedBridgeCs`""
+        )
+
+        Write-Host "Compiling NSCloudDrive.TeraBoxBridge.exe..." -ForegroundColor Cyan
+        $bpinfo = New-Object System.Diagnostics.ProcessStartInfo
+        $bpinfo.FileName = $cscPath
+        $bpinfo.Arguments = ($bridgeCompilerArgs -join ' ')
+        $bpinfo.RedirectStandardOutput = $true
+        $bpinfo.RedirectStandardError = $true
+        $bpinfo.UseShellExecute = $false
+        $bpinfo.CreateNoWindow = $true
+
+        $bproc = [System.Diagnostics.Process]::Start($bpinfo)
+        $bstdout = $bproc.StandardOutput.ReadToEnd()
+        $bstderr = $bproc.StandardError.ReadToEnd()
+        $bproc.WaitForExit()
+
+        if ($bproc.ExitCode -ne 0) {
+            throw "TeraBox WebDAV bridge compilation failed with exit code $($bproc.ExitCode):`n$bstdout`n$bstderr"
+        }
+
+        if (-not (Test-Path -LiteralPath $outputBridgeExe -PathType Leaf)) {
+            throw "Bridge compilation completed but $outputBridgeExe was not produced."
+        }
+
+        $bridgeFileInfo = Get-Item -LiteralPath $outputBridgeExe
+        Write-Host "TeraBox Bridge Compilation SUCCESSFUL: $($bridgeFileInfo.FullName) ($([math]::Round($bridgeFileInfo.Length / 1KB, 1)) KB)" -ForegroundColor Green
+    } finally {
+        if (Test-Path -LiteralPath $bridgeTempDir) {
+            Remove-Item -LiteralPath $bridgeTempDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 if (-not $NoShellIntegration) {
     # 5. Optional: Desktop Shortcut
     if ($CreateDesktopShortcut) {
