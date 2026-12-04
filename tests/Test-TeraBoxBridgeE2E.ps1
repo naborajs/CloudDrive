@@ -346,6 +346,28 @@ try {
 
     # Configure rclone WebDAV env vars and run real rclone operations
     $rcloneEnv = Get-TeraBoxBridgeRcloneEnvironment -BridgePassword $bridgeStatus.Password -Port $bridgePort -RcloneBinary $rcloneBinary -RemoteName 'terabox'
+    $emptyRcloneConf = Join-Path $testRoot 'empty-rclone.conf'
+    [System.IO.File]::WriteAllText($emptyRcloneConf, '', [System.Text.Encoding]::ASCII)
+
+    function Invoke-TestRclone {
+        param([Parameter(Mandatory = $true)][string[]]$Arguments)
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $rawOut = & $rcloneBinary '--config' $emptyRcloneConf @Arguments 2>&1
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        $lines = @($rawOut | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
+        })
+        if ($exitCode -ne 0) {
+            throw "rclone $($Arguments -join ' ') failed with exit code ${exitCode}: $($lines -join "`n")"
+        }
+        return ,$lines
+    }
+
     $savedEnv = @{}
     foreach ($k in $rcloneEnv.Keys) {
         $savedEnv[$k] = [System.Environment]::GetEnvironmentVariable($k, 'Process')
@@ -353,30 +375,27 @@ try {
     }
 
     try {
-        $lsOut = & $rcloneBinary lsf 'terabox:' 2>&1
-        if ($LASTEXITCODE -ne 0 -or ($lsOut -notcontains 'readme.txt')) {
-            throw "rclone lsf failed or missed readme.txt: $lsOut"
+        $lsOut = Invoke-TestRclone -Arguments @('lsf', 'terabox:')
+        if ($lsOut -notcontains 'readme.txt') {
+            throw "rclone lsf missed readme.txt: $($lsOut -join ', ')"
         }
 
-        $rangeOut = & $rcloneBinary cat 'terabox:readme.txt' --offset 5 --count 4 2>&1
-        if ($LASTEXITCODE -ne 0 -or ($rangeOut -join '') -ne 'From') {
+        $rangeOut = Invoke-TestRclone -Arguments @('cat', 'terabox:readme.txt', '--offset', '5', '--count', '4')
+        if (($rangeOut -join '') -ne 'From') {
             throw "rclone range cat mismatch: expected 'From', got '$($rangeOut -join '')'"
         }
         Write-Output '  [PASS] rclone WebDAV listing and HTTP Range download verified'
 
-        & $rcloneBinary mkdir 'terabox:E2EFolder' 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "rclone mkdir failed with exit $LASTEXITCODE" }
+        [void](Invoke-TestRclone -Arguments @('mkdir', 'terabox:E2EFolder'))
 
         $localFile = Join-Path $workDir 'sample.bin'
         $payloadBytes = [System.Text.Encoding]::UTF8.GetBytes(('NSCloudDrive-Bridge-Payload-' * 500))
         [System.IO.File]::WriteAllBytes($localFile, $payloadBytes)
 
-        & $rcloneBinary copyto $localFile 'terabox:E2EFolder/sample.bin' 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "rclone copyto failed with exit $LASTEXITCODE" }
+        [void](Invoke-TestRclone -Arguments @('copyto', $localFile, 'terabox:E2EFolder/sample.bin'))
 
         $downFile = Join-Path $workDir 'downloaded.bin'
-        & $rcloneBinary copyto 'terabox:E2EFolder/sample.bin' $downFile 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "rclone copyto download failed with exit $LASTEXITCODE" }
+        [void](Invoke-TestRclone -Arguments @('copyto', 'terabox:E2EFolder/sample.bin', $downFile))
 
         $downBytes = [System.IO.File]::ReadAllBytes($downFile)
         if ($downBytes.Length -ne $payloadBytes.Length -or [System.Linq.Enumerable]::SequenceEqual($payloadBytes, $downBytes) -eq $false) {
@@ -384,20 +403,18 @@ try {
         }
         Write-Output '  [PASS] rclone WebDAV upload (precreate/superfile2/create) and full download verified'
 
-        & $rcloneBinary moveto 'terabox:E2EFolder/sample.bin' 'terabox:E2EFolder/Sample.bin' 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "rclone case-only moveto failed with exit $LASTEXITCODE" }
+        [void](Invoke-TestRclone -Arguments @('moveto', 'terabox:E2EFolder/sample.bin', 'terabox:E2EFolder/Sample.bin'))
 
-        $caseFolderList = & $rcloneBinary lsf 'terabox:E2EFolder' 2>&1
-        if ($LASTEXITCODE -ne 0 -or ($caseFolderList -cnotcontains 'Sample.bin')) {
-            throw "rclone case-only moveto did not produce Sample.bin: $caseFolderList"
+        $caseFolderList = Invoke-TestRclone -Arguments @('lsf', 'terabox:E2EFolder')
+        if ($caseFolderList -cnotcontains 'Sample.bin') {
+            throw "rclone case-only moveto did not produce Sample.bin: $($caseFolderList -join ', ')"
         }
 
-        & $rcloneBinary moveto 'terabox:E2EFolder/Sample.bin' 'terabox:E2EFolder/renamed.bin' 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "rclone moveto failed with exit $LASTEXITCODE" }
+        [void](Invoke-TestRclone -Arguments @('moveto', 'terabox:E2EFolder/Sample.bin', 'terabox:E2EFolder/renamed.bin'))
 
-        $folderList = & $rcloneBinary lsf 'terabox:E2EFolder' 2>&1
-        if ($LASTEXITCODE -ne 0 -or ($folderList -notcontains 'renamed.bin')) {
-            throw "rclone moveto result missing renamed.bin: $folderList"
+        $folderList = Invoke-TestRclone -Arguments @('lsf', 'terabox:E2EFolder')
+        if ($folderList -notcontains 'renamed.bin') {
+            throw "rclone moveto result missing renamed.bin: $($folderList -join ', ')"
         }
 
         # Verify path traversal in WebDAV Destination returns HTTP 400 (not 500)
@@ -418,11 +435,8 @@ try {
             $httpClient.Dispose()
         }
 
-        & $rcloneBinary deletefile 'terabox:E2EFolder/renamed.bin' 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "rclone deletefile failed with exit $LASTEXITCODE" }
-
-        & $rcloneBinary rmdir 'terabox:E2EFolder' 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "rclone rmdir failed with exit $LASTEXITCODE" }
+        [void](Invoke-TestRclone -Arguments @('deletefile', 'terabox:E2EFolder/renamed.bin'))
+        [void](Invoke-TestRclone -Arguments @('rmdir', 'terabox:E2EFolder'))
         Write-Output '  [PASS] rclone WebDAV mkdir, moveto, deletefile, and rmdir verified'
     } finally {
         foreach ($k in $savedEnv.Keys) {
