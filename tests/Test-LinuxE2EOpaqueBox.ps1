@@ -1039,7 +1039,7 @@ try {
             HasStagedPathConflict = $false
         }
 
-        $adoptRes = Import-StagedVfsFilesToTransferQueue -StagedFiles @($stagedDesc)
+        $adoptRes = Import-StagedVfsFilesToTransferQueue -StagedFiles @($stagedDesc) -Accounts $accounts
         Assert-Equal $adoptRes.AdoptedCount 1 'Orphan staged file adopted into durable queue'
         Assert-Equal $adoptRes.AdoptedBytes $orphanFi.Length 'Adopted bytes recorded correctly'
 
