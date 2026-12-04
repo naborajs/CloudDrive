@@ -4925,14 +4925,18 @@ function Import-StagedVfsFilesToTransferQueue {
             $lastWriteUtc = [string]$lastWriteRaw
         }
 
+        $accountLookupKey = Get-CloudTransferAccountKey -AccountId $accountId -ProviderId $providerId
+        if (-not $accountLookupKey -or -not $accountIndex.ContainsKey($accountLookupKey)) {
+            $result.SkippedCount++
+            continue
+        }
+        $accountForFile = $accountIndex[$accountLookupKey]
         $identity = Get-CloudTransferStagedIdentity -AccountId $accountId -ProviderId $providerId -RelativePath $relativePath
         if ($coveredIdentities.Contains($identity)) { $result.AlreadyQueuedCount++; continue }
         if ($settledRevisions.ContainsKey($identity)) {
             $settled = $settledRevisions[$identity]
             if ([int64]$settled.Size -eq $length -and -not [string]::IsNullOrEmpty($settled.LastWriteUtc) -and $settled.LastWriteUtc -eq $lastWriteUtc) {
                 $result.AlreadySettledCount++
-                $accountLookupKey = Get-CloudTransferAccountKey -AccountId $accountId -ProviderId $providerId
-                $accountForFile = if ($accountLookupKey -and $accountIndex.ContainsKey($accountLookupKey)) { $accountIndex[$accountLookupKey] } else { @{ Id = if ($accountLookupKey) { $accountLookupKey } else { $accountId }; ProviderId = $providerId } }
                 $checkpoint = Register-ConfirmedStagedCleanupCheckpoint -Path $path -RelativePath $relativePath -AccountId $accountId -ProviderId $providerId -Length $length -LastWriteUtc $lastWriteUtc -DestinationAccount $accountForFile -BatchId $batchId
                 if ($checkpoint -and -not $cleanupCheckpointJobs.Contains($checkpoint)) { $cleanupCheckpointJobs.Add($checkpoint) }
                 continue
@@ -4956,9 +4960,6 @@ function Import-StagedVfsFilesToTransferQueue {
                 continue
             }
         }
-
-        $accountLookupKey = Get-CloudTransferAccountKey -AccountId $accountId -ProviderId $providerId
-        $accountForFile = if ($accountLookupKey -and $accountIndex.ContainsKey($accountLookupKey)) { $accountIndex[$accountLookupKey] } else { @{ Id = if ($accountLookupKey) { $accountLookupKey } else { $accountId }; ProviderId = $providerId } }
 
         # Check durable deduplication ledger and remote cloud storage before adoption:
         # If the file is already confirmed in the cloud with identical relative path and size, skip re-adoption.
