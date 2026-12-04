@@ -4533,16 +4533,18 @@ function Show-SystemDiagnosticsModal([System.Windows.Window]$Owner = $null) {
         $engineMetrics = [ordered]@{}
         $rcloneProcs = @(Get-Process -Name 'rclone' -ErrorAction SilentlyContinue)
         $cpxProcs = @(Get-Process -Name 'cpx' -ErrorAction SilentlyContinue)
-        if ($rcloneProcs.Count -eq 0 -and $cpxProcs.Count -eq 0) {
-            $engineMetrics['Background Engines'] = '[INFO] No rclone or CPX processes currently active'
+        $bridgeProcs = @(Get-Process -Name 'NSCloudDrive.TeraBoxBridge' -ErrorAction SilentlyContinue)
+        $allBridgeProcs = @($cpxProcs) + @($bridgeProcs)
+        if ($rcloneProcs.Count -eq 0 -and $allBridgeProcs.Count -eq 0) {
+            $engineMetrics['Background Engines'] = '[INFO] No rclone or TeraBox bridge processes currently active'
         } else {
             foreach ($rp in $rcloneProcs) {
                 $rpWs = [Math]::Round($rp.WorkingSet64 / 1MB, 1)
                 $engineMetrics["rclone Engine (PID $($rp.Id))"] = "[OK] Running ($rpWs MB RAM)"
             }
-            foreach ($cp in $cpxProcs) {
+            foreach ($cp in $allBridgeProcs) {
                 $cpWs = [Math]::Round($cp.WorkingSet64 / 1MB, 1)
-                $engineMetrics["CPX Bridge (PID $($cp.Id))"] = "[OK] Running ($cpWs MB RAM)"
+                $engineMetrics["TeraBox Bridge (PID $($cp.Id))"] = "[OK] Running ($cpWs MB RAM)"
             }
         }
         Add-DiagMetric 'Engine & Subsystem Processes' $engineMetrics
