@@ -1818,7 +1818,7 @@ try {
                         {
                             try
                             {
-                                PostRcJson(snapshot.Port, "operations/about", authHeader, 4000, "{\"fs\":\"" + escapedFs + "\"}");
+                                PostRcJson(snapshot.Port, "operations/about", authHeader, 10000, "{\"fs\":\"" + escapedFs + "\"}");
                             }
                             catch { }
                         }
