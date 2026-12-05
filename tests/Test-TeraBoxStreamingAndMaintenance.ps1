@@ -20,9 +20,9 @@ if ($tbArgs[0] -ne 'mount' -or $tbArgs[1] -ne 'terabox:' -or $tbArgs[2] -ne 'T:\
     throw "TeraBox mount positional arguments corrupted: $($tbArgs[0..2] -join ' ')"
 }
 
-# WinFsp ThreadCount=64 must be present on TeraBox to prevent Windows Photos / Explorer crashes
-if ($tbArgs -notcontains '--fuse-flag' -or $tbArgs -notcontains '--ThreadCount=64') {
-    throw 'TeraBox mount arguments missing WinFsp --ThreadCount=64 flag!'
+# WinFsp ThreadCount=24 must be present on TeraBox to prevent Windows Photos / Explorer crashes while staying memory-efficient
+if ($tbArgs -notcontains '--fuse-flag' -or $tbArgs -notcontains '--ThreadCount=24') {
+    throw 'TeraBox mount arguments missing WinFsp --ThreadCount=24 flag!'
 }
 
 # High-speed streaming read arguments must be present
@@ -59,10 +59,10 @@ if ($bufferSizeIdx -lt 0 -or $tbArgs[$bufferSizeIdx + 1] -ne '16M') {
     throw "Expected --buffer-size 16M, got: $($tbArgs[$bufferSizeIdx + 1])"
 }
 
-# Verify Google Drive also has ThreadCount=64 and streaming read arguments
+# Verify Google Drive also has ThreadCount=24 and streaming read arguments
 $gdArgs = Build-RcloneMountArguments -RemoteName 'gdrive' -DriveLetter 'G' -CacheDirectory $testCacheDirectory -ConfigPath ''
-if ($gdArgs -notcontains '--fuse-flag' -or $gdArgs -notcontains '--ThreadCount=64') {
-    throw 'Google Drive mount arguments missing WinFsp --ThreadCount=64 flag!'
+if ($gdArgs -notcontains '--fuse-flag' -or $gdArgs -notcontains '--ThreadCount=24') {
+    throw 'Google Drive mount arguments missing WinFsp --ThreadCount=24 flag!'
 }
 foreach ($arg in $expectedStreamingArgs) {
     if ($gdArgs -notcontains $arg) {
@@ -70,17 +70,25 @@ foreach ($arg in $expectedStreamingArgs) {
     }
 }
 
-Write-Output '  [PASS] High-speed streaming arguments and WinFsp ThreadCount=64 verified for all mounts'
+Write-Output '  [PASS] High-speed streaming arguments and WinFsp ThreadCount=24 verified for all mounts'
 
 # ------------------------------------------------------------------------------
 # 2. Connection Keep-Alive Heartbeat
 # ------------------------------------------------------------------------------
 Write-Output '  -> Testing Invoke-VirtualDriveKeepAlive and VirtualDriveKeepAliveHelper...'
 
-# Test with no active mounts
+# Test with no active mounts (isolate LOCALAPPDATA/APPDATA from any live host rcd-session.json)
 $origActive = $script:ActiveMountProcesses
 $origMapping = $script:ProviderDriveMapping
+$origSharedRcdSession = $script:SharedRcdSession
+$origKaLocalAppData = $env:LOCALAPPDATA
+$origKaAppData = $env:APPDATA
+$kaSandbox = Join-Path ([System.IO.Path]::GetTempPath()) ("nscd_ka_sandbox_" + [Guid]::NewGuid().ToString('N'))
+[void][System.IO.Directory]::CreateDirectory($kaSandbox)
 try {
+    $env:LOCALAPPDATA = $kaSandbox
+    $env:APPDATA = $kaSandbox
+    $script:SharedRcdSession = $null
     $script:ActiveMountProcesses = @{}
     $script:ProviderDriveMapping = @{}
     $emptyResult = @(Invoke-VirtualDriveKeepAlive)
@@ -88,7 +96,7 @@ try {
         throw "Expected 0 results for empty active mount processes, got $($emptyResult.Count)"
     }
 
-    # Test with mock active mount process
+    # Test with mock active mount process (non-rclone mock fails closed to DriveStat fallback)
     $mockProc = [System.Diagnostics.Process]::GetCurrentProcess()
     $script:ActiveMountProcesses['mock_terabox'] = $mockProc
     $script:ProviderDriveMapping['mock_terabox'] = 'T'
@@ -100,14 +108,14 @@ try {
     if ($kaResults[0].MountKey -ne 'mock_terabox') {
         throw "Unexpected mount key: $($kaResults[0].MountKey)"
     }
-    if ($kaResults[0].KeepAliveMethod -ne 'RC') {
-        throw "Expected KeepAliveMethod 'RC', got: $($kaResults[0].KeepAliveMethod)"
+    if ($kaResults[0].KeepAliveMethod -ne 'DriveStat') {
+        throw "Expected fail-closed KeepAliveMethod 'DriveStat' for unverified mock process, got: $($kaResults[0].KeepAliveMethod)"
     }
-    if ($kaResults[0].RcPort -ne (Get-VirtualDriveRcPort 'T')) {
-        throw "Unexpected RC port: $($kaResults[0].RcPort)"
+    if ($kaResults[0].RcPort -ne 0) {
+        throw "Expected RcPort 0 for unverified mock process, got: $($kaResults[0].RcPort)"
     }
 
-    # Test async keep-alive dispatch
+    # Test async keep-alive dispatch (DriveStat fallback)
     $asyncResults = @(Invoke-VirtualDriveKeepAlive)
     if ($asyncResults.Count -ne 1) {
         throw "Expected 1 keep-alive result for async mock mount, got $($asyncResults.Count)"
@@ -118,6 +126,12 @@ try {
 } finally {
     $script:ActiveMountProcesses = $origActive
     $script:ProviderDriveMapping = $origMapping
+    $script:SharedRcdSession = $origSharedRcdSession
+    $env:LOCALAPPDATA = $origKaLocalAppData
+    $env:APPDATA = $origKaAppData
+    if (Test-Path -LiteralPath $kaSandbox) {
+        Remove-Item -LiteralPath $kaSandbox -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Test VirtualDriveKeepAliveHelper methods directly
