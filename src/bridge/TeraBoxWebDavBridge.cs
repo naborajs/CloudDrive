@@ -523,7 +523,7 @@ namespace NSCloudDrive.Bridge
     {
         private const string AppId = "250528";
         private const int ChunkSizeBytes = 4 * 1024 * 1024;
-        private static readonly TimeSpan DirCacheTtl = TimeSpan.FromSeconds(2);
+        private static readonly TimeSpan DirCacheTtl = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan DlinkCacheTtl = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan AccountStatusCacheTtl = TimeSpan.FromSeconds(60);
 
@@ -937,20 +937,14 @@ namespace NSCloudDrive.Bridge
             return null;
         }
 
-        public async Task<string> GetDownloadLinkAsync(long fsId, bool forceRefresh, CancellationToken ct)
+        public Task<string> GetDownloadLinkAsync(long fsId, bool forceRefresh, CancellationToken ct)
         {
-            CachedDlink cached;
-            if (!forceRefresh && _dlinkCache.TryGetValue(fsId, out cached) &&
-                (DateTime.UtcNow - cached.CachedUtc) < DlinkCacheTtl)
-            {
-                return cached.Url;
-            }
+            return GetDownloadLinkAsync(new TeraBoxEntry { FsId = fsId }, forceRefresh, ct);
+        }
 
-            string query = "/api/filemetas?app_id=" + AppId +
-                "&channel=dubox&clienttype=0&dlink=1&fsids=" +
-                Uri.EscapeDataString("[" + fsId.ToString(CultureInfo.InvariantCulture) + "]");
-
-            var resp = await SendApiJsonAsync(HttpMethod.Get, query, null, ct).ConfigureAwait(false);
+        private static string ExtractFirstDlink(Dictionary<string, object> resp)
+        {
+            if (resp == null) return null;
             int errno = GetInt(resp, "errno", -1);
             if (errno != 0)
             {
@@ -960,16 +954,59 @@ namespace NSCloudDrive.Bridge
             object infoObj;
             if (!resp.TryGetValue("info", out infoObj) || !(infoObj is Array))
             {
-                throw new HttpExceptionWithStatus(404, "File metadata missing download link.");
+                return null;
             }
 
-            string dlink = null;
             foreach (object itemObj in (Array)infoObj)
             {
                 var item = itemObj as Dictionary<string, object>;
                 if (item == null) continue;
-                dlink = GetString(item, "dlink");
-                if (!string.IsNullOrWhiteSpace(dlink)) break;
+                string candidate = GetString(item, "dlink");
+                if (!string.IsNullOrWhiteSpace(candidate))
+                {
+                    return candidate;
+                }
+            }
+            return null;
+        }
+
+        public async Task<string> GetDownloadLinkAsync(TeraBoxEntry entry, bool forceRefresh, CancellationToken ct)
+        {
+            long fsId = entry != null ? entry.FsId : 0;
+            CachedDlink cached;
+            if (fsId > 0 && !forceRefresh && _dlinkCache.TryGetValue(fsId, out cached) &&
+                (DateTime.UtcNow - cached.CachedUtc) < DlinkCacheTtl)
+            {
+                return cached.Url;
+            }
+
+            string dlink = null;
+            string normalizedPath = entry != null ? entry.Path : null;
+            if (!string.IsNullOrWhiteSpace(normalizedPath))
+            {
+                try
+                {
+                    string targetJson = "[\"" + normalizedPath.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"]";
+                    string targetQuery = "/api/filemetas?app_id=" + AppId +
+                        "&channel=dubox&clienttype=0&dlink=1&target=" +
+                        Uri.EscapeDataString(targetJson);
+                    var targetResp = await SendApiJsonAsync(HttpMethod.Get, targetQuery, null, ct).ConfigureAwait(false);
+                    dlink = ExtractFirstDlink(targetResp);
+                }
+                catch (HttpExceptionWithStatus)
+                {
+                    if (fsId <= 0) throw;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(dlink) && fsId > 0)
+            {
+                string query = "/api/filemetas?app_id=" + AppId +
+                    "&channel=dubox&clienttype=0&dlink=1&fsids=" +
+                    Uri.EscapeDataString("[" + fsId.ToString(CultureInfo.InvariantCulture) + "]");
+
+                var resp = await SendApiJsonAsync(HttpMethod.Get, query, null, ct).ConfigureAwait(false);
+                dlink = ExtractFirstDlink(resp);
             }
 
             if (string.IsNullOrWhiteSpace(dlink))
@@ -977,11 +1014,14 @@ namespace NSCloudDrive.Bridge
                 throw new HttpExceptionWithStatus(502, "TeraBox filemetas returned empty dlink.");
             }
 
-            _dlinkCache[fsId] = new CachedDlink
+            if (fsId > 0)
             {
-                CachedUtc = DateTime.UtcNow,
-                Url = dlink
-            };
+                _dlinkCache[fsId] = new CachedDlink
+                {
+                    CachedUtc = DateTime.UtcNow,
+                    Url = dlink
+                };
+            }
             return dlink;
         }
 
@@ -1042,7 +1082,7 @@ namespace NSCloudDrive.Bridge
 
                 for (int linkAttempt = 0; linkAttempt < 2; linkAttempt++)
                 {
-                    string dlink = await GetDownloadLinkAsync(entry.FsId, linkAttempt > 0, ct).ConfigureAwait(false);
+                    string dlink = await GetDownloadLinkAsync(entry, linkAttempt > 0, ct).ConfigureAwait(false);
                     HttpResponseMessage upstream = await SendDownloadRequestFollowRedirectsAsync(
                         dlink,
                         isRange ? "bytes=" + rangeStart.ToString(CultureInfo.InvariantCulture) + "-" + rangeEnd.ToString(CultureInfo.InvariantCulture) : null,
