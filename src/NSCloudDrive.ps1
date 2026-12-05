@@ -629,6 +629,13 @@ function Test-HasActiveTransferBatchJobs {
 function Stop-NSUiBackgroundWorkersAndPool {
     try { Stop-AnalyticsCollection } catch { }
     try {
+        $bwSettings = Get-CachedAdaptiveBandwidthSettings
+        if ($bwSettings -and [string]$bwSettings.BandwidthPolicy -eq 'Adaptive' -and $script:AdaptiveBandwidthState -and $script:AdaptiveBandwidthState.CurrentAppliedRate -ne 'off') {
+            $null = Set-AllVirtualDrivesBandwidthLimit -Rate 'off'
+            $script:AdaptiveBandwidthState.CurrentAppliedRate = 'off'
+        }
+    } catch { }
+    try {
         if ($script:LogsLoadTimer) {
             $script:LogsLoadTimer.Stop()
             $script:LogsLoadTimer = $null
