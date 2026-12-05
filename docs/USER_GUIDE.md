@@ -1,12 +1,35 @@
 # NS Cloud Drive — Visual User Guide & Interface Walkthrough
 
-Welcome to the **NS Cloud Drive User Guide**. This document provides an in-depth visual tour and operational walkthrough of all core features, screens, and workflows in the application.
+Welcome to the **NS Cloud Drive User Guide**. This document provides an in-depth visual tour and operational walkthrough of all core features, screens, and workflows in the application—designed to give cloud accounts native local-drive feel with verified SSD staging and minimal RAM usage.
+
+### Full End-to-End Walkthrough Video (`2m11s` · 1080p60 with Smooth Ambient Audio)
+
+https://github.com/user-attachments/assets/bede96e6-57cb-4fc8-b863-769e9b49e9d4
+
+<details>
+<summary><strong>Animated WebP Highlight Preview</strong></summary>
+
+<p align="center">
+  <img src="../assets/previews/01-full-walkthrough.webp" alt="NS Cloud Drive End-to-End Walkthrough Preview" width="900" />
+  <br />
+  <em>Animated highlight of launching NS Cloud Drive, switching providers and themes, saving a file directly to a mounted drive, verifying live cloud upload in TeraBox Web, downloading from GitHub, and checking on-demand Analytics.</em>
+</p>
+
+</details>
 
 ---
 
 ## 1. Disks Dashboard (Main Screen)
 
 The **Disks Dashboard** is the primary hub of NS Cloud Drive. It provides real-time visibility into all configured cloud accounts, active Windows mount points, and quick management actions.
+
+https://github.com/user-attachments/assets/c98ab8a1-619f-4a9b-9447-fb379a0768fc
+
+<p align="center">
+  <img src="../assets/previews/02-providers-and-disks.webp" alt="Disks Dashboard and Add Cloud Disk Walkthrough" width="900" />
+  <br />
+  <em>Interactive clip: Disks dashboard &amp; <code>+ Add Cloud Disk</code> provider modal (Google Drive, TeraBox, VPS SSH/SFTP, Proton Drive, MEGA, S3 / Metal).</em>
+</p>
 
 <p align="center">
   <img src="../assets/screenshots/01_disks_dashboard.png" alt="Disks Dashboard" width="900" />
@@ -32,6 +55,14 @@ The **Disks Dashboard** is the primary hub of NS Cloud Drive. It provides real-t
 ## 2. Native Windows File Explorer Integration
 
 Once mounted, all cloud disks appear directly inside Windows 11 File Explorer under **Devices and drives** just like physical storage volumes.
+
+https://github.com/user-attachments/assets/66dadc20-b672-4ad4-aeb6-737bfd82b200
+
+<p align="center">
+  <img src="../assets/previews/04-explorer-mounts-and-live-upload.webp" alt="Windows File Explorer Mounts and Live TeraBox Upload" width="900" />
+  <br />
+  <em>Interactive clip: Native <code>FUSE-NTFS</code> drive letters (<code>G:</code>, <code>I:</code>, <code>T:</code>, <code>V:</code>) in File Explorer, creating a file inside <code>I:\CloudDrive Demo</code>, and verifying live cloud sync in TeraBox Web.</em>
+</p>
 
 <p align="center">
   <img src="../assets/screenshots/06_windows_explorer_mounts.png" alt="Windows Explorer Multi-Account Virtual Drives" width="900" />
@@ -65,6 +96,14 @@ The **Transfer Center** tracks all file transfers, local SSD staging progress, b
 
 The **Analytics Dashboard** provides comprehensive hardware resource, network latency, and filesystem health metrics gathered strictly on demand—guaranteeing **zero background CPU polling** when idle.
 
+https://github.com/user-attachments/assets/e3ada226-7363-4cf0-a74c-983a9a668fbc
+
+<p align="center">
+  <img src="../assets/previews/06-live-analytics-and-dashboard.webp" alt="On-Demand Live Analytics Dashboard Walkthrough" width="900" />
+  <br />
+  <em>Interactive clip: Clicking <code>Get Analytics</code> for live throughput, ICMP ping, SSD cache quota, and per-drive health, then returning to Disks.</em>
+</p>
+
 <p align="center">
   <img src="../assets/screenshots/03_analytics_dashboard.png" alt="Analytics Dashboard" width="900" />
 </p>
@@ -81,6 +120,14 @@ The **Analytics Dashboard** provides comprehensive hardware resource, network la
 ## 5. Options & Appearance Settings
 
 The **Options** screen allows customization of visual themes, SSD staging folder locations, cache eviction rules, and Windows operating system integration.
+
+https://github.com/user-attachments/assets/5c5f393e-63c5-4537-a193-34f13d38657f
+
+<p align="center">
+  <img src="../assets/previews/03-options-themes-and-logs.webp" alt="Options, Cache Policies, Adaptive Bandwidth, Themes, and Logs" width="900" />
+  <br />
+  <em>Interactive clip: Cache retention policies, desktop notifications, adaptive bandwidth &amp; Gaming Mode, local redacted logs, and live <strong>Pure Black &harr; Pure White</strong> theme switching.</em>
+</p>
 
 <p align="center">
   <img src="../assets/screenshots/02_options_themes.png" alt="Options & Settings" width="900" />
@@ -232,7 +279,17 @@ Establish automated continuous synchronization between local folders and remote 
 
 ---
 
-## 10. Community Discussion & Support
+## 10. Downloading Releases, Community Discussion & Support
+
+### GitHub Releases & SHA-256 Verification Walkthrough
+
+https://github.com/user-attachments/assets/086903cf-0b3d-42cf-8d85-70b5b985ab23
+
+<p align="center">
+  <img src="../assets/previews/05-github-release-download.webp" alt="Downloading NS Cloud Drive Release and Checksums from GitHub" width="880" />
+  <br />
+  <em>Interactive clip: Browsing <a href="https://github.com/naborajs/CloudDrive">github.com/naborajs/CloudDrive</a> and downloading a release archive alongside SHA-256 checksums. (Stable release currently published as <code>v1.0.0</code>; <code>v2.0.0</code> in preparation on <code>main</code>.)</em>
+</p>
 
 Have questions about setup, configuration, or want to suggest new features for future releases?
 - **Community Discussion Hub**: [https://github.com/naborajs/CloudDrive/discussions/1](https://github.com/naborajs/CloudDrive/discussions/1)
