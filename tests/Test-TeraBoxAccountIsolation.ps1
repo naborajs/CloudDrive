@@ -32,11 +32,15 @@ try {
 
     $managerSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\services\TeraBoxBridgeManager.ps1') -Raw
     $mountSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\services\VirtualDriveManager.ps1') -Raw
+    $transferSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\services\CloudTransferManager.ps1') -Raw
     if ($managerSource -notmatch 'Get-TeraBoxBridgePort -AccountId \$AccountId' -or $managerSource -notmatch '\$expectedHome') {
         throw 'Bridge stop/start must use the matching account home and its deterministic port.'
     }
-    if ($mountSource -notmatch 'Start-TeraBoxBridge -AccountId \$AccountId' -or $mountSource -notmatch 'Stop-TeraBoxBridge -AccountId \$AccountId') {
+    if ($mountSource -notmatch 'Start-TeraBoxBridge -AccountId \$AccountId' -or $mountSource -notmatch 'Stop-TeraBoxBridge -AccountId (?:\$AccountId|\$tbAccId)') {
         throw 'Mount and unmount must pass the account identity to the bridge manager.'
+    }
+    if ($transferSource -notmatch 'Start-TeraBoxBridge\s+-AccountId\s+\$accountId') {
+        throw 'CloudTransferManager must pass -AccountId $accountId to Start-TeraBoxBridge.'
     }
     if ($mountSource -notmatch 'EnvironmentVariables\.Remove\(\$sessionCookieKey\)') {
         throw 'The rclone WebDAV child process must not inherit the browser session cookie.'
