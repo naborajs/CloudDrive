@@ -72,7 +72,7 @@ Assert-True ($mainContent -match 'Invoke-MemoryTrim') 'Trim Memory Now invokes W
 Assert-True ($mainContent -match 'WorkingSet64' -and $mainContent -match 'reclaimed') 'Memory trimming measures and reports before/after working set'
 
 # 8. StartMinimized Startup Integration
-Assert-True ($mainContent -match 'param\(\s*\[switch\]\$Minimized\s*,\s*\[switch\]\$FromLauncher\s*\)') 'Minimized and launcher arguments are supported'
+Assert-True ($mainContent -match 'param\(\s*\[switch\]\$Minimized\s*,\s*\[switch\]\$FromLauncher(?:\s*,\s*\[switch\]\$DaemonControlled)?\s*\)') 'Minimized and launcher arguments are supported'
 Assert-True ($mainContent -match 'if \(-not \$PSBoundParameters\.ContainsKey\(''Minimized''\)\) \{\s*\$Minimized = \[switch\]\$false\s*\}') 'Interactive launch defaults Minimized to false so main window opens'
 
 # 9. Settings Manager Integration: Round-trip persistence of all 5 General Options
