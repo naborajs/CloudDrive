@@ -623,7 +623,8 @@ namespace NSCloudDrive.Bridge
         {
             req.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
             req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
-            req.Headers.TryAddWithoutValidation("Referer", baseUrl + "/");
+            req.Headers.TryAddWithoutValidation("Origin", baseUrl);
+            req.Headers.TryAddWithoutValidation("Referer", baseUrl + "/main");
             req.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
             if (!string.IsNullOrEmpty(_cookieHeader))
             {
@@ -690,16 +691,24 @@ namespace NSCloudDrive.Bridge
                         if (string.IsNullOrEmpty(html)) return;
 
                         var bdsMatch = Regex.Match(html, "\"bdstoken\"\\s*:\\s*\"([^\"]+)\"");
-                        var jsMatch = Regex.Match(html, "fn%28%22([^\"%]+)%22%29|\"jsToken\"\\s*:\\s*\"([^\"]+)\"");
+                        // TeraBox /main embeds "jsToken":"function%20fn%28a%29...fn%28%22<128HEX>%22%29..."
+                        // Match the actual hex token inside fn("%22<HEX>%22") first so the JS wrapper is never captured.
+                        Match jsMatch = Regex.Match(html, "fn%28%22([0-9A-Fa-f]{32,256})%22%29");
+                        if (!jsMatch.Success)
+                        {
+                            jsMatch = Regex.Match(html, "fn\\([\"']([0-9A-Fa-f]{32,256})[\"']\\)");
+                        }
+                        if (!jsMatch.Success)
+                        {
+                            jsMatch = Regex.Match(html, "\"jsToken\"\\s*:\\s*\"(?!(?:function|window))([^\"]{16,256})\"");
+                        }
                         lock (_webTokenLock)
                         {
                             if (bdsMatch.Success && !string.IsNullOrWhiteSpace(bdsMatch.Groups[1].Value))
                             {
                                 _bdstoken = bdsMatch.Groups[1].Value.Trim();
                             }
-                            string parsedJs = jsMatch.Success
-                                ? (!string.IsNullOrEmpty(jsMatch.Groups[1].Value) ? jsMatch.Groups[1].Value : jsMatch.Groups[2].Value)
-                                : string.Empty;
+                            string parsedJs = jsMatch.Success ? jsMatch.Groups[1].Value : string.Empty;
                             if (!string.IsNullOrWhiteSpace(parsedJs))
                             {
                                 _dynamicJsToken = parsedJs.Trim();
@@ -1512,7 +1521,8 @@ namespace NSCloudDrive.Bridge
                                 using (var req = new HttpRequestMessage(HttpMethod.Post, uploadUrl))
                                 {
                                     req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
-                                    req.Headers.TryAddWithoutValidation("Referer", CurrentBaseUrl + "/");
+                                    req.Headers.TryAddWithoutValidation("Origin", CurrentBaseUrl);
+                                    req.Headers.TryAddWithoutValidation("Referer", CurrentBaseUrl + "/main");
                                     if (!string.IsNullOrEmpty(_cookieHeader))
                                     {
                                         req.Headers.TryAddWithoutValidation("Cookie", _cookieHeader);
