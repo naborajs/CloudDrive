@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -17,8 +19,8 @@ using System.Xml;
 [assembly: AssemblyTitle("NSCloudDrive.TeraBoxBridge")]
 [assembly: AssemblyDescription("NS Cloud Drive Built-in TeraBox WebDAV Bridge")]
 [assembly: AssemblyProduct("NS Cloud Drive")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 namespace NSCloudDrive.Bridge
 {
@@ -95,9 +97,92 @@ namespace NSCloudDrive.Bridge
         }
     }
 
+    internal sealed class BridgeActivityTracker
+    {
+        [DllImport("psapi.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+        private long _activeTransfers;
+        private long _lastActivityUtcTicks;
+        private long _lastTrimmedActivityTicks;
+        private long _idleTrimCount;
+        private readonly TimeSpan _idleTrimThreshold;
+
+        public BridgeActivityTracker(int idleTrimSeconds)
+        {
+            int seconds = idleTrimSeconds > 0 ? idleTrimSeconds : 120;
+            _idleTrimThreshold = TimeSpan.FromSeconds(seconds);
+            _lastActivityUtcTicks = DateTime.UtcNow.Ticks;
+        }
+
+        public void BeginTransfer()
+        {
+            Interlocked.Increment(ref _activeTransfers);
+            TouchActivity();
+        }
+
+        public void TouchActivity()
+        {
+            Interlocked.Exchange(ref _lastActivityUtcTicks, DateTime.UtcNow.Ticks);
+        }
+
+        public void EndTransfer()
+        {
+            TouchActivity();
+            Interlocked.Decrement(ref _activeTransfers);
+        }
+
+        public long ActiveTransfers
+        {
+            get { return Interlocked.Read(ref _activeTransfers); }
+        }
+
+        public long IdleTrimCount
+        {
+            get { return Interlocked.Read(ref _idleTrimCount); }
+        }
+
+        public DateTime LastActivityUtc
+        {
+            get { return new DateTime(Interlocked.Read(ref _lastActivityUtcTicks), DateTimeKind.Utc); }
+        }
+
+        public bool TryTrimIfIdle()
+        {
+            if (Interlocked.Read(ref _activeTransfers) > 0) return false;
+            long lastAct = Interlocked.Read(ref _lastActivityUtcTicks);
+            long lastTrimmed = Interlocked.Read(ref _lastTrimmedActivityTicks);
+            if (lastAct == lastTrimmed) return false;
+
+            long elapsedTicks = DateTime.UtcNow.Ticks - lastAct;
+            if (elapsedTicks < _idleTrimThreshold.Ticks) return false;
+
+            // Double-check before trimming so an overlapping transfer start is never interrupted.
+            if (Interlocked.Read(ref _activeTransfers) > 0) return false;
+            if (Interlocked.Read(ref _lastActivityUtcTicks) != lastAct) return false;
+
+            try
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, false);
+                using (Process proc = Process.GetCurrentProcess())
+                {
+                    EmptyWorkingSet(proc.Handle);
+                }
+                Interlocked.Exchange(ref _lastTrimmedActivityTicks, lastAct);
+                Interlocked.Increment(ref _idleTrimCount);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     internal static class Program
     {
-        private static readonly byte[] BridgeEntropy = Encoding.UTF8.GetBytes("CloudPlayX.v1.secret");
+        internal static readonly byte[] BridgeEntropy = Encoding.UTF8.GetBytes("CloudPlayX.v1.secret");
 
         private static int Main(string[] args)
         {
@@ -133,33 +218,45 @@ namespace NSCloudDrive.Bridge
                 return 1;
             }
 
+            bool multiTenant = false;
             int port = 0;
             string homeDir = null;
+            int controlPort = 0;
+            string controlHome = null;
+            int initialPort = 0;
+            string initialHome = null;
+            string initialAccount = string.Empty;
+            int idleTrimSeconds = 120;
 
             for (int i = 1; i < args.Length; i++)
             {
                 string arg = args[i];
+                int parsedInt;
                 if (string.Equals(arg, "--help", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(arg, "-h", StringComparison.OrdinalIgnoreCase))
                 {
                     PrintUsage();
                     return 0;
                 }
-                if (string.Equals(arg, "--port", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                if (string.Equals(arg, "--multi-tenant", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out port))
-                    {
-                        Console.Error.WriteLine("Invalid --port value.");
-                        return 1;
-                    }
+                    multiTenant = true;
                 }
-                else if (arg.StartsWith("--port=", StringComparison.OrdinalIgnoreCase))
+                else if (TryReadIntArg(args, ref i, "--port", out parsedInt))
                 {
-                    if (!int.TryParse(arg.Substring(7), NumberStyles.Integer, CultureInfo.InvariantCulture, out port))
-                    {
-                        Console.Error.WriteLine("Invalid --port value.");
-                        return 1;
-                    }
+                    port = parsedInt;
+                }
+                else if (TryReadIntArg(args, ref i, "--control-port", out parsedInt))
+                {
+                    controlPort = parsedInt;
+                }
+                else if (TryReadIntArg(args, ref i, "--initial-port", out parsedInt))
+                {
+                    initialPort = parsedInt;
+                }
+                else if (TryReadIntArg(args, ref i, "--idle-trim-seconds", out parsedInt))
+                {
+                    idleTrimSeconds = parsedInt;
                 }
                 else if (string.Equals(arg, "--home", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
@@ -169,6 +266,40 @@ namespace NSCloudDrive.Bridge
                 {
                     homeDir = arg.Substring(7);
                 }
+                else if (string.Equals(arg, "--control-home", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    controlHome = args[++i];
+                }
+                else if (arg.StartsWith("--control-home=", StringComparison.OrdinalIgnoreCase))
+                {
+                    controlHome = arg.Substring(15);
+                }
+                else if (string.Equals(arg, "--initial-home", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    initialHome = args[++i];
+                }
+                else if (arg.StartsWith("--initial-home=", StringComparison.OrdinalIgnoreCase))
+                {
+                    initialHome = arg.Substring(15);
+                }
+                else if (string.Equals(arg, "--initial-account", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    initialAccount = args[++i] ?? string.Empty;
+                }
+                else if (arg.StartsWith("--initial-account=", StringComparison.OrdinalIgnoreCase))
+                {
+                    initialAccount = arg.Substring(18) ?? string.Empty;
+                }
+            }
+
+            if (idleTrimSeconds <= 0)
+            {
+                idleTrimSeconds = 120;
+            }
+
+            if (multiTenant)
+            {
+                return RunMultiTenantDaemon(controlPort, controlHome, initialPort, initialHome, initialAccount, idleTrimSeconds);
             }
 
             if (port <= 0 || port > 65535)
@@ -194,10 +325,7 @@ namespace NSCloudDrive.Bridge
             TeraBoxWebSession session;
             try
             {
-                bridgePassword = LoadDpapiString(Path.Combine(homeDir, "terabox.bridge.key"));
-                string sessionJson = LoadDpapiString(Path.Combine(homeDir, "terabox.websession.key"));
-                var serializer = new JavaScriptSerializer();
-                session = serializer.Deserialize<TeraBoxWebSession>(sessionJson);
+                LoadTenantCredentials(homeDir, out bridgePassword, out session);
             }
             catch (Exception ex)
             {
@@ -214,9 +342,15 @@ namespace NSCloudDrive.Bridge
             string cacheDir = Path.Combine(homeDir, "cache");
             Directory.CreateDirectory(cacheDir);
 
+            var tracker = new BridgeActivityTracker(idleTrimSeconds);
             using (var cts = new CancellationTokenSource())
-            using (var client = new TeraBoxApiClient(session, cacheDir))
-            using (var server = new WebDavBridgeServer(port, bridgePassword, client, cts))
+            using (var client = new TeraBoxApiClient(session, cacheDir, tracker))
+            using (var server = new WebDavBridgeServer(port, bridgePassword, client, cts, string.Empty, null, false))
+            using (var maintenanceTimer = new Timer(_ =>
+            {
+                try { client.PruneExpiredCaches(); } catch { }
+                try { tracker.TryTrimIfIdle(); } catch { }
+            }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30)))
             {
                 Console.CancelKeyPress += (sender, e) =>
                 {
@@ -246,7 +380,127 @@ namespace NSCloudDrive.Bridge
             return 0;
         }
 
-        private static string LoadDpapiString(string filePath)
+        private static bool TryReadIntArg(string[] args, ref int index, string flagName, out int value)
+        {
+            value = 0;
+            string arg = args[index];
+            string prefix = flagName + "=";
+            if (string.Equals(arg, flagName, StringComparison.OrdinalIgnoreCase) && index + 1 < args.Length)
+            {
+                if (!int.TryParse(args[++index], NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                {
+                    value = -1;
+                }
+                return true;
+            }
+            if (arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!int.TryParse(arg.Substring(prefix.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                {
+                    value = -1;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private static int RunMultiTenantDaemon(
+            int controlPort,
+            string controlHome,
+            int initialPort,
+            string initialHome,
+            string initialAccount,
+            int idleTrimSeconds)
+        {
+            if (controlPort <= 0 || controlPort > 65535)
+            {
+                Console.Error.WriteLine("Error: --control-port is required in --multi-tenant mode (1..65535).");
+                return 1;
+            }
+
+            if (string.IsNullOrWhiteSpace(controlHome))
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                controlHome = Path.Combine(localAppData, "NSCloudDrive", "terabox-bridge", "_daemon");
+            }
+            controlHome = Path.GetFullPath(controlHome);
+            if (!Directory.Exists(controlHome))
+            {
+                Console.Error.WriteLine("Error: control home directory does not exist.");
+                return 1;
+            }
+
+            string controlPassword;
+            try
+            {
+                controlPassword = LoadDpapiString(Path.Combine(controlHome, "daemon.key"));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("Failed to load daemon control credentials: " + ex.Message);
+                return 2;
+            }
+
+            if (string.IsNullOrEmpty(controlPassword))
+            {
+                Console.Error.WriteLine("Daemon control credentials are missing.");
+                return 2;
+            }
+
+            var tracker = new BridgeActivityTracker(idleTrimSeconds);
+            using (var cts = new CancellationTokenSource())
+            using (var coordinator = new MultiTenantBridgeCoordinator(controlPort, controlPassword, tracker, cts))
+            {
+                Console.CancelKeyPress += (sender, e) =>
+                {
+                    e.Cancel = true;
+                    cts.Cancel();
+                };
+
+                try
+                {
+                    coordinator.Start();
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("Failed to bind multi-tenant control listener: " + ex.Message);
+                    return 3;
+                }
+
+                if (initialPort > 0 && !string.IsNullOrWhiteSpace(initialHome))
+                {
+                    try
+                    {
+                        coordinator.UpsertTenant(initialAccount, initialPort, initialHome);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine("Failed to register initial tenant: " + ex.Message);
+                        return 3;
+                    }
+                }
+
+                try
+                {
+                    WaitHandle.WaitAny(new[] { cts.Token.WaitHandle });
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+
+            return 0;
+        }
+
+        internal static void LoadTenantCredentials(string homeDir, out string bridgePassword, out TeraBoxWebSession session)
+        {
+            bridgePassword = LoadDpapiString(Path.Combine(homeDir, "terabox.bridge.key"));
+            string sessionJson = LoadDpapiString(Path.Combine(homeDir, "terabox.websession.key"));
+            var serializer = new JavaScriptSerializer();
+            session = serializer.Deserialize<TeraBoxWebSession>(sessionJson);
+        }
+
+        internal static string LoadDpapiString(string filePath)
         {
             if (!File.Exists(filePath))
             {
@@ -261,6 +515,7 @@ namespace NSCloudDrive.Bridge
         {
             Console.WriteLine("NSCloudDrive.TeraBoxBridge - Built-in TeraBox WebDAV bridge");
             Console.WriteLine("Usage: NSCloudDrive.TeraBoxBridge.exe terabox-bridge --port <port> --home <dir>");
+            Console.WriteLine("       NSCloudDrive.TeraBoxBridge.exe terabox-bridge --multi-tenant --control-port <port> --control-home <dir> [--initial-port <port> --initial-home <dir> --initial-account <id>]");
         }
     }
 
@@ -276,6 +531,7 @@ namespace NSCloudDrive.Bridge
         private readonly string _userAgent;
         private readonly string _jsToken;
         private readonly string _cacheDir;
+        private readonly BridgeActivityTracker _activityTracker;
         private readonly HttpClient _http;
         private readonly HttpClient _streamHttp;
         private readonly ConcurrentDictionary<string, CachedDir> _dirCache = new ConcurrentDictionary<string, CachedDir>(StringComparer.Ordinal);
@@ -289,9 +545,15 @@ namespace NSCloudDrive.Bridge
         public BridgeMetrics Metrics { get; private set; }
 
         public TeraBoxApiClient(TeraBoxWebSession session, string cacheDir)
+            : this(session, cacheDir, null)
+        {
+        }
+
+        public TeraBoxApiClient(TeraBoxWebSession session, string cacheDir, BridgeActivityTracker activityTracker)
         {
             Metrics = new BridgeMetrics();
             _cacheDir = cacheDir;
+            _activityTracker = activityTracker;
             _baseUrl = string.IsNullOrWhiteSpace(session.BaseUrl)
                 ? "https://www.terabox.com"
                 : session.BaseUrl.Trim().TrimEnd('/');
@@ -723,112 +985,140 @@ namespace NSCloudDrive.Bridge
             return dlink;
         }
 
+        public void PruneExpiredCaches()
+        {
+            DateTime now = DateTime.UtcNow;
+            foreach (KeyValuePair<string, CachedDir> kvp in _dirCache)
+            {
+                if (kvp.Value == null || (now - kvp.Value.CachedUtc) >= DirCacheTtl)
+                {
+                    ((ICollection<KeyValuePair<string, CachedDir>>)_dirCache).Remove(kvp);
+                }
+            }
+            foreach (KeyValuePair<long, CachedDlink> kvp in _dlinkCache)
+            {
+                if (kvp.Value == null || (now - kvp.Value.CachedUtc) >= DlinkCacheTtl)
+                {
+                    ((ICollection<KeyValuePair<long, CachedDlink>>)_dlinkCache).Remove(kvp);
+                }
+            }
+        }
+
         public async Task StreamDownloadAsync(
             TeraBoxEntry entry,
             string rangeHeader,
             HttpListenerResponse outResp,
             CancellationToken ct)
         {
-            long totalSize = entry.Size;
-            long rangeStart = 0;
-            long rangeEnd = totalSize - 1;
-            bool isRange = false;
-
-            if (!string.IsNullOrWhiteSpace(rangeHeader))
+            if (_activityTracker != null) _activityTracker.BeginTransfer();
+            try
             {
-                if (!TryParseByteRange(rangeHeader, totalSize, out rangeStart, out rangeEnd))
+                long totalSize = entry.Size;
+                long rangeStart = 0;
+                long rangeEnd = totalSize - 1;
+                bool isRange = false;
+
+                if (!string.IsNullOrWhiteSpace(rangeHeader))
                 {
-                    outResp.StatusCode = 416;
-                    outResp.AddHeader("Content-Range", "bytes */" + totalSize.ToString(CultureInfo.InvariantCulture));
+                    if (!TryParseByteRange(rangeHeader, totalSize, out rangeStart, out rangeEnd))
+                    {
+                        outResp.StatusCode = 416;
+                        outResp.AddHeader("Content-Range", "bytes */" + totalSize.ToString(CultureInfo.InvariantCulture));
+                        outResp.ContentLength64 = 0;
+                        return;
+                    }
+                    isRange = true;
+                }
+
+                if (totalSize == 0)
+                {
+                    outResp.StatusCode = 200;
+                    outResp.ContentType = "application/octet-stream";
+                    outResp.AddHeader("Accept-Ranges", "bytes");
                     outResp.ContentLength64 = 0;
+                    Interlocked.Increment(ref Metrics.Reads);
                     return;
                 }
-                isRange = true;
-            }
 
-            if (totalSize == 0)
-            {
-                outResp.StatusCode = 200;
-                outResp.ContentType = "application/octet-stream";
-                outResp.AddHeader("Accept-Ranges", "bytes");
-                outResp.ContentLength64 = 0;
-                Interlocked.Increment(ref Metrics.Reads);
-                return;
-            }
-
-            for (int linkAttempt = 0; linkAttempt < 2; linkAttempt++)
-            {
-                string dlink = await GetDownloadLinkAsync(entry.FsId, linkAttempt > 0, ct).ConfigureAwait(false);
-                HttpResponseMessage upstream = await SendDownloadRequestFollowRedirectsAsync(
-                    dlink,
-                    isRange ? "bytes=" + rangeStart.ToString(CultureInfo.InvariantCulture) + "-" + rangeEnd.ToString(CultureInfo.InvariantCulture) : null,
-                    ct).ConfigureAwait(false);
-
-                using (upstream)
+                for (int linkAttempt = 0; linkAttempt < 2; linkAttempt++)
                 {
-                    int status = (int)upstream.StatusCode;
-                    if ((status == 403 || status == 404 || status == 410) && linkAttempt == 0)
-                    {
-                        CachedDlink removedDlink;
-                        _dlinkCache.TryRemove(entry.FsId, out removedDlink);
-                        continue;
-                    }
-                    if (status == 429 || status == 503)
-                    {
-                        Interlocked.Increment(ref Metrics.Throttled);
-                        throw new HttpExceptionWithStatus(503, "TeraBox CDN rate-limited download.");
-                    }
-                    if (!upstream.IsSuccessStatusCode)
-                    {
-                        throw new HttpExceptionWithStatus(502, "TeraBox download upstream returned HTTP " + status);
-                    }
+                    string dlink = await GetDownloadLinkAsync(entry.FsId, linkAttempt > 0, ct).ConfigureAwait(false);
+                    HttpResponseMessage upstream = await SendDownloadRequestFollowRedirectsAsync(
+                        dlink,
+                        isRange ? "bytes=" + rangeStart.ToString(CultureInfo.InvariantCulture) + "-" + rangeEnd.ToString(CultureInfo.InvariantCulture) : null,
+                        ct).ConfigureAwait(false);
 
-                    long expectedLen = (isRange && status == 206) ? (rangeEnd - rangeStart + 1) : totalSize;
-                    if (upstream.Content.Headers.ContentLength.HasValue)
+                    using (upstream)
                     {
-                        expectedLen = upstream.Content.Headers.ContentLength.Value;
-                    }
-
-                    if (isRange && status == 206)
-                    {
-                        outResp.StatusCode = 206;
-                        if (upstream.Content.Headers.ContentRange != null)
+                        int status = (int)upstream.StatusCode;
+                        if ((status == 403 || status == 404 || status == 410) && linkAttempt == 0)
                         {
-                            outResp.AddHeader("Content-Range", upstream.Content.Headers.ContentRange.ToString());
+                            CachedDlink removedDlink;
+                            _dlinkCache.TryRemove(entry.FsId, out removedDlink);
+                            continue;
+                        }
+                        if (status == 429 || status == 503)
+                        {
+                            Interlocked.Increment(ref Metrics.Throttled);
+                            throw new HttpExceptionWithStatus(503, "TeraBox CDN rate-limited download.");
+                        }
+                        if (!upstream.IsSuccessStatusCode)
+                        {
+                            throw new HttpExceptionWithStatus(502, "TeraBox download upstream returned HTTP " + status);
+                        }
+
+                        long expectedLen = (isRange && status == 206) ? (rangeEnd - rangeStart + 1) : totalSize;
+                        if (upstream.Content.Headers.ContentLength.HasValue)
+                        {
+                            expectedLen = upstream.Content.Headers.ContentLength.Value;
+                        }
+
+                        if (isRange && status == 206)
+                        {
+                            outResp.StatusCode = 206;
+                            if (upstream.Content.Headers.ContentRange != null)
+                            {
+                                outResp.AddHeader("Content-Range", upstream.Content.Headers.ContentRange.ToString());
+                            }
+                            else
+                            {
+                                outResp.AddHeader("Content-Range",
+                                    "bytes " + rangeStart.ToString(CultureInfo.InvariantCulture) + "-" +
+                                    rangeEnd.ToString(CultureInfo.InvariantCulture) + "/" +
+                                    totalSize.ToString(CultureInfo.InvariantCulture));
+                            }
                         }
                         else
                         {
-                            outResp.AddHeader("Content-Range",
-                                "bytes " + rangeStart.ToString(CultureInfo.InvariantCulture) + "-" +
-                                rangeEnd.ToString(CultureInfo.InvariantCulture) + "/" +
-                                totalSize.ToString(CultureInfo.InvariantCulture));
+                            outResp.StatusCode = 200;
                         }
-                    }
-                    else
-                    {
-                        outResp.StatusCode = 200;
-                    }
 
-                    outResp.ContentType = "application/octet-stream";
-                    outResp.AddHeader("Accept-Ranges", "bytes");
-                    outResp.ContentLength64 = expectedLen;
+                        outResp.ContentType = "application/octet-stream";
+                        outResp.AddHeader("Accept-Ranges", "bytes");
+                        outResp.ContentLength64 = expectedLen;
 
-                    long copied = 0;
-                    using (Stream src = await upstream.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                    {
-                        byte[] buf = new byte[65536];
-                        int read;
-                        while ((read = await src.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                        long copied = 0;
+                        using (Stream src = await upstream.Content.ReadAsStreamAsync().ConfigureAwait(false))
                         {
-                            await outResp.OutputStream.WriteAsync(buf, 0, read, ct).ConfigureAwait(false);
-                            copied += read;
+                            byte[] buf = new byte[65536];
+                            int read;
+                            while ((read = await src.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                            {
+                                if (_activityTracker != null) _activityTracker.TouchActivity();
+                                await outResp.OutputStream.WriteAsync(buf, 0, read, ct).ConfigureAwait(false);
+                                copied += read;
+                            }
                         }
-                    }
 
-                    Interlocked.Increment(ref Metrics.Reads);
-                    Interlocked.Add(ref Metrics.ReadBytes, copied);
-                    return;
+                        Interlocked.Increment(ref Metrics.Reads);
+                        Interlocked.Add(ref Metrics.ReadBytes, copied);
+                        return;
+                    }
                 }
+            }
+            finally
+            {
+                if (_activityTracker != null) _activityTracker.EndTransfer();
             }
         }
 
@@ -938,15 +1228,16 @@ namespace NSCloudDrive.Bridge
 
         public async Task<bool> UploadFileAsync(string normalizedPath, Stream requestStream, CancellationToken ct)
         {
-            TeraBoxEntry existing = await ResolveEntryAsync(normalizedPath, ct).ConfigureAwait(false);
-            if (existing != null && existing.IsDir)
-            {
-                throw new HttpExceptionWithStatus(409, "Cannot overwrite a directory with a file.");
-            }
-
+            if (_activityTracker != null) _activityTracker.BeginTransfer();
             string tempFile = Path.Combine(_cacheDir, "upload-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
+                TeraBoxEntry existing = await ResolveEntryAsync(normalizedPath, ct).ConfigureAwait(false);
+                if (existing != null && existing.IsDir)
+                {
+                    throw new HttpExceptionWithStatus(409, "Cannot overwrite a directory with a file.");
+                }
+
                 long totalBytes = 0;
                 var blockHashes = new List<string>();
                 string contentMd5 = string.Empty;
@@ -963,6 +1254,7 @@ namespace NSCloudDrive.Bridge
                     int read;
                     while ((read = await requestStream.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
                     {
+                        if (_activityTracker != null) _activityTracker.TouchActivity();
                         await fs.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
                         totalBytes += read;
                         fullMd5.TransformBlock(buffer, 0, read, null, 0);
@@ -1050,6 +1342,7 @@ namespace NSCloudDrive.Bridge
                         long remaining = totalBytes;
                         while (remaining > 0)
                         {
+                            if (_activityTracker != null) _activityTracker.TouchActivity();
                             int toRead = (int)Math.Min(ChunkSizeBytes, remaining);
                             byte[] chunk = new byte[toRead];
                             int filled = 0;
@@ -1093,6 +1386,7 @@ namespace NSCloudDrive.Bridge
                                 }
                             }
 
+                            if (_activityTracker != null) _activityTracker.TouchActivity();
                             partSeq++;
                             remaining -= filled;
                         }
@@ -1132,6 +1426,7 @@ namespace NSCloudDrive.Bridge
             }
             finally
             {
+                if (_activityTracker != null) _activityTracker.EndTransfer();
                 try
                 {
                     if (File.Exists(tempFile)) File.Delete(tempFile);
@@ -1494,20 +1789,105 @@ namespace NSCloudDrive.Bridge
         }
     }
 
+    internal static class BridgeHttpUtil
+    {
+        public static bool IsBasicAuthorized(HttpListenerRequest req, byte[] expectedPasswordBytes)
+        {
+            string auth = req.Headers["Authorization"];
+            if (string.IsNullOrWhiteSpace(auth) || !auth.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            try
+            {
+                byte[] decoded = Convert.FromBase64String(auth.Substring(6).Trim());
+                string cred = Encoding.UTF8.GetString(decoded);
+                int colon = cred.IndexOf(':');
+                if (colon <= 0) return false;
+
+                string user = cred.Substring(0, colon);
+                if (!string.Equals(user, "cpx", StringComparison.Ordinal)) return false;
+
+                byte[] actualBytes = Encoding.UTF8.GetBytes(cred.Substring(colon + 1));
+                return FixedTimeEquals(expectedPasswordBytes, actualBytes);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool FixedTimeEquals(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                diff |= a[i] ^ b[i];
+            }
+            return diff == 0;
+        }
+
+        public static async Task WriteJsonAsync(HttpListenerResponse resp, int statusCode, object payload)
+        {
+            var serializer = new JavaScriptSerializer();
+            string json = serializer.Serialize(payload);
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            resp.StatusCode = statusCode;
+            resp.ContentType = "application/json; charset=utf-8";
+            resp.ContentLength64 = bytes.Length;
+            await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+        }
+
+        public static void TryWriteError(HttpListenerResponse resp, int statusCode, string message)
+        {
+            try
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(message ?? string.Empty);
+                resp.StatusCode = statusCode;
+                resp.ContentType = "text/plain; charset=utf-8";
+                resp.ContentLength64 = bytes.Length;
+                resp.OutputStream.Write(bytes, 0, bytes.Length);
+            }
+            catch
+            {
+            }
+        }
+    }
+
     internal sealed class WebDavBridgeServer : IDisposable
     {
         private readonly int _port;
         private readonly byte[] _expectedPasswordBytes;
         private readonly TeraBoxApiClient _client;
         private readonly CancellationTokenSource _cts;
+        private readonly string _accountId;
+        private readonly Action _onShutdownRequested;
+        private readonly bool _isMultiTenant;
         private readonly HttpListener _listener;
 
         public WebDavBridgeServer(int port, string bridgePassword, TeraBoxApiClient client, CancellationTokenSource cts)
+            : this(port, bridgePassword, client, cts, string.Empty, null, false)
+        {
+        }
+
+        public WebDavBridgeServer(
+            int port,
+            string bridgePassword,
+            TeraBoxApiClient client,
+            CancellationTokenSource cts,
+            string accountId,
+            Action onShutdownRequested,
+            bool isMultiTenant)
         {
             _port = port;
             _expectedPasswordBytes = Encoding.UTF8.GetBytes(bridgePassword);
             _client = client;
             _cts = cts;
+            _accountId = accountId ?? string.Empty;
+            _onShutdownRequested = onShutdownRequested;
+            _isMultiTenant = isMultiTenant;
             _listener = new HttpListener();
             _listener.Prefixes.Add("http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + "/");
         }
@@ -1547,40 +1927,27 @@ namespace NSCloudDrive.Bridge
 
         private bool IsAuthorized(HttpListenerRequest req)
         {
-            string auth = req.Headers["Authorization"];
-            if (string.IsNullOrWhiteSpace(auth) || !auth.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            try
-            {
-                byte[] decoded = Convert.FromBase64String(auth.Substring(6).Trim());
-                string cred = Encoding.UTF8.GetString(decoded);
-                int colon = cred.IndexOf(':');
-                if (colon <= 0) return false;
-
-                string user = cred.Substring(0, colon);
-                if (!string.Equals(user, "cpx", StringComparison.Ordinal)) return false;
-
-                byte[] actualBytes = Encoding.UTF8.GetBytes(cred.Substring(colon + 1));
-                return FixedTimeEquals(_expectedPasswordBytes, actualBytes);
-            }
-            catch
-            {
-                return false;
-            }
+            return BridgeHttpUtil.IsBasicAuthorized(req, _expectedPasswordBytes);
         }
 
-        private static bool FixedTimeEquals(byte[] a, byte[] b)
+        private void ScheduleShutdownCallback()
         {
-            if (a == null || b == null || a.Length != b.Length) return false;
-            int diff = 0;
-            for (int i = 0; i < a.Length; i++)
+            Task.Run(() =>
             {
-                diff |= a[i] ^ b[i];
-            }
-            return diff == 0;
+                try { Thread.Sleep(30); } catch { }
+                try
+                {
+                    if (_onShutdownRequested != null)
+                    {
+                        _onShutdownRequested();
+                    }
+                    else
+                    {
+                        _cts.Cancel();
+                    }
+                }
+                catch { }
+            });
         }
 
         private async Task HandleContextAsync(HttpListenerContext ctx)
@@ -1608,7 +1975,9 @@ namespace NSCloudDrive.Bridge
                     {
                         { "ok", true },
                         { "status", "healthy" },
-                        { "engine", "NSCloudDrive.TeraBoxBridge" }
+                        { "engine", "NSCloudDrive.TeraBoxBridge" },
+                        { "mode", _isMultiTenant ? "multi-tenant" : "single-tenant" },
+                        { "accountId", _accountId }
                     }).ConfigureAwait(false);
                     return;
                 }
@@ -1624,7 +1993,8 @@ namespace NSCloudDrive.Bridge
                     string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
                 {
                     await WriteJsonAsync(resp, 200, new Dictionary<string, object> { { "ok", true } }).ConfigureAwait(false);
-                    _cts.Cancel();
+                    try { resp.Close(); } catch { }
+                    ScheduleShutdownCallback();
                     return;
                 }
 
@@ -1918,34 +2288,451 @@ namespace NSCloudDrive.Bridge
 
         private static async Task WriteJsonAsync(HttpListenerResponse resp, int statusCode, object payload)
         {
-            var serializer = new JavaScriptSerializer();
-            string json = serializer.Serialize(payload);
-            byte[] bytes = Encoding.UTF8.GetBytes(json);
-            resp.StatusCode = statusCode;
-            resp.ContentType = "application/json; charset=utf-8";
-            resp.ContentLength64 = bytes.Length;
-            await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+            await BridgeHttpUtil.WriteJsonAsync(resp, statusCode, payload).ConfigureAwait(false);
         }
 
         private static void TryWriteError(HttpListenerResponse resp, int statusCode, string message)
         {
-            try
-            {
-                byte[] bytes = Encoding.UTF8.GetBytes(message ?? string.Empty);
-                resp.StatusCode = statusCode;
-                resp.ContentType = "text/plain; charset=utf-8";
-                resp.ContentLength64 = bytes.Length;
-                resp.OutputStream.Write(bytes, 0, bytes.Length);
-            }
-            catch
-            {
-            }
+            BridgeHttpUtil.TryWriteError(resp, statusCode, message);
         }
 
         public void Dispose()
         {
             try { _listener.Stop(); } catch { }
             try { _listener.Close(); } catch { }
+        }
+    }
+
+    internal sealed class TenantHost : IDisposable
+    {
+        public string AccountId { get; private set; }
+        public int Port { get; private set; }
+        public string HomeDir { get; private set; }
+        public TeraBoxApiClient Client { get; private set; }
+        private readonly CancellationTokenSource _tenantCts;
+        private readonly WebDavBridgeServer _server;
+
+        public TenantHost(
+            string accountId,
+            int port,
+            string homeDir,
+            BridgeActivityTracker activityTracker,
+            Action<int> onTenantShutdown)
+        {
+            AccountId = accountId ?? string.Empty;
+            Port = port;
+            HomeDir = Path.GetFullPath(homeDir);
+
+            if (!Directory.Exists(HomeDir))
+            {
+                throw new DirectoryNotFoundException("Tenant bridge home directory does not exist: " + HomeDir);
+            }
+
+            string bridgePassword;
+            TeraBoxWebSession session;
+            Program.LoadTenantCredentials(HomeDir, out bridgePassword, out session);
+
+            if (string.IsNullOrEmpty(bridgePassword) || session == null || string.IsNullOrWhiteSpace(session.Cookie))
+            {
+                throw new InvalidOperationException("Bridge credentials or TeraBox web session are missing for tenant.");
+            }
+
+            string cacheDir = Path.Combine(HomeDir, "cache");
+            Directory.CreateDirectory(cacheDir);
+
+            _tenantCts = new CancellationTokenSource();
+            Client = new TeraBoxApiClient(session, cacheDir, activityTracker);
+            _server = new WebDavBridgeServer(
+                Port,
+                bridgePassword,
+                Client,
+                _tenantCts,
+                AccountId,
+                () => { if (onTenantShutdown != null) onTenantShutdown(Port); },
+                true);
+        }
+
+        public void Start()
+        {
+            _server.Start();
+        }
+
+        public void Dispose()
+        {
+            try { _tenantCts.Cancel(); } catch { }
+            try { _server.Dispose(); } catch { }
+            try { Client.Dispose(); } catch { }
+            try { _tenantCts.Dispose(); } catch { }
+        }
+    }
+
+    internal sealed class MultiTenantBridgeCoordinator : IDisposable
+    {
+        private readonly int _controlPort;
+        private readonly byte[] _controlPasswordBytes;
+        private readonly BridgeActivityTracker _activityTracker;
+        private readonly CancellationTokenSource _daemonCts;
+        private readonly HttpListener _controlListener;
+        private readonly ConcurrentDictionary<int, TenantHost> _tenantsByPort = new ConcurrentDictionary<int, TenantHost>();
+        private readonly object _tenantMgmtLock = new object();
+        private readonly Timer _maintenanceTimer;
+
+        public MultiTenantBridgeCoordinator(
+            int controlPort,
+            string controlPassword,
+            BridgeActivityTracker activityTracker,
+            CancellationTokenSource daemonCts)
+        {
+            _controlPort = controlPort;
+            _controlPasswordBytes = Encoding.UTF8.GetBytes(controlPassword);
+            _activityTracker = activityTracker;
+            _daemonCts = daemonCts;
+            _controlListener = new HttpListener();
+            _controlListener.Prefixes.Add("http://127.0.0.1:" + controlPort.ToString(CultureInfo.InvariantCulture) + "/");
+            _maintenanceTimer = new Timer(_ => RunMaintenance(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+        }
+
+        public void Start()
+        {
+            _controlListener.Start();
+            Task.Run(() => AcceptControlLoopAsync());
+        }
+
+        private void RunMaintenance()
+        {
+            foreach (KeyValuePair<int, TenantHost> kvp in _tenantsByPort)
+            {
+                try
+                {
+                    if (kvp.Value != null && kvp.Value.Client != null)
+                    {
+                        kvp.Value.Client.PruneExpiredCaches();
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            try
+            {
+                _activityTracker.TryTrimIfIdle();
+            }
+            catch
+            {
+            }
+        }
+
+        public int UpsertTenant(string accountId, int port, string homeDir)
+        {
+            if (port <= 0 || port > 65535)
+            {
+                throw new ArgumentOutOfRangeException("port", "Port must be between 1 and 65535.");
+            }
+            if (string.IsNullOrWhiteSpace(homeDir))
+            {
+                throw new ArgumentException("homeDir is required.");
+            }
+
+            string normAccount = accountId ?? string.Empty;
+            string fullHome = Path.GetFullPath(homeDir);
+
+            lock (_tenantMgmtLock)
+            {
+                TenantHost existingAtPort;
+                if (_tenantsByPort.TryRemove(port, out existingAtPort))
+                {
+                    try { existingAtPort.Dispose(); } catch { }
+                }
+
+                if (!string.IsNullOrEmpty(normAccount))
+                {
+                    foreach (KeyValuePair<int, TenantHost> kvp in _tenantsByPort)
+                    {
+                        if (kvp.Value != null && string.Equals(kvp.Value.AccountId, normAccount, StringComparison.Ordinal))
+                        {
+                            TenantHost duplicate;
+                            if (_tenantsByPort.TryRemove(kvp.Key, out duplicate))
+                            {
+                                try { duplicate.Dispose(); } catch { }
+                            }
+                        }
+                    }
+                }
+
+                var host = new TenantHost(normAccount, port, fullHome, _activityTracker, HandleTenantShutdownRequest);
+                try
+                {
+                    host.Start();
+                }
+                catch
+                {
+                    host.Dispose();
+                    throw;
+                }
+                _tenantsByPort[port] = host;
+                return _tenantsByPort.Count;
+            }
+        }
+
+        public int RemoveTenant(int port, string accountId, out bool removed)
+        {
+            removed = false;
+            lock (_tenantMgmtLock)
+            {
+                if (port > 0)
+                {
+                    TenantHost byPort;
+                    if (_tenantsByPort.TryRemove(port, out byPort))
+                    {
+                        removed = true;
+                        try { byPort.Dispose(); } catch { }
+                    }
+                }
+                else if (accountId != null)
+                {
+                    foreach (KeyValuePair<int, TenantHost> kvp in _tenantsByPort)
+                    {
+                        if (kvp.Value != null && string.Equals(kvp.Value.AccountId, accountId, StringComparison.Ordinal))
+                        {
+                            TenantHost byAcc;
+                            if (_tenantsByPort.TryRemove(kvp.Key, out byAcc))
+                            {
+                                removed = true;
+                                try { byAcc.Dispose(); } catch { }
+                            }
+                        }
+                    }
+                }
+
+                return _tenantsByPort.Count;
+            }
+        }
+
+        private void HandleTenantShutdownRequest(int port)
+        {
+            bool removed;
+            int remaining = RemoveTenant(port, null, out removed);
+            if (remaining == 0)
+            {
+                ScheduleDaemonShutdown();
+            }
+        }
+
+        private void ScheduleDaemonShutdown()
+        {
+            Task.Run(() =>
+            {
+                try { Thread.Sleep(30); } catch { }
+                try { _daemonCts.Cancel(); } catch { }
+            });
+        }
+
+        private async Task AcceptControlLoopAsync()
+        {
+            while (!_daemonCts.IsCancellationRequested && _controlListener.IsListening)
+            {
+                HttpListenerContext ctx;
+                try
+                {
+                    ctx = await _controlListener.GetContextAsync().ConfigureAwait(false);
+                }
+                catch (HttpListenerException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                catch
+                {
+                    continue;
+                }
+
+                var captured = ctx;
+                Task ignored = Task.Run(() => HandleControlContextAsync(captured));
+            }
+        }
+
+        private async Task HandleControlContextAsync(HttpListenerContext ctx)
+        {
+            HttpListenerRequest req = ctx.Request;
+            HttpListenerResponse resp = ctx.Response;
+            try
+            {
+                if (!BridgeHttpUtil.IsBasicAuthorized(req, _controlPasswordBytes))
+                {
+                    resp.StatusCode = 401;
+                    resp.AddHeader("WWW-Authenticate", "Basic realm=\"NSCloudDrive TeraBox Bridge Control\"");
+                    resp.ContentLength64 = 0;
+                    return;
+                }
+
+                string path = req.Url != null ? req.Url.AbsolutePath : "/";
+                string method = req.HttpMethod.ToUpperInvariant();
+
+                if (string.Equals(path, "/.cloudplayx/daemon/health", StringComparison.OrdinalIgnoreCase) && method == "GET")
+                {
+                    int pid = 0;
+                    using (Process p = Process.GetCurrentProcess()) { pid = p.Id; }
+                    await BridgeHttpUtil.WriteJsonAsync(resp, 200, new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "status", "healthy" },
+                        { "engine", "NSCloudDrive.TeraBoxBridge" },
+                        { "mode", "multi-tenant" },
+                        { "pid", pid },
+                        { "tenantCount", _tenantsByPort.Count },
+                        { "activeTransfers", _activityTracker.ActiveTransfers },
+                        { "idleTrimCount", _activityTracker.IdleTrimCount },
+                        { "lastActivityUtc", _activityTracker.LastActivityUtc.ToString("o", CultureInfo.InvariantCulture) }
+                    }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (string.Equals(path, "/.cloudplayx/daemon/tenants", StringComparison.OrdinalIgnoreCase) && method == "GET")
+                {
+                    var list = new List<Dictionary<string, object>>();
+                    foreach (KeyValuePair<int, TenantHost> kvp in _tenantsByPort)
+                    {
+                        if (kvp.Value == null) continue;
+                        list.Add(new Dictionary<string, object>
+                        {
+                            { "accountId", kvp.Value.AccountId },
+                            { "port", kvp.Value.Port },
+                            { "homeDir", kvp.Value.HomeDir }
+                        });
+                    }
+                    await BridgeHttpUtil.WriteJsonAsync(resp, 200, new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "tenants", list }
+                    }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (string.Equals(path, "/.cloudplayx/daemon/tenants/upsert", StringComparison.OrdinalIgnoreCase) && method == "POST")
+                {
+                    var payload = await ReadJsonBodyAsync(req).ConfigureAwait(false);
+                    string accountId = GetBodyString(payload, "accountId");
+                    int port = GetBodyInt(payload, "port", 0);
+                    string homeDir = GetBodyString(payload, "homeDir");
+
+                    int count = UpsertTenant(accountId, port, homeDir);
+                    await BridgeHttpUtil.WriteJsonAsync(resp, 200, new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "accountId", accountId },
+                        { "port", port },
+                        { "tenantCount", count }
+                    }).ConfigureAwait(false);
+                    return;
+                }
+
+                if (string.Equals(path, "/.cloudplayx/daemon/tenants/remove", StringComparison.OrdinalIgnoreCase) && method == "POST")
+                {
+                    var payload = await ReadJsonBodyAsync(req).ConfigureAwait(false);
+                    int port = GetBodyInt(payload, "port", 0);
+                    string accountId = GetBodyString(payload, "accountId");
+
+                    bool removed;
+                    int remaining = RemoveTenant(port, accountId, out removed);
+                    await BridgeHttpUtil.WriteJsonAsync(resp, 200, new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "removed", removed },
+                        { "remainingTenants", remaining }
+                    }).ConfigureAwait(false);
+                    try { resp.Close(); } catch { }
+                    if (remaining == 0)
+                    {
+                        ScheduleDaemonShutdown();
+                    }
+                    return;
+                }
+
+                if (string.Equals(path, "/.cloudplayx/daemon/shutdown", StringComparison.OrdinalIgnoreCase) && method == "POST")
+                {
+                    await BridgeHttpUtil.WriteJsonAsync(resp, 200, new Dictionary<string, object> { { "ok", true } }).ConfigureAwait(false);
+                    try { resp.Close(); } catch { }
+                    ScheduleDaemonShutdown();
+                    return;
+                }
+
+                resp.StatusCode = 404;
+                resp.ContentLength64 = 0;
+            }
+            catch (ArgumentException ex)
+            {
+                BridgeHttpUtil.TryWriteError(resp, 400, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                BridgeHttpUtil.TryWriteError(resp, 500, ex.Message);
+            }
+            finally
+            {
+                try { resp.Close(); } catch { }
+            }
+        }
+
+        private static async Task<Dictionary<string, object>> ReadJsonBodyAsync(HttpListenerRequest req)
+        {
+            using (var reader = new StreamReader(req.InputStream, Encoding.UTF8))
+            {
+                string body = await reader.ReadToEndAsync().ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(body))
+                {
+                    return new Dictionary<string, object>(StringComparer.Ordinal);
+                }
+                var serializer = new JavaScriptSerializer();
+                var dict = serializer.DeserializeObject(body) as Dictionary<string, object>;
+                if (dict == null)
+                {
+                    throw new ArgumentException("Request body must be a JSON object.");
+                }
+                return dict;
+            }
+        }
+
+        private static string GetBodyString(Dictionary<string, object> dict, string key)
+        {
+            object val;
+            if (dict != null && dict.TryGetValue(key, out val) && val != null)
+            {
+                return Convert.ToString(val, CultureInfo.InvariantCulture);
+            }
+            return string.Empty;
+        }
+
+        private static int GetBodyInt(Dictionary<string, object> dict, string key, int defaultValue)
+        {
+            object val;
+            if (dict != null && dict.TryGetValue(key, out val) && val != null)
+            {
+                int parsed;
+                if (int.TryParse(Convert.ToString(val, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                {
+                    return parsed;
+                }
+            }
+            return defaultValue;
+        }
+
+        public void Dispose()
+        {
+            try { _maintenanceTimer.Dispose(); } catch { }
+            try { _controlListener.Stop(); } catch { }
+            try { _controlListener.Close(); } catch { }
+            lock (_tenantMgmtLock)
+            {
+                foreach (KeyValuePair<int, TenantHost> kvp in _tenantsByPort)
+                {
+                    try { if (kvp.Value != null) kvp.Value.Dispose(); } catch { }
+                }
+                _tenantsByPort.Clear();
+            }
         }
     }
 }
