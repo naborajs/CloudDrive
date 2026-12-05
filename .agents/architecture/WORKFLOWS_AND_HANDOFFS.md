@@ -142,3 +142,52 @@ All agent-to-agent handoffs must be formatted in structured Markdown:
    - If a specialist fails a test twice on the same fix:
      - DO NOT attempt a third blind edit.
      - Orchestrator halts execution, requests Reviewer analysis, and presents the dilemma to the user.
+
+---
+
+## 4. Incremental Feature Release Cadence (`v2.x` → `v3.0.0`)
+
+NS Cloud Drive follows an active, feature-by-feature release cadence progressing from `v2.0.0` toward `v3.0.0`:
+
+- **Patch Releases (`v2.0.1`, `v2.0.2`, ...)**: Targeted bug fixes, reliability patches, or CI/packaging improvements.
+- **Minor Feature Releases (`v2.1.0`, `v2.2.0`, ...)**: Every single new user-facing capability or new cloud provider added (for example, adding a new provider ships immediately as `v2.1.0`).
+- **Major Release (`v3.0.0`)**: Reserved for the major next-generation architecture milestone once the planned `v2.x` capabilities land.
+
+### Version Sync Locations
+Whenever bumping the release version, update all of these consistently before running `scripts/Package-Release.ps1`:
+1. `src/launcher/AssemblyInfo.cs` (`AssemblyVersion`, `AssemblyFileVersion`, `AssemblyInformationalVersion`)
+2. `src/launcher/app.manifest` (`assemblyIdentity version`)
+3. `src/bridge/TeraBoxWebDavBridge.cs` (`AssemblyVersion`, `AssemblyFileVersion`)
+4. `scripts/Build-Executable.ps1` (default `-Version`)
+5. `scripts/Package-Release.ps1` (default `-Version`)
+6. `README.md` & `docs/PROJECT_STATE.md` (badges, download/packaging version references, and CI test count)
+
+---
+
+## 5. GitHub Issue Resolution, CI Gate & Release Playbook
+
+1. **Triage & Verify Live State**: Reproduce or verify the issue against live system behavior, current `main` code, and published GitHub Releases (`releases/latest`). Never claim an issue is fixed in the latest release until that release is actually published on GitHub.
+2. **Implement & Verify**:
+   - Apply minimal, `Set-StrictMode -Version Latest` compliant changes (`0` raw multi-byte characters in `src/NSCloudDrive.ps1`).
+   - Run targeted tests plus the full `.\tests\Run-AllTests.ps1` suite, including clean simulated `APPDATA`/`LOCALAPPDATA` checks when environment/rclone config assumptions apply.
+   - Obtain `APPROVED` verdict from the independent `reviewer` agent.
+3. **Document & Push Individually**:
+   - Update `docs/engineering/INCIDENTS_AND_FIXES.md` and `.agents/architecture/ISSUE_TRACKER.md`.
+   - With user authorization, stage, commit, and `git push origin main` **one file per commit** (each pushed before the next file is staged).
+4. **CI Gate Before Publishing**:
+   - Wait for `.github/workflows/ci.yml` on `HEAD` to reach `completed: success`. Never publish a release on a failing CI commit.
+5. **Package, Publish & Notify**:
+   - Run `.\scripts\Package-Release.ps1` to generate `dist/NSCloudDrive-v<Version>-Windows-x64.zip`, `dist/NSCloudDrive-v<Version>-Linux-x64.tar.gz`, `dist/NSCloudDrive.exe`, and matching `.sha256` files.
+   - Create/update the GitHub Release for tag `v<Version>`, attach all 6 artifacts, verify SHA-256 digests and release notes, and publish (marking `Set as the latest release`).
+   - Reply on the resolved GitHub issue **explicitly tagging the reporter (`@username`)** with what changed and the `https://github.com/naborajs/CloudDrive/releases/latest` link.
+
+---
+
+## 6. Local Device & Build Artifact Cleanup Protocol
+
+To keep the developer machine clean after testing and publishing without risking user data:
+- Use `.\scripts\Invoke-LocalDeviceCleanup.ps1 -DryRun` to inspect stale build/test artifacts and `-Execute` (after user confirmation) to remove only disposable items:
+  - Superseded version archives/folders in `dist/` (preserving the active `-KeepVersion` release files unless `-IncludeCurrentDist` is explicitly passed)
+  - `*.old` locked-binary backups in repo root and `%LOCALAPPDATA%\NSCloudDrive\tools\bridge\`
+  - Disposable test/build directories in `%TEMP%` (`nscd_suite_*`, `NSCloudDrive-startup-timer-*`, `NSCloudDrive-release-*`, `NSCloudDrive-build-*`, `NSCloudDrive-bridge-build-*`, `NSCloudDrive_Bridge_*`, `NSCloudDrive_SecurityAudit_*`, `cache_quota_test_*`, `ci_app_*`, `ci_loc_*`, `ci_sim_*`, `rclone-v*-ci-check*`, `nsclouddrive-hydrogen-*.ps1`)
+- **Strict Safety Boundary**: Cleanup scripts MUST NEVER touch `%LOCALAPPDATA%\NSCloudDrive\credentials`, `config`, `state`, `tools\rclone`, `tools\cpx`, or `D:\CloudCache` user/VFS cache files.
