@@ -221,7 +221,7 @@ Consider a common high-volume workflow:
 - After **75 files** have transferred, your PC loses power, network connectivity drops, or you shut down the machine.
 - Later, you power on your PC and drag & drop all **100 files** again into your cloud drive or virtual drive folder.
 
-In traditional sync tools, the application blindly re-sends all 100 files from the beginning—wasting hours re-transferring the 85 files that were already safely in the cloud.
+In traditional sync tools, the application blindly re-sends all 100 files from the beginning—wasting hours re-transferring the 75 files that were already safely in the cloud.
 
 With NS Cloud Drive:
 1. **Durable Jobs**: The selected file paths and transfer states are persisted before their uploads begin.
@@ -231,7 +231,7 @@ With NS Cloud Drive:
    - **Byte Size & Format**: exact byte-for-byte size and media format
 3. **75 Files Skipped**: The 75 previously completed files are classified as `AlreadyInCloud`; no file payload is retransmitted for them.
 4. **Only 25 Remaining Files Transferred**: The transfer engine resumes the 25 outstanding jobs. If a previous queue record is unavailable, reselect the original files; the destination check still skips matching remote files.
-5. **Modification Protection**: If you modified any of the 85 files (different byte size) or changed their format (e.g. from `.png` to `.jpg`), NS Cloud Drive immediately detects the delta and re-sends the updated file.
+5. **Modification Protection**: If you modified any of the 75 files (different byte size) or changed their format (e.g. from `.png` to `.jpg`), NS Cloud Drive immediately detects the delta and re-sends the updated file.
 
 ### 8.3 Native Drag-and-Drop Ingestion on Drive Cards
 You can drag and drop files or complete directory hierarchies directly onto any cloud drive card on the **Disks** view:
@@ -288,7 +288,7 @@ https://github.com/user-attachments/assets/086903cf-0b3d-42cf-8d85-70b5b985ab23
 <p align="center">
   <img src="../assets/previews/05-github-release-download.webp" alt="Downloading NS Cloud Drive Release and Checksums from GitHub" width="880" />
   <br />
-  <em>Interactive clip: Browsing <a href="https://github.com/naborajs/CloudDrive">github.com/naborajs/CloudDrive</a> and downloading a release archive alongside SHA-256 checksums. (Stable release currently published as <code>v1.0.0</code>; <code>v2.0.0</code> in preparation on <code>main</code>.)</em>
+  <em>Interactive clip: Browsing <a href="https://github.com/naborajs/CloudDrive">github.com/naborajs/CloudDrive</a> and downloading a release archive alongside SHA-256 checksums.</em>
 </p>
 
 Have questions about setup, configuration, or want to suggest new features for future releases?
