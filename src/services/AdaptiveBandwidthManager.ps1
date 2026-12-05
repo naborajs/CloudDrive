@@ -213,12 +213,12 @@ function Calculate-AdaptiveBandwidthTarget {
     }
 
     if ($isCongested) {
-        # Back off proportionally based on observed capacity
+        # Only throttle during active upload saturation; never choke idle reads/downloads on ping jitter
         if ($ObservedUploadSpeedBytesPerSec -gt 500000.0) {
             $targetBytes = [Math]::Max(256000.0, $ObservedUploadSpeedBytesPerSec * $congestionMultiplier)
             $kb = [int][Math]::Round($targetBytes / 1024.0)
             return "${kb}k"
-        } else {
+        } elseif ($ObservedUploadSpeedBytesPerSec -gt 100000.0) {
             return '250k'
         }
     }
