@@ -686,4 +686,213 @@ try {
     Remove-Item -LiteralPath $sharedCacheRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# 10. Restart-aware Invoke-StartupCacheRecovery (clean VFS + fail-closed guards + empty dir pruning)
+Write-Output '  -> Testing restart-aware startup cache recovery and empty legacy folder pruning...'
+$startupTestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('startup_vfs_recovery_' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+try {
+    $sharedVfsRoot = Join-Path $startupTestRoot 'vfs'
+    $sharedMetaRoot = Join-Path $startupTestRoot 'vfsMeta'
+    $sharedDeadVfs = Join-Path $sharedVfsRoot 'gdrive_crash{deadhash}\Docs'
+    $sharedDeadMeta = Join-Path $sharedMetaRoot 'gdrive_crash{deadhash}\Docs'
+    $sharedActiveDirtyRoot = Join-Path $sharedVfsRoot 'terabox_live{dirtymount}'
+    $sharedActiveDirtyMetaRoot = Join-Path $sharedMetaRoot 'terabox_live{dirtymount}'
+    $sharedActiveSettledRoot = Join-Path $sharedVfsRoot 'gdrive_settled{cleanmount}'
+    $sharedActiveSettledMetaRoot = Join-Path $sharedMetaRoot 'gdrive_settled{cleanmount}'
+
+    $legacySupersededAccount = Join-Path $startupTestRoot 'gdrive_superseded_empty'
+    $legacySupersededVfs = Join-Path $legacySupersededAccount 'vfs\gdrive{old}\Folder'
+    $legacySupersededMeta = Join-Path $legacySupersededAccount 'vfsMeta\gdrive{old}\Folder'
+    $legacySupersededTx = Join-Path $legacySupersededAccount 'metadata-transactions\tx1'
+
+    $legacyDirtyAccount = Join-Path $startupTestRoot 'terabox_legacy_dirty'
+    $legacyDirtyVfs = Join-Path $legacyDirtyAccount 'vfs\terabox{old}\Uploads'
+    $legacyDirtyMeta = Join-Path $legacyDirtyAccount 'vfsMeta\terabox{old}\Uploads'
+
+    foreach ($d in @(
+        $sharedDeadVfs, $sharedDeadMeta,
+        $sharedActiveDirtyRoot, $sharedActiveDirtyMetaRoot,
+        $sharedActiveSettledRoot, $sharedActiveSettledMetaRoot,
+        $legacySupersededVfs, $legacySupersededMeta, $legacySupersededTx,
+        $legacyDirtyVfs, $legacyDirtyMeta
+    )) {
+        [void][System.IO.Directory]::CreateDirectory($d)
+    }
+
+    $crashCleanFile = Join-Path $sharedDeadVfs 'settled.pdf'
+    $crashCleanMeta = Join-Path $sharedDeadMeta 'settled.pdf'
+    $crashDirtyFile = Join-Path $sharedDeadVfs 'unfinished.bin'
+    $crashDirtyMeta = Join-Path $sharedDeadMeta 'unfinished.bin'
+    $crashMissingMetaFile = Join-Path $sharedDeadVfs 'no-meta.bin'
+    $crashLockedCleanFile = Join-Path $sharedDeadVfs 'locked-clean.bin'
+    $crashLockedCleanMeta = Join-Path $sharedDeadMeta 'locked-clean.bin'
+
+    [System.IO.File]::WriteAllText($crashCleanFile, 'clean settled bytes')
+    [System.IO.File]::WriteAllText($crashCleanMeta, '{"Dirty":false}')
+    [System.IO.File]::WriteAllText($crashDirtyFile, 'unfinished upload bytes')
+    [System.IO.File]::WriteAllText($crashDirtyMeta, '{"Dirty":true}')
+    [System.IO.File]::WriteAllText($crashMissingMetaFile, 'missing sidecar bytes')
+    [System.IO.File]::WriteAllText($crashLockedCleanFile, 'locked clean bytes')
+    [System.IO.File]::WriteAllText($crashLockedCleanMeta, '{"Dirty":false}')
+
+    # Active mount holding a dirty upload must NOT have its settled sibling deleted
+    $activeDirtyMountClean = Join-Path $sharedActiveDirtyRoot 'clean-alongside-dirty.txt'
+    $activeDirtyMountDirty = Join-Path $sharedActiveDirtyRoot 'uploading.txt'
+    [System.IO.File]::WriteAllText($activeDirtyMountClean, 'sibling clean')
+    [System.IO.File]::WriteAllText((Join-Path $sharedActiveDirtyMetaRoot 'clean-alongside-dirty.txt'), '{"Dirty":false}')
+    [System.IO.File]::WriteAllText($activeDirtyMountDirty, 'still uploading')
+    [System.IO.File]::WriteAllText((Join-Path $sharedActiveDirtyMetaRoot 'uploading.txt'), '{"Dirty":true}')
+    (Get-Item -LiteralPath $activeDirtyMountClean).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(-5)
+
+    # Active mount with zero dirty/in-progress uploads and old settled file (>60s)
+    $activeSettledOld = Join-Path $sharedActiveSettledRoot 'old-settled.txt'
+    $activeSettledOldMeta = Join-Path $sharedActiveSettledMetaRoot 'old-settled.txt'
+    $activeSettledFresh = Join-Path $sharedActiveSettledRoot 'fresh-settled.txt'
+    $activeSettledFreshMeta = Join-Path $sharedActiveSettledMetaRoot 'fresh-settled.txt'
+    [System.IO.File]::WriteAllText($activeSettledOld, 'old settled active bytes')
+    [System.IO.File]::WriteAllText($activeSettledOldMeta, '{"Dirty":false}')
+    [System.IO.File]::WriteAllText($activeSettledFresh, 'fresh settled active bytes')
+    [System.IO.File]::WriteAllText($activeSettledFreshMeta, '{"Dirty":false}')
+    (Get-Item -LiteralPath $activeSettledOld).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(-5)
+
+    # Legacy account folder: one clean file (to delete) + one dirty file (must keep folder alive)
+    $legacyCleanFile = Join-Path $legacyDirtyVfs 'done.mp4'
+    $legacyCleanMeta = Join-Path $legacyDirtyMeta 'done.mp4'
+    $legacyDirtyFile = Join-Path $legacyDirtyVfs 'pending.mp4'
+    $legacyDirtyMetaFile = Join-Path $legacyDirtyMeta 'pending.mp4'
+    [System.IO.File]::WriteAllText($legacyCleanFile, 'legacy clean bytes')
+    [System.IO.File]::WriteAllText($legacyCleanMeta, '{"Dirty":false}')
+    [System.IO.File]::WriteAllText($legacyDirtyFile, 'legacy dirty bytes')
+    [System.IO.File]::WriteAllText($legacyDirtyMetaFile, '{"Dirty":true}')
+
+    # Superseded legacy account with only a clean file and empty metadata-transactions
+    $supersededCleanFile = Join-Path $legacySupersededVfs 'old-cache.dat'
+    $supersededCleanMeta = Join-Path $legacySupersededMeta 'old-cache.dat'
+    [System.IO.File]::WriteAllText($supersededCleanFile, 'superseded clean bytes')
+    [System.IO.File]::WriteAllText($supersededCleanMeta, '{"Dirty":false}')
+
+    $startupTargets = @(Get-ManagedCacheRecoveryTargets -CacheDirectory $startupTestRoot)
+    if ($startupTargets.Count -lt 3) {
+        throw "Get-ManagedCacheRecoveryTargets did not discover shared vfs and legacy account folders: $($startupTargets -join ', ')"
+    }
+
+    $startupLock = [System.IO.File]::Open($crashLockedCleanFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    try {
+        # Fail-closed guard: when mount ownership is unknown, ZERO VFS files or legacy folders are removed
+        $unknownStartupRes = Invoke-StartupCacheRecovery -CacheDirectory $startupTestRoot -MountCacheDirectories $startupTargets
+        if ($unknownStartupRes.CleanedVfsFiles -ne 0 -or -not (Test-Path -LiteralPath $crashCleanFile -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $legacySupersededAccount -PathType Container)) {
+            throw 'Invoke-StartupCacheRecovery violated fail-closed ownership guard when mount ownership was unknown.'
+        }
+
+        # Now run with known active mounts (terabox_live holds dirty upload; gdrive_settled has no dirty uploads)
+        $knownStartupRes = Invoke-StartupCacheRecovery `
+            -CacheDirectory $startupTestRoot `
+            -MountCacheDirectories $startupTargets `
+            -ActiveCachePaths @($sharedActiveDirtyRoot, $sharedActiveSettledRoot) `
+            -ActiveCacheOwnershipKnown
+
+        if ($knownStartupRes.CleanedVfsFiles -ne 4) {
+            throw "Expected 4 clean VFS files removed on startup recovery (crashClean, activeSettledOld, legacyClean, supersededClean), got: $($knownStartupRes.CleanedVfsFiles)"
+        }
+        foreach ($mustBeDeleted in @($crashCleanFile, $crashCleanMeta, $activeSettledOld, $activeSettledOldMeta, $legacyCleanFile, $legacyCleanMeta, $supersededCleanFile, $supersededCleanMeta)) {
+            if (Test-Path -LiteralPath $mustBeDeleted) {
+                throw "Clean settled VFS entry or sidecar was not removed during startup recovery: $mustBeDeleted"
+            }
+        }
+        foreach ($mustBePreserved in @($crashDirtyFile, $crashDirtyMeta, $crashMissingMetaFile, $crashLockedCleanFile, $activeDirtyMountClean, $activeDirtyMountDirty, $activeSettledFresh, $legacyDirtyFile, $legacyDirtyMetaFile)) {
+            if (-not (Test-Path -LiteralPath $mustBePreserved -PathType Leaf)) {
+                throw "Protected VFS file was deleted during startup recovery: $mustBePreserved"
+            }
+        }
+        if (Test-Path -LiteralPath $legacySupersededAccount) {
+            throw 'Empty superseded legacy account cache directory was not pruned after cleaning its settled files.'
+        }
+        if (-not (Test-Path -LiteralPath $legacyDirtyAccount -PathType Container) -or
+            -not (Test-Path -LiteralPath $sharedVfsRoot -PathType Container) -or
+            -not (Test-Path -LiteralPath $sharedActiveSettledRoot -PathType Container)) {
+            throw 'Startup recovery removed a non-empty or mounted top-level VFS root.'
+        }
+    } finally {
+        $startupLock.Dispose()
+    }
+    Write-Output '  [PASS] Startup cache recovery cleans settled VFS files, preserves dirty/missing/locked/active-dirty files, and prunes empty legacy dirs'
+} finally {
+    Remove-Item -LiteralPath $startupTestRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 11. Clean-shutdown Invoke-ShutdownCacheCleanup (shared + legacy VFS + empty dir pruning)
+Write-Output '  -> Testing clean shutdown cache cleanup...'
+$shutdownTestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('shutdown_vfs_cleanup_' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+try {
+    $sdSharedCleanVfs = Join-Path $shutdownTestRoot 'vfs\gdrive_acc1{hash1}\Docs'
+    $sdSharedCleanMeta = Join-Path $shutdownTestRoot 'vfsMeta\gdrive_acc1{hash1}\Docs'
+    $sdSharedDirtyVfs = Join-Path $shutdownTestRoot 'vfs\terabox_acc2{hash2}\Videos'
+    $sdSharedDirtyMeta = Join-Path $shutdownTestRoot 'vfsMeta\terabox_acc2{hash2}\Videos'
+    $sdLegacyEmptyAccount = Join-Path $shutdownTestRoot 'vps_oldaccount'
+    $sdLegacyEmptySub = Join-Path $sdLegacyEmptyAccount 'vfs\vps{old}\EmptySub'
+    $sdLegacyEmptyTx = Join-Path $sdLegacyEmptyAccount 'metadata-transactions'
+
+    foreach ($d in @($sdSharedCleanVfs, $sdSharedCleanMeta, $sdSharedDirtyVfs, $sdSharedDirtyMeta, $sdLegacyEmptySub, $sdLegacyEmptyTx)) {
+        [void][System.IO.Directory]::CreateDirectory($d)
+    }
+
+    $sdCleanFile = Join-Path $sdSharedCleanVfs 'report.pdf'
+    $sdCleanMeta = Join-Path $sdSharedCleanMeta 'report.pdf'
+    $sdDirtyFile = Join-Path $sdSharedDirtyVfs 'upload-in-progress.mp4'
+    $sdDirtyMeta = Join-Path $sdSharedDirtyMeta 'upload-in-progress.mp4'
+    $sdMissingMetaFile = Join-Path $sdSharedCleanVfs 'orphan-no-meta.dat'
+    $sdLockedFile = Join-Path $sdSharedCleanVfs 'locked-at-exit.dat'
+    $sdLockedMeta = Join-Path $sdSharedCleanMeta 'locked-at-exit.dat'
+
+    [System.IO.File]::WriteAllText($sdCleanFile, 'clean shutdown payload')
+    [System.IO.File]::WriteAllText($sdCleanMeta, '{"Dirty":false}')
+    [System.IO.File]::WriteAllText($sdDirtyFile, 'dirty upload must survive shutdown')
+    [System.IO.File]::WriteAllText($sdDirtyMeta, '{"Dirty":true}')
+    [System.IO.File]::WriteAllText($sdMissingMetaFile, 'missing meta must survive shutdown')
+    [System.IO.File]::WriteAllText($sdLockedFile, 'locked file must survive shutdown')
+    [System.IO.File]::WriteAllText($sdLockedMeta, '{"Dirty":false}')
+
+    # Mock unmounted state so Invoke-ShutdownCacheCleanup runs without needing explicit -ActiveCacheOwnershipKnown
+    function Get-CloudAccounts { return @() }
+    function Get-VirtualDriveVfsStats {
+        param([string]$DriveLetter = '', [string]$AccountId = '', [string]$ProviderId = '')
+        return @{ IsActive = $false; State = 'Unmounted'; DiskCachePath = ''; Transferring = @(); QueuedItems = @() }
+    }
+    function Get-VirtualDriveStatus {
+        param([string]$DriveLetter = '', [string]$AccountId = '', [string]$ProviderId = '')
+        return @{ IsMounted = $false; ProcessRunning = $false; DriveLetter = '' }
+    }
+
+    $sdLock = [System.IO.File]::Open($sdLockedFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    try {
+        $sdTargets = @(Get-ManagedCacheRecoveryTargets -CacheDirectory $shutdownTestRoot)
+        $sdRes = Invoke-ShutdownCacheCleanup -CacheDirectory $shutdownTestRoot -MountCacheDirectories $sdTargets
+
+        if ($sdRes.CleanedFiles -ne 1 -or $sdRes.CleanedBytes -le 0L -or $sdRes.PreservedDirtyFiles -ne 3 -or $sdRes.Errors.Count -ne 0) {
+            throw "Unexpected Invoke-ShutdownCacheCleanup summary: CleanedFiles=$($sdRes.CleanedFiles), CleanedBytes=$($sdRes.CleanedBytes), Preserved=$($sdRes.PreservedDirtyFiles), Errors=$($sdRes.Errors -join '; ')"
+        }
+        if ((Test-Path -LiteralPath $sdCleanFile) -or (Test-Path -LiteralPath $sdCleanMeta)) {
+            throw 'Invoke-ShutdownCacheCleanup did not remove clean VFS file and matching clean sidecar.'
+        }
+        if (-not (Test-Path -LiteralPath $sdDirtyFile) -or -not (Test-Path -LiteralPath $sdDirtyMeta) -or
+            -not (Test-Path -LiteralPath $sdMissingMetaFile) -or -not (Test-Path -LiteralPath $sdLockedFile)) {
+            throw 'Invoke-ShutdownCacheCleanup removed dirty, missing-metadata, or locked VFS file.'
+        }
+        if (Test-Path -LiteralPath $sdLegacyEmptyAccount) {
+            throw 'Invoke-ShutdownCacheCleanup did not prune empty legacy <accountId> directory.'
+        }
+        if ($sdRes.RemovedEmptyDirs -lt 3) {
+            throw "Expected empty legacy subdirectories and root to be counted in RemovedEmptyDirs, got: $($sdRes.RemovedEmptyDirs)"
+        }
+    } finally {
+        $sdLock.Dispose()
+        Remove-Item Function:\Get-CloudAccounts -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-VirtualDriveVfsStats -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-VirtualDriveStatus -ErrorAction SilentlyContinue
+    }
+    Write-Output '  [PASS] Shutdown cache cleanup sweeps clean VFS files, preserves dirty/missing/locked files, and prunes empty legacy directories'
+} finally {
+    Remove-Item -LiteralPath $shutdownTestRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Output 'All Cache Management tests passed.'
