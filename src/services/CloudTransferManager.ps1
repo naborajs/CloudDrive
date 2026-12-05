@@ -891,7 +891,7 @@ function Get-CloudAccountTransferRemoteEnvironment {
         # and carries no 'Error' key on the success path, so StrictMode
         # property access of a missing key would throw and mask the real
         # bridge failure instead of reporting it.
-        $bridgeStatus = Start-TeraBoxBridge
+        $bridgeStatus = Start-TeraBoxBridge -AccountId $accountId
         if (-not ($bridgeStatus -is [System.Collections.IDictionary] -and $bridgeStatus['Success'])) {
             throw "Failed to start TeraBox loopback WebDAV bridge for transfer: $(if ($bridgeStatus -is [System.Collections.IDictionary]) { [string]$bridgeStatus['Error'] } else { 'unexpected bridge status' })"
         }
