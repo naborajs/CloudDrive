@@ -631,4 +631,59 @@ try {
     Remove-Item -LiteralPath $vfsTestRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# 9. Shared rclone rcd global --cache-dir namespace safety (<CacheDir>\vfs\<remote>{hash}\)
+Write-Output '  -> Testing shared rclone rcd global CacheDir namespace safety...'
+$sharedCacheRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('shared_rcd_cache_' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+try {
+    $acc1Vfs = Join-Path $sharedCacheRoot 'vfs\gdrive_acc1{livehash}\docs'
+    $acc1Meta = Join-Path $sharedCacheRoot 'vfsMeta\gdrive_acc1{livehash}\docs'
+    $acc2Vfs = Join-Path $sharedCacheRoot 'vfs\terabox_acc2{oldhash}\clips'
+    $acc2Meta = Join-Path $sharedCacheRoot 'vfsMeta\terabox_acc2{oldhash}\clips'
+    foreach ($d in @($acc1Vfs, $acc1Meta, $acc2Vfs, $acc2Meta)) {
+        [void][System.IO.Directory]::CreateDirectory($d)
+    }
+
+    $acc1ActiveClean = Join-Path $acc1Vfs 'active.pdf'
+    $acc2InactiveClean = Join-Path $acc2Vfs 'expired.mp4'
+    $acc2InactiveDirty = Join-Path $acc2Vfs 'pending.mp4'
+    [System.IO.File]::WriteAllText($acc1ActiveClean, 'active-mount-data')
+    [System.IO.File]::WriteAllText((Join-Path $acc1Meta 'active.pdf'), '{"Dirty":false}')
+    [System.IO.File]::WriteAllText($acc2InactiveClean, 'inactive-clean-data')
+    $oldStamp = [DateTime]::UtcNow.AddHours(-2).ToString('o')
+    [System.IO.File]::WriteAllText((Join-Path $acc2Meta 'expired.mp4'), (@{ Dirty = $false; ATime = $oldStamp; ModTime = $oldStamp } | ConvertTo-Json -Compress))
+    [System.IO.File]::WriteAllText($acc2InactiveDirty, 'inactive-dirty-data')
+    [System.IO.File]::WriteAllText((Join-Path $acc2Meta 'pending.mp4'), (@{ Dirty = $true; ATime = $oldStamp; ModTime = $oldStamp } | ConvertTo-Json -Compress))
+
+    foreach ($p in @($acc1ActiveClean, $acc2InactiveClean, $acc2InactiveDirty)) {
+        (Get-Item -LiteralPath $p).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-2)
+        (Get-Item -LiteralPath $p).LastAccessTimeUtc = [DateTime]::UtcNow.AddHours(-2)
+    }
+
+    $ns1 = Get-CacheVfsNamespaceInfo -Path $acc1ActiveClean -CacheDirectory $sharedCacheRoot
+    if (-not $ns1.IsVfs -or -not $ns1.IsSharedLayout -or $ns1.RemoteKey -ne 'gdrive_acc1' -or
+        $ns1.MetadataPath -ne (ConvertTo-CacheNormalizedPath (Join-Path $acc1Meta 'active.pdf'))) {
+        throw 'Get-CacheVfsNamespaceInfo did not accurately map shared rcd VFS layout.'
+    }
+
+    $acc1LiveRoot = Join-Path $sharedCacheRoot 'vfs\gdrive_acc1{livehash}'
+    $detailedList = @(Get-DetailedCacheFileList -CacheDirectory $sharedCacheRoot -ActiveCachePaths @($acc1LiveRoot) -ActiveCacheOwnershipKnown)
+    $listAcc1 = $detailedList | Where-Object { $_.FileName -eq 'active.pdf' } | Select-Object -First 1
+    $listAcc2Clean = $detailedList | Where-Object { $_.FileName -eq 'expired.mp4' } | Select-Object -First 1
+    if (-not $listAcc1 -or $listAcc1.AccountId -ne 'gdrive_acc1' -or $listAcc1.IsEvictable -or $listAcc1.Status -ne 'Managed by active mount') {
+        throw 'Get-DetailedCacheFileList failed to attribute and protect shared rcd active mount file.'
+    }
+    if (-not $listAcc2Clean -or $listAcc2Clean.AccountId -ne 'terabox_acc2' -or -not $listAcc2Clean.IsEvictable) {
+        throw 'Get-DetailedCacheFileList failed to attribute inactive shared rcd clean file.'
+    }
+
+    $sharedEvict = Invoke-InactivityCacheEviction -CacheDirectory $sharedCacheRoot -ActiveCachePaths @($acc1LiveRoot) -ActiveCacheOwnershipKnown
+    if ($sharedEvict.EvictedFiles -ne 1 -or (Test-Path -LiteralPath $acc2InactiveClean) -or
+        -not (Test-Path -LiteralPath $acc1ActiveClean) -or -not (Test-Path -LiteralPath $acc2InactiveDirty)) {
+        throw 'Invoke-InactivityCacheEviction did not enforce per-remote active/dirty isolation under shared global CacheDir.'
+    }
+    Write-Output '  [PASS] Shared rclone rcd global CacheDir namespace isolation and eviction verified'
+} finally {
+    Remove-Item -LiteralPath $sharedCacheRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Output 'All Cache Management tests passed.'
