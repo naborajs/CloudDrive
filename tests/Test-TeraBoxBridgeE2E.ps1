@@ -69,6 +69,8 @@ try {
         NextFsId = [int64]1001
         Entries = [hashtable]::Synchronized($entriesTable)
         Uploads = [hashtable]::Synchronized(@{})
+        MainHits = 0
+        PrecreateQueries = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
         LastRequestError = $null
     })
 
@@ -234,12 +236,25 @@ try {
                             $resp.OutputStream.Write($allBytes, 0, $allBytes.Length)
                         }
                     }
+                } elseif ($path -eq '/main') {
+                    $Shared.MainHits = [int]$Shared.MainHits + 1
+                    $html = '<html><script>window.__DATA__={"bdstoken":"e2ebds9876543210fedcba9876543210","jsToken":"refreshed_e2e_jstoken"};</script></html>'
+                    $htmlBytes = [System.Text.Encoding]::UTF8.GetBytes($html)
+                    $resp.StatusCode = 200
+                    $resp.ContentType = 'text/html; charset=utf-8'
+                    $resp.ContentLength64 = $htmlBytes.Length
+                    $resp.OutputStream.Write($htmlBytes, 0, $htmlBytes.Length)
                 } elseif ($path -eq '/api/precreate') {
+                    [void]$Shared.PrecreateQueries.Add($req.Url.Query)
                     $raw = [System.Text.Encoding]::UTF8.GetString((Read-RequestBytes $req))
                     $form = Parse-FormBody $raw
-                    $upId = [Guid]::NewGuid().ToString('N')
-                    $Shared.Uploads[$upId] = @{ path = $form['path']; chunks = @{} }
-                    Write-JsonResponse $resp 200 @{ errno = 0; return_type = 1; uploadid = $upId }
+                    if ($form['path'] -eq '/verify_blocked.txt') {
+                        Write-JsonResponse $resp 200 @{ errno = 4000023; errmsg = 'need verify' }
+                    } else {
+                        $upId = [Guid]::NewGuid().ToString('N')
+                        $Shared.Uploads[$upId] = @{ path = $form['path']; chunks = @{} }
+                        Write-JsonResponse $resp 200 @{ errno = 0; return_type = 1; uploadid = $upId }
+                    }
                 } elseif ($path -eq '/rest/2.0/pcs/file' -and $qs['method'] -eq 'locateupload') {
                     Write-JsonResponse $resp 200 @{ errno = 0; host = $Shared.BaseUrl; servers = @(@{ server = $Shared.BaseUrl }) }
                 } elseif ($path -eq '/rest/2.0/pcs/superfile2' -and $qs['method'] -eq 'upload') {
@@ -405,6 +420,13 @@ try {
             throw "rclone lsf missed readme.txt: $($lsOut -join ', ')"
         }
 
+        $aboutJsonText = (Invoke-TestRclone -Arguments @('about', 'terabox:', '--json')) -join "`n"
+        $aboutObj = $aboutJsonText | ConvertFrom-Json
+        if ([int64]$aboutObj.total -ne 1099511627776 -or [int64]$aboutObj.used -ne 17 -or [int64]$aboutObj.free -ne 1099511627759) {
+            throw "Unexpected rclone about quota output: $aboutJsonText"
+        }
+        Write-Output '  [PASS] rclone WebDAV about quota verified (exact Total/Used/Free)'
+
         $rangeOut = Invoke-TestRclone -Arguments @('cat', 'terabox:readme.txt', '--offset', '5', '--count', '4')
         if (($rangeOut -join '') -ne 'From') {
             throw "rclone range cat mismatch: expected 'From', got '$($rangeOut -join '')'"
@@ -456,6 +478,34 @@ try {
             if ($badStatus -ne 400) {
                 throw "Expected HTTP 400 for path traversal Destination, got $badStatus"
             }
+
+            # Verify /main web token extraction (bdstoken + web=1) and errno 4000023 -> HTTP 403 surface
+            if ([int]$shared.MainHits -lt 1) {
+                throw "Expected bridge upload to fetch /main tokens at least once, got MainHits=$($shared.MainHits)"
+            }
+            $preQueries = @($shared.PrecreateQueries.ToArray())
+            if (-not ($preQueries | Where-Object { $_ -match 'web=1' -and $_ -match 'bdstoken=e2ebds9876543210fedcba9876543210' })) {
+                throw "Expected /api/precreate query to include web=1 and bdstoken from /main, got: $($preQueries -join '; ')"
+            }
+            $beforeVerifyMainHits = [int]$shared.MainHits
+            $verifyPutReq = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Put, "http://127.0.0.1:$bridgePort/verify_blocked.txt")
+            $verifyPutReq.Headers.TryAddWithoutValidation('Authorization', 'Basic ' + [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("cpx:$($bridgeStatus.Password)"))) | Out-Null
+            $verifyPutReq.Content = [System.Net.Http.ByteArrayContent]::new([System.Text.Encoding]::UTF8.GetBytes('blocked-verify-test'))
+            $verifyPutResp = $httpClient.SendAsync($verifyPutReq).GetAwaiter().GetResult()
+            $verifyStatus = [int]$verifyPutResp.StatusCode
+            $verifyPutResp.Dispose()
+            $verifyPutReq.Dispose()
+            if ($verifyStatus -ne 403) {
+                throw "Expected HTTP 403 when TeraBox /api/precreate returns errno 4000023, got $verifyStatus"
+            }
+            if ([int]$shared.MainHits -le $beforeVerifyMainHits) {
+                throw "Expected bridge to force-refresh /main before failing errno 4000023 (before=$beforeVerifyMainHits, after=$($shared.MainHits))"
+            }
+            $verifyBridgeStatus = Get-TeraBoxBridgeStatus -AccountId $accountId -Port $bridgePort -BridgePassword $bridgeStatus.Password
+            if ([string]$verifyBridgeStatus.LastError -notmatch '4000023') {
+                throw "Expected bridge LastError to record errno 4000023 verification failure, got '$($verifyBridgeStatus.LastError)'"
+            }
+            Write-Output '  [PASS] Bridge /main token refresh (bdstoken + web=1) and errno 4000023 HTTP 403 handling verified'
         } finally {
             $httpClient.Dispose()
         }
