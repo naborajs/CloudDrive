@@ -7307,6 +7307,25 @@ function Start-ProviderStatusRefreshWorker {
     }
 }
 
+function Invoke-NSExitCacheCleanup {
+    try {
+        if (-not (Get-Command 'Invoke-ShutdownCacheCleanup' -ErrorAction SilentlyContinue)) { return }
+        $baseCacheDir = if ($script:CacheDirectory) { [string]$script:CacheDirectory } else { Get-CacheDefaultDirectory }
+        if ([string]::IsNullOrWhiteSpace($baseCacheDir)) { return }
+        $targets = @(Get-ManagedCacheRecoveryTargets -CacheDirectory $baseCacheDir)
+        $cleanupResult = Invoke-ShutdownCacheCleanup -CacheDirectory $baseCacheDir -MountCacheDirectories $targets
+        if ($cleanupResult -and $cleanupResult.Errors -and $cleanupResult.Errors.Count -gt 0) {
+            foreach ($errMsg in @($cleanupResult.Errors)) {
+                Write-NSCloudLog -Severity 'Warning' -Operation 'shutdown-cache-cleanup' -Message ([string]$errMsg)
+            }
+        }
+    } catch {
+        try {
+            Write-NSCloudLog -Severity 'Warning' -Operation 'shutdown-cache-cleanup' -Message ([string]$_.Exception.Message)
+        } catch { }
+    }
+}
+
 function Start-StartupCacheRecoveryWorker {
     if ($script:StartupCacheRecoveryWorker) { return }
 
@@ -7314,24 +7333,10 @@ function Start-StartupCacheRecoveryWorker {
         param([string]$sourceRoot, [string]$cacheDirectory)
         $ErrorActionPreference = 'Stop'
         . (Join-Path $sourceRoot 'services\SettingsManager.ps1')
+        . (Join-Path $sourceRoot 'services\VirtualDriveManager.ps1')
         . (Join-Path $sourceRoot 'services\CacheManager.ps1')
-        $targets = [System.Collections.Generic.List[string]]::new()
-        $targetSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($account in @(Get-CloudAccounts)) {
-            $providerId = ([string]$account.ProviderId).ToLowerInvariant()
-            $accountId = [string]$account.Id
-            if ($providerId -notin @('gdrive', 'terabox', 'vps', 'proton', 'mega', 's3') -or $accountId -notmatch "^${providerId}_[A-Za-z0-9_-]{1,128}$") {
-                continue
-            }
-            $accountCacheBase = if ($account.CacheDirectory) { [string]$account.CacheDirectory } else { $cacheDirectory }
-            $accountCachePath = Join-Path $accountCacheBase $accountId
-            if ($targetSet.Add($accountCachePath)) { $targets.Add($accountCachePath) }
-        }
-        foreach ($legacyMountKey in @('gdrive', 'terabox')) {
-            $legacyCachePath = Join-Path $cacheDirectory $legacyMountKey
-            if ($targetSet.Add($legacyCachePath)) { $targets.Add($legacyCachePath) }
-        }
-        $recovery = Invoke-StartupCacheRecovery -CacheDirectory $cacheDirectory -MountCacheDirectories @($targets.ToArray())
+        $targets = @(Get-ManagedCacheRecoveryTargets -CacheDirectory $cacheDirectory)
+        $recovery = Invoke-StartupCacheRecovery -CacheDirectory $cacheDirectory -MountCacheDirectories $targets -CleanSettledVfs
         [pscustomobject]@{ Success = ($recovery.Errors.Count -eq 0); Result = $recovery }
     }
 }
@@ -9691,6 +9696,7 @@ $menuExit.Add_Click({
     Stop-NSUiBackgroundWorkersAndPool
     try { if (Get-Command 'Stop-AgentWebhookServer' -ErrorAction SilentlyContinue) { Stop-AgentWebhookServer | Out-Null } } catch { }
     Stop-VirtualDriveMount | Out-Null
+    Invoke-NSExitCacheCleanup
     Remove-NSCloudDriveOwnedExplorerIcons
     $notifyIcon.Visible = $false
     $notifyIcon.Dispose()
@@ -9757,6 +9763,7 @@ $window.Add_Closing({
             Stop-NSUiBackgroundWorkersAndPool
             try { if (-not $script:DaemonControlledMode -and (Get-Command 'Stop-AgentWebhookServer' -ErrorAction SilentlyContinue)) { Stop-AgentWebhookServer | Out-Null } } catch { }
             Stop-VirtualDriveMount | Out-Null
+            if (-not $script:DaemonControlledMode) { Invoke-NSExitCacheCleanup }
             Remove-NSCloudDriveOwnedExplorerIcons
             if ($script:DaemonControlledMode -and $script:AppRunningLive) {
                 try {
