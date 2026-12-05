@@ -792,6 +792,10 @@ $srcDir = Join-Path $RootDir 'src'
 . (Join-Path $srcDir 'services\TeraBoxBridgeManager.ps1')
 . (Join-Path $srcDir 'services\VirtualDriveManager.ps1')
 . (Join-Path $srcDir 'services\ExplorerIntegration.ps1')
+$cacheMgrPath = Join-Path $srcDir 'services\CacheManager.ps1'
+if (Test-Path -LiteralPath $cacheMgrPath -PathType Leaf) {
+    . $cacheMgrPath
+}
 try {
     foreach ($acc in @(Get-CloudAccounts)) {
         $l = ([string]$acc.DriveLetter).ToUpperInvariant().TrimEnd(':', '\')
@@ -805,10 +809,15 @@ try {
     }
 } catch { }
 try { Stop-VirtualDriveMount | Out-Null } catch { }
+try {
+    if (Get-Command Invoke-ShutdownCacheCleanup -ErrorAction SilentlyContinue) {
+        $null = Invoke-ShutdownCacheCleanup
+    }
+} catch { }
 ");
                 ps.AddParameter("RootDir", baseDir);
                 IAsyncResult ar = ps.BeginInvoke();
-                if (ar.AsyncWaitHandle.WaitOne(5500))
+                if (ar.AsyncWaitHandle.WaitOne(7000))
                 {
                     try { ps.EndInvoke(ar); } catch { }
                 }
@@ -870,6 +879,9 @@ try { Stop-VirtualDriveMount | Out-Null } catch { }
         private static DateTime _lastActiveTransferUtc = DateTime.UtcNow;
         private static DateTime _lastTrimUtc = DateTime.MinValue;
         private static DateTime _lastRecoveryAttemptUtc = DateTime.MinValue;
+        private static DateTime _lastCloudKeepAliveUtc = DateTime.MinValue;
+        private static DateTime _lastGdriveRefreshUtc = DateTime.MinValue;
+        private static int _keepAliveInFlight;
         private static int _consecutiveRecoveryFailures;
 
         public static int Run(string baseDir, bool openUiOnStart, bool bootstrapOnStart, bool enableWebhook, bool enableWatchdog)
@@ -1261,7 +1273,7 @@ try { Stop-VirtualDriveMount | Out-Null } catch { }
                     {
                         RcdSessionState preSession = ReadRcdSessionState();
                         int preBridgePid = GetTeraBoxBridgeDaemonPid();
-                        RunChildLauncherAndWait("--stop-mounts", 9000);
+                        RunChildLauncherAndWait("--stop-mounts", 11000);
                         EnsureOwnedMountsAndBridgeStopped(preSession, preBridgePid);
                     }
                 }
@@ -1339,12 +1351,14 @@ try { Stop-VirtualDriveMount | Out-Null } catch { }
                         {
                             UpdateTrayStatus("Recovering virtual drives...");
                             AttemptMountRecovery(session.Mounts.Count);
+                            ResetKeepAliveSchedule();
                             idleBackoffLevel = 0;
                             nextPollMs = 3000;
                         }
                         else
                         {
                             _consecutiveRecoveryFailures = 0;
+                            KeepAliveCloudConnections(session);
                             if (transfersActive)
                             {
                                 _lastActiveTransferUtc = DateTime.UtcNow;
@@ -1356,6 +1370,11 @@ try { Stop-VirtualDriveMount | Out-Null } catch { }
                             {
                                 UpdateTrayStatus(string.Format("{0} drive(s) mounted (Idle)", session.Mounts.Count));
                                 nextPollMs = uiOpen ? 1500 : GetIdleBackoffMs(ref idleBackoffLevel);
+                                int keepAliveCapMs = GetKeepAlivePollCapMs(session);
+                                if (keepAliveCapMs > 0 && nextPollMs > keepAliveCapMs)
+                                {
+                                    nextPollMs = keepAliveCapMs;
+                                }
 
                                 if ((DateTime.UtcNow - _lastActiveTransferUtc).TotalSeconds >= 120.0 &&
                                     (DateTime.UtcNow - _lastTrimUtc).TotalSeconds >= 120.0)
@@ -1724,6 +1743,101 @@ try { Stop-VirtualDriveMount | Out-Null } catch { }
             {
                 return false;
             }
+        }
+
+        private static void ResetKeepAliveSchedule()
+        {
+            _lastCloudKeepAliveUtc = DateTime.MinValue;
+            _lastGdriveRefreshUtc = DateTime.MinValue;
+        }
+
+        private static int GetKeepAlivePollCapMs(RcdSessionState session)
+        {
+            if (session == null) return 0;
+            foreach (RcdMountEntry m in session.Mounts)
+            {
+                if (string.Equals(m.ProviderId, "gdrive", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(m.ProviderId, "vps", StringComparison.OrdinalIgnoreCase))
+                {
+                    return 45000;
+                }
+            }
+            return 0;
+        }
+
+        private static void KeepAliveCloudConnections(RcdSessionState session)
+        {
+            if (session == null || session.Port <= 0 || session.Mounts.Count == 0) return;
+            DateTime now = DateTime.UtcNow;
+            bool needAboutPing = (now - _lastCloudKeepAliveUtc).TotalSeconds >= 45.0;
+            bool needGdriveRefresh = (now - _lastGdriveRefreshUtc).TotalSeconds >= 900.0;
+            if (!needAboutPing && !needGdriveRefresh) return;
+            if (Interlocked.CompareExchange(ref _keepAliveInFlight, 1, 0) != 0) return;
+
+            RcdSessionState snapshot = new RcdSessionState
+            {
+                Pid = session.Pid,
+                Port = session.Port,
+                User = session.User,
+                Pass = session.Pass
+            };
+            foreach (RcdMountEntry m in session.Mounts)
+            {
+                if (string.IsNullOrWhiteSpace(m.Fs)) continue;
+                if (string.Equals(m.ProviderId, "gdrive", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(m.ProviderId, "vps", StringComparison.OrdinalIgnoreCase))
+                {
+                    snapshot.Mounts.Add(m);
+                }
+            }
+
+            if (snapshot.Mounts.Count == 0)
+            {
+                Interlocked.Exchange(ref _keepAliveInFlight, 0);
+                return;
+            }
+
+            if (needAboutPing) _lastCloudKeepAliveUtc = now;
+            if (needGdriveRefresh) _lastGdriveRefreshUtc = now;
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    string authHeader = null;
+                    if (!string.IsNullOrEmpty(snapshot.User) || !string.IsNullOrEmpty(snapshot.Pass))
+                    {
+                        authHeader = "Basic " + Convert.ToBase64String(Encoding.ASCII.GetBytes((snapshot.User ?? "") + ":" + (snapshot.Pass ?? "")));
+                    }
+
+                    foreach (RcdMountEntry m in snapshot.Mounts)
+                    {
+                        if (_stopping) break;
+                        string escapedFs = m.Fs.Replace("\\", "\\\\").Replace("\"", "\\\"");
+                        if (needAboutPing)
+                        {
+                            try
+                            {
+                                PostRcJson(snapshot.Port, "operations/about", authHeader, 4000, "{\"fs\":\"" + escapedFs + "\"}");
+                            }
+                            catch { }
+                        }
+                        if (needGdriveRefresh && string.Equals(m.ProviderId, "gdrive", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                PostRcJson(snapshot.Port, "vfs/refresh", authHeader, 4000, "{\"fs\":\"" + escapedFs + "\",\"recursive\":\"true\",\"_async\":\"true\"}");
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _keepAliveInFlight, 0);
+                }
+            });
         }
 
         private static string PostRcJson(int port, string method, string authHeader, int timeoutMs, string body = "{}")
