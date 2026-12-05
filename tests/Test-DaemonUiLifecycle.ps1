@@ -53,6 +53,9 @@ Assert-True ($programCsText -match 'int uiExitCode = RunSingleUiInstance\(script
 Assert-True ($programCsText -match 'DisposeRunspaceWithTimeout\(ps, rs, 1500\)') 'Program.cs uses bounded DisposeRunspaceWithTimeout in RunUiInProcess and RunStopMounts'
 Assert-True ($programCsText -match 'EnsureOwnedMountsAndBridgeStopped\(preSession, preBridgePid\)') 'Program.cs RunStopMounts and RequestDaemonShutdown enforce bounded fallback cleanup'
 Assert-True ($programCsText -match 'TryActivateExistingWindow\(') 'Program.cs OpenOrFocusUi checks TryActivateExistingWindow before deciding whether to relaunch'
+Assert-True ($programCsText -match 'KeepAliveCloudConnections\(') 'Program.cs WatchdogLoop continuously keeps cloud connections warm via KeepAliveCloudConnections'
+Assert-True ($programCsText -match 'operations/about' -and $programCsText -match 'vfs/refresh') 'Program.cs keep-alive probes operations/about and refreshes Google Drive vfs/refresh tree'
+Assert-True ($programCsText -match 'Invoke-ShutdownCacheCleanup') 'Program.cs RunStopMounts runs Invoke-ShutdownCacheCleanup before daemon teardown'
 
 # 3. Check whether an existing daemon or webhook listener is already running on host
 $existingDaemonMutex = $null
