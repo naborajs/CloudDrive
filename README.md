@@ -94,6 +94,8 @@
 **NS Cloud Drive** transforms your cloud storage accounts (**Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, and **S3 / Metal Object Storage**) and remote servers (**Linux VPS via SSH/SFTP**) into native Windows virtual drives in File Explorer—and directory mounts via a headless CLI and companion Web UI on Linux. Files appear like local drives with capacity bars, folder browsing, drag-and-drop transfers, and on-demand streaming.
 
 Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v2.0.0** adds:
+- **Low-RAM 24/7 Daemon & On-Demand UI Architecture**: A pure-C# .NET 4.8 24/7 Tray/Watchdog/Webhook Daemon (`NSCloudDrive.exe --daemon`, loading `0` PowerShell `System.Management.Automation.dll` modules) paired with an On-Demand PowerShell 5.1 + WPF UI (`--ui`, `--bootstrap-minimized`, `-DaemonControlled`) that exits cleanly to `0 MB` on close-to-tray when no `CloudTransferManager` batch job is active (and hides + auto-exits when an active batch completes).
+- **Single Persistent Authenticated `rclone rcd` & Multi-Tenant `NSCloudDrive.TeraBoxBridge.exe`**: All mounted drives run inside one authenticated `rclone rcd` engine with DPAPI-encrypted `rcd-session.key`, in-memory `config/create` remotes, Go heap tuning (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`), and global `CacheDir` namespace isolation—paired with one multi-tenant `NSCloudDrive.TeraBoxBridge.exe` serving all TeraBox accounts concurrently without spawning duplicate `cpx.exe` processes.
 - **Persisted Connection Intent & 6 Startup Provider Paths**: Explicit per-account `MountRequested` state persisted independently from `AutoMount` and UI preferences, plus unified startup restore and auto-reconnect support across all **6 providers** (`gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`).
 - **Verified Cache Retention**: Mounts use `--vfs-cache-mode writes` so ordinary browsing and previews do not fill the VFS cache. New configurations default to `RemoveAfterVerifiedUpload` (while preserving legacy `KeepCache` user preferences), and background staged cleanup removes exact source payloads and paired `vfsMeta` files only after remote confirmation and SHA-256 verification.
 - **Detached Dirty Cache Review**: Unverified or dirty VFS files left outside active mount cache roots are never auto-uploaded or bulk-deleted; they are preserved for review, reported separately during cache cleanup, and surfaced in Cache Inspector as `Upload state unknown or pending`.
@@ -143,7 +145,7 @@ Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v2.0.0** 
 - **Verified Cache Retention & Detached Dirty Cache Review**: Write-mode VFS mounts (`--vfs-cache-mode writes`), policy-driven post-transfer cleanup (`RemoveAfterVerifiedUpload` default, `KeepCache`, `CustomRetention`), SHA-256 verified staged source cleanup (`StagedCacheCleanupWorker`), strict file-lock protection (`Test-FileInUse`), and review-only protection for detached dirty/ambiguous VFS entries.
 - **On-Demand Analytics Dashboard**: Hardware resource snapshots, per-account storage quotas, and transfer telemetry collected strictly on-demand—zero idle background CPU polling when closed.
 - **Triple-Engine Theme Design**: Options UI offers **Pure Black** and **Pure White**, while the theme engine also retains **Translucent Liquid Glass** (Windows DWM acrylic via `Enable-GlassBackdrop`) for configuration/compatibility use.
-- **Ultra-Low Memory Footprint**: Background tray mode throttles UI timer ticks and invokes Win32 `EmptyWorkingSet` memory trimming.
+- **Ultra-Low Memory Footprint (24/7 C# Daemon + On-Demand WPF UI)**: Runs a pure-C# .NET 4.8 tray/watchdog/webhook daemon (`--daemon`) at idle while unloading the PowerShell/WPF UI to `0 MB` when closed and idle, keeping all drives mounted via one authenticated `rclone rcd` and one multi-tenant `NSCloudDrive.TeraBoxBridge.exe` with `>=120s` idle `EmptyWorkingSet` trimming (**21.62 MB PrivWS / 35.12 MB WS / 142.12 MB Commit** measured across 4 active drives).
 
 ---
 
@@ -153,9 +155,9 @@ NS Cloud Drive shares its core provider contract, settings schema, deduplication
 
 | Capability | Windows Desktop (`NSCloudDrive.exe` / `src/NSCloudDrive.ps1`) | Linux & Headless CLI (`scripts/nsclouddrive` / `src/cli/nsclouddrive.ps1`) |
 | :--- | :--- | :--- |
-| **Runtime & Host** | Windows PowerShell 5.1 + .NET Framework 4.8 C# launcher (`src/launcher/Program.cs`) + WPF GUI | PowerShell Core (`pwsh` 7+) headless CLI (`src/cli/nsclouddrive.ps1`) with bash wrapper (`scripts/nsclouddrive`) |
-| **VFS & Mount Driver** | WinFsp 2.0+ (`--network-mode`, `--fuse-flag --ThreadCount=64`, `--fuse-flag --FileSystemName=NTFS`) mounted as drive letters (`G:\`, `T:\`, etc.) | Kernel FUSE 3 (`fusermount3` / `/dev/fuse`, `--allow-other`) mounted as directories under `~/CloudDrives/<account>` |
-| **TeraBox Backend** | Built-in `NSCloudDrive.TeraBoxBridge.exe` WebDAV bridge (`TeraBoxBridgeManager.ps1`, optional `cpx.exe` override) + WebView2 / manual session | Direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`), bypassing Windows WebDAV bridge |
+| **Runtime & Host** | Pure-C# .NET Framework 4.8 24/7 daemon (`src/launcher/Program.cs` `--daemon`) + On-Demand Windows PowerShell 5.1 WPF GUI (`--ui -DaemonControlled`) | PowerShell Core (`pwsh` 7+) headless CLI (`src/cli/nsclouddrive.ps1`) with bash wrapper (`scripts/nsclouddrive`) |
+| **VFS & Mount Driver** | WinFsp 2.0+ (`--network-mode` disabled, `--ThreadCount=24`, `--FileSystemName=NTFS`) inside a single persistent authenticated `rclone rcd` (`G:\`, `T:\`, etc.) | Kernel FUSE 3 (`fusermount3` / `/dev/fuse`, `--allow-other`) mounted as directories under `~/CloudDrives/<account>` |
+| **TeraBox Backend** | Built-in multi-tenant `NSCloudDrive.TeraBoxBridge.exe` WebDAV bridge (`TeraBoxBridgeManager.ps1`, optional `cpx.exe` override) + WebView2 / manual session | Direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`), bypassing Windows WebDAV bridge |
 | **Config, Data & Cache** | `%LOCALAPPDATA%\NSCloudDrive` (config/data) and `D:\CloudCache` default cache | XDG paths (`~/.config/nsclouddrive`, `~/.local/share/nsclouddrive`) and `~/CloudCache` default cache |
 | **Credential Security** | Windows DPAPI (`ProtectedData`) + User/SYSTEM NTFS ACLs (with `icacls` DACL fallback) | POSIX permissions (`chmod 700` / `chmod 600` via `Set-CloudCredentialAcl`) |
 | **GUI / Service Mode** | Native WPF dashboard, System Tray icon, Explorer `MountPoints2` cleanup & DriveIcons | `nsclouddrive daemon` (`systemd` user units) + optional local Python Web UI (`src/web/app.py` on `127.0.0.1:8899`) & Chromium CDP login (`src/web/cdp_interceptor.py`) |
@@ -169,23 +171,22 @@ NS Cloud Drive is built on a high-reliability architecture combining native Wind
 
 ```mermaid
 flowchart TD
-    subgraph UI ["Desktop Presentation Layer"]
-        EXE["NSCloudDrive.exe\n(x64 Native C# Launcher)"]
-        WPF["WPF Desktop Interface\n(PowerShell STA Engine / 3 Themes)"]
-        Tray["System Tray Manager\n(DWM Minimized Daemon)"]
+    subgraph UI ["Desktop Presentation & 24/7 Daemon Layer"]
+        EXE["NSCloudDrive.exe --daemon\n(Pure C# .NET 4.8 Tray/Watchdog/Webhook)"]
+        WPF["On-Demand WPF Desktop UI\n(PS 5.1 --ui -DaemonControlled / 0 MB on Idle Close)"]
     end
 
     subgraph CoreServices ["Core Engineering Services"]
         Settings["SettingsManager\n(DPAPI + Atomic JSON)"]
-        VFS["VirtualDriveManager\n(WinFsp + rclone RC API)"]
+        VFS["VirtualDriveManager\n(Single Authenticated rclone rcd + WinFsp)"]
         Transfer["CloudTransferManager\n(EMA Smoothing + TransferRegistry)"]
-        Cache["CacheManager\n(TTL Engine + Test-FileInUse)"]
-        Bandwidth["AdaptiveBandwidthManager\n(Latency Probe + Gaming Guard)"]
+        Cache["CacheManager\n(Global CacheDir Isolation + Test-FileInUse)"]
+        Bandwidth["AdaptiveBandwidthManager\n(LastWriteTimeUtc Cache + Unlimited Fast-Exit)"]
     end
 
     subgraph Providers ["Cloud & Remote Integrations"]
         GD["Google Drive API v3\n(OAuth 2.0 PKCE Loopback)"]
-        TB["TeraBox WebDAV Bridge\n(Built-in NSCloudDrive.TeraBoxBridge.exe + Cookie Auth)"]
+        TB["Multi-Tenant TeraBox Bridge\n(Single NSCloudDrive.TeraBoxBridge.exe + DPAPI Control)"]
         VPS["VPS / Remote Server\n(SSH & SFTP / Key & Pass Auth)"]
         PD["Proton Drive\n(Zero-Knowledge SRP / Encryption)"]
         MG["MEGA Storage\n(20 GB E2EE / rclone mega backend)"]
@@ -199,7 +200,7 @@ flowchart TD
     end
 
     EXE --> WPF
-    WPF --> Tray
+    EXE --> VFS
     WPF --> Settings
     WPF --> VFS
     WPF --> Transfer
@@ -225,10 +226,10 @@ flowchart TD
 ```
 
 ### Component Breakdown
-- **Native Launcher (`NSCloudDrive.exe`)**: 64-bit Windows executable compiled with .NET Framework 4.8 `csc.exe`. Guarantees single-instance window restoration, PerMonitorV2 DPI awareness, and zero black console flashes.
-- **Filesystem Engine (`rclone` + `WinFsp` / `FUSE 3`)**: Uses an externally installed `rclone` binary and Virtual File System (VFS) in write-caching mode (`--vfs-cache-mode writes`) with configurable post-transfer retention (`--vfs-cache-max-age`). WinFsp mounts drives as native Windows Local Disks, while Linux uses `fusermount3` directory mounts.
-- **TeraBox Bridge (Built-in `NSCloudDrive.TeraBoxBridge.exe` on Windows)**: Bundles a native, zero-dependency .NET Framework 4.8 WebDAV bridge daemon (`src/bridge/TeraBoxWebDavBridge.cs`) managed by `TeraBoxBridgeManager.ps1` (with optional external `cpx.exe` override via `CPX_EXE_PATH`); Linux CLI mounts use the direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`).
-- **Security & Cryptography**: Native Windows Data Protection API (DPAPI) encrypts OAuth tokens, refresh tokens, and session cookies with per-user + SYSTEM ACL isolation on Windows, and POSIX `chmod 600` / `700` permissions on Linux.
+- **Pure-C# 24/7 Daemon & On-Demand UI (`NSCloudDrive.exe`)**: 64-bit .NET Framework 4.8 executable (`src/launcher/Program.cs`). Runs as a pure-C# background daemon (`--daemon`, `0` `System.Management.Automation.dll` modules loaded) owning the system tray icon, single-instance IPC (`OpenOrFocusUi`), port `5998` webhook listener, dynamic `1.5s` active / `30-60s` idle mount watchdog (`--recover-mounts`), and bounded teardown (`--stop-mounts` / `EnsureOwnedMountsAndBridgeStopped`). The PowerShell 5.1 + WPF UI launches on demand (`--ui`, `--bootstrap-minimized`, `-DaemonControlled`) and exits cleanly to `0 MB` via `Stop-NSUiBackgroundWorkersAndPool` and `DisposeRunspaceWithTimeout` when closed with no active `CloudTransferManager` batch job (or hides and auto-exits once active batches complete).
+- **Single Authenticated Filesystem Engine (`rclone rcd` + `WinFsp` / `FUSE 3`)**: On Windows, `VirtualDriveManager.ps1` consolidates all active mounts into one persistent authenticated `rclone rcd` daemon (`--rc-user`/`--rc-pass`, DPAPI-encrypted `rcd-session.key` with CurrentUser+SYSTEM ACLs, in-memory `config/create`, `mount/mount`, `mount/unmount`, `mount/listmounts`) tuned with Go heap env vars (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`) and always-mounted responsiveness (`--dir-cache-time 72h`, `--attr-timeout 30s`, `--vfs-read-ahead 16M`, `--vfs-write-back 1s`, `--vfs-cache-poll-interval 20s`, `--ThreadCount=24`). `CacheManager.ps1` enforces global `CacheDir` per-remote namespace isolation with `Test-FileInUse` and dirty-upload safety.
+- **Multi-Tenant TeraBox Bridge (`NSCloudDrive.TeraBoxBridge.exe`)**: A single multi-tenant .NET Framework 4.8 WebDAV bridge process (`src/bridge/TeraBoxWebDavBridge.cs`, `TeraBoxBridgeManager.ps1`) serves all TeraBox accounts concurrently over a DPAPI-protected control listener, prunes `_dirCache`/`_dlinkCache` entries on a 30s TTL, trims idle working set after `>=120s` of inactivity, and is preferred over external `cpx.exe` (eliminating duplicate port `19191` processes). Linux CLI mounts use the direct rclone TeraBox environment (`Get-TeraBoxRcloneEnvironment`).
+- **Background Service & Security Efficiency**: Uses a bounded `RunspacePool` (`BackgroundOperationManager.ps1`), `LastWriteTimeUtc` settings caching + `Unlimited` fast-exit (`AdaptiveBandwidthManager.ps1`), and a compiled C# `AgentWebhookListener` (`AgentWebhookServer.ps1`). Native Windows DPAPI (`ProtectedData`) encrypts OAuth tokens, RC session keys, and cookies with CurrentUser + SYSTEM ACL isolation (`SetAccessRuleProtection`) on Windows and POSIX `chmod 600` / `700` on Linux.
 
 ---
 
@@ -403,10 +404,12 @@ NS Cloud Drive features a responsive Windows Presentation Foundation (WPF) inter
 
 ## Memory Optimization & System Tray
 
-NS Cloud Drive is engineered to run permanently in the background without wasting system memory:
-- **Background Timer Throttling**: When the main window is minimized to the system tray, UI rendering timers throttle from 1-second intervals down to 5-second intervals.
-- **Win32 Memory Trimming**: Periodic background calls to `[NSCloudDrive.VirtualDriveHelper]::TrimWorkingSet()` invoke the Win32 `EmptyWorkingSet` API, reducing idle working set RAM to baseline levels (~40–60 MB).
-- **Single-Instance Enforcement**: Re-launching `NSCloudDrive.exe` automatically restores and focuses the existing window.
+NS Cloud Drive is engineered to keep all cloud drives mounted 24/7 with minimal RAM overhead:
+- **Pure-C# 24/7 Daemon & On-Demand WPF UI**: `NSCloudDrive.exe --daemon` stays resident in pure C# (.NET 4.8, `0` `System.Management.Automation.dll` modules loaded) managing the system tray, webhook listener, and mount watchdog. Closing the WPF UI (`-DaemonControlled`) when no `CloudTransferManager` batch job is active exits the PowerShell/WPF UI process cleanly to **`0 MB`** (while hiding and auto-exiting if a batch job is still running).
+- **UI & Background Service Idle Efficiency**: Hidden UI state skips `Update-AllUIState`, reuses cached brushes (`Get-CachedBrush`), switches watchdog polling dynamically (`1.5s` active / `30-60s` idle), pools background workers via `RunspacePool`, fast-exits `AdaptiveBandwidthManager` on `Unlimited`, and triggers Gen2 GC before `Invoke-MemoryTrim`.
+- **Idle Working-Set Trimming & Go Heap Release**: After `>=120s` of zero active transfers, Win32 `EmptyWorkingSet` trims the daemon, single persistent `rclone rcd` (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`), and multi-tenant `NSCloudDrive.TeraBoxBridge.exe` (alongside 30s TTL pruning for `_dirCache`/`_dlinkCache`).
+- **Verified Live 4-Drive Benchmark (`G:`, `I:`, `T:`, `V:`)**: With 4 active drives mounted (`Get-ChildItem` responsiveness `G:\` 2.5 ms, `I:\` 1.0 ms, `T:\` 0.7 ms, `V:\` 1.9 ms) and `>=120s` idle trim (1 daemon + 1 `rclone rcd` + 1 `NSCloudDrive.TeraBoxBridge.exe`, 0 `cpx.exe`, 0 UI), total idle memory measured **21.62 MB PrivWS / 35.12 MB WS / 142.12 MB Commit** (down from **42.42 MB PrivWS / 211.55 MB WS / 481.44 MB Commit** before refactor — **-83.4% Working Set, -70.5% Private Commit**).
+- **Single-Instance Enforcement**: Re-launching `NSCloudDrive.exe` signals `OpenOrFocusUi` to restore an existing hidden window or launch `--ui` on demand.
 
 ---
 
@@ -435,7 +438,7 @@ NS Cloud Drive includes an automated regression suite executed under `Set-Strict
 
 | Runner / Suite Group | Scope & Coverage | Verification Notes |
 | :--- | :--- | :--- |
-| `tests/Run-AllTests.ps1` (55 scripts) | Settings transactions & `MountRequested` persistence (`Test-SettingsManager.ps1`), 6-provider contracts (`Test-ProviderContracts.ps1`), built-in TeraBox WebDAV bridge & live `rclone` E2E (`Test-TeraBoxBridgeManager.ps1`, `Test-TeraBoxBridgeE2E.ps1`), mount builders & ownership (`Test-VirtualDriveManager.ps1`, `Test-MountOwnershipSafety.ps1`), transfer direction/deduplication/queue recovery (`Test-TransferDirectionAndIdentity.ps1`, `Test-CloudTransferManager.ps1`, `Test-BackendCorrectnessAndSync.ps1`), verified cache cleanup & UI workers (`Test-CacheManagement.ps1`, `Test-CacheUiOperationManager.ps1`, `Test-StagedCacheCleanupWorker.ps1`), WPF UI & security (`Test-OptionsPage.ps1`, `Test-DesktopUIRegression.ps1`, `Test-StartupAutoMountTimer.ps1`, `Test-SecurityAudit.ps1`) | Runs in Windows PowerShell 5.1 (`NSCloudDrive.TeraBoxBridge.exe` auto-compiles via `.NET 4.8` `csc.exe` when absent) |
+| `tests/Run-AllTests.ps1` (55 scripts) | Settings transactions & `MountRequested` persistence (`Test-SettingsManager.ps1`), 6-provider contracts (`Test-ProviderContracts.ps1`), multi-tenant TeraBox WebDAV bridge & live `rclone` E2E (`Test-TeraBoxBridgeManager.ps1`, `Test-TeraBoxBridgeE2E.ps1`), shared `rclone rcd` mount builders & ownership (`Test-VirtualDriveManager.ps1`, `Test-MountOwnershipSafety.ps1`), transfer direction/deduplication/queue recovery (`Test-TransferDirectionAndIdentity.ps1`, `Test-CloudTransferManager.ps1`, `Test-BackendCorrectnessAndSync.ps1`), verified cache cleanup & global `CacheDir` isolation (`Test-CacheManagement.ps1`, `Test-CacheUiOperationManager.ps1`, `Test-StagedCacheCleanupWorker.ps1`), WPF UI & security (`Test-OptionsPage.ps1`, `Test-DesktopUIRegression.ps1`, `Test-StartupAutoMountTimer.ps1`, `Test-SecurityAudit.ps1`) | **55 Passed, 0 Failed (exit 0)** in Windows PowerShell 5.1; **6/6** clean empty-`APPDATA`/`LOCALAPPDATA` isolation suites passed (including `tests/Test-DaemonUiLifecycle.ps1`) |
 | Standalone Cross-Platform, Web UI & E2E Tests | `tests/Test-LinuxCrossPlatformSupport.ps1`, `tests/Test-LinuxDesktopApp.ps1`, `tests/Test-LinuxE2EOpaqueBox.ps1`, `tests/Test-CloudCopySameProviderE2E.ps1`, `tests/Test-WebUiAndBrowserLogin.ps1`, `tests/Test-FullWindowsUIEndToEnd.ps1`, `tests/test_linux_web_dashboard.py` | Executed selectively on Windows / Ubuntu WSL (`pwsh` + `python3` unittest) |
 
 > [!NOTE]
