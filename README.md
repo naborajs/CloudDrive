@@ -19,7 +19,7 @@
   <a href="#system-requirements"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(64--bit)%20WPF-blue.svg" alt="Windows Platform" /></a>
   <a href="#windows-vs-linux-cli-scope"><img src="https://img.shields.io/badge/Linux-pwsh%20CLI%20%2B%20FUSE%203-teal.svg" alt="Linux CLI Platform" /></a>
   <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/VFS%20Engine-rclone%20%2B%20WinFsp%20%2F%20FUSE-orange.svg" alt="VFS Engine" /></a>
-  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Published%20Release-v1.0.0%20(v2.0.0%20Upcoming)-brightgreen.svg" alt="Published Release" /></a>
+  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Latest%20Release-v2.1.0-brightgreen.svg" alt="Latest Release v2.1.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source--Available%20(Non--Commercial)-blue.svg" alt="License" /></a>
   <a href="#automated-test-suites"><img src="https://img.shields.io/badge/CI%20Suites-Windows%20PS%205.1%20(55%20Scripts)-informational.svg" alt="CI Test Suites" /></a>
 </p>
@@ -39,22 +39,22 @@
 ## ⬇️ Download & Quick Launch
 
 > [!NOTE]
-> **Release status:** The only currently published GitHub Release is **`v1.0.0`**, while **`v2.0.0`** is currently in preparation on `main`. Stable users should download from **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** until `v2.0.0` is published.
+> **Release status:** **`v2.1.0`** builds on [`v2.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.0.0) with the Pure-C# Low-RAM 24/7 Daemon architecture, single `rclone rcd`, multi-tenant `NSCloudDrive.TeraBoxBridge.exe`, Google Drive keep-alive, restart/shutdown cache lifecycle, and accurate TeraBox `1 TB` quota & upload sync.
 
-[![Download Latest Stable Release](https://img.shields.io/badge/Latest%20Stable%20Release-releases%2Flatest%20(v1.0.0)-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
+[![Download Latest Release](https://img.shields.io/badge/Latest%20Release-releases%2Flatest%20(v2.1.0)-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
 &nbsp;&nbsp;
-[![Download v1.0.0 Portable ZIP](https://img.shields.io/badge/Download-v1.0.0%20Windows%20ZIP-0969da?style=for-the-badge&logo=zip&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive-v1.0.0-Windows-x64.zip)
+[![Download v2.1.0 Portable ZIP](https://img.shields.io/badge/Download-v2.1.0%20Windows%20ZIP-0969da?style=for-the-badge&logo=zip&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.0/NSCloudDrive-v2.1.0-Windows-x64.zip)
 
 | Download / Channel | Description | Direct Link | Status |
 | :--- | :--- | :--- | :--- |
-| **`GitHub Latest Release`** | Recommended entry point for stable users (currently **`v1.0.0`** until `v2.0.0` is published) | [🚀 **Open releases/latest**](https://github.com/naborajs/CloudDrive/releases/latest) | **Live (`v1.0.0`)** |
-| **`NSCloudDrive.exe` (`v1.0.0`)** | Published 64-bit Windows Standalone Launcher | [⬇️ **Download EXE (`v1.0.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive.exe) | Published |
-| **`NSCloudDrive-v1.0.0-Windows-x64.zip`** | Published Portable Windows Release Archive | [📦 **Download ZIP (`v1.0.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v1.0.0/NSCloudDrive-v1.0.0-Windows-x64.zip) | [SHA-256](dist/NSCloudDrive-v1.0.0-Windows-x64.zip.sha256) |
-| **`Upcoming v2.0.0 (main)`** | Source preview & packager target (`.\scripts\Package-Release.ps1 -Version 2.0.0`) | [📂 **View Repository `main`**](https://github.com/naborajs/CloudDrive) | In preparation |
+| **`GitHub Latest Release`** | Recommended entry point for stable users (**`v2.1.0`**) | [🚀 **Open releases/latest**](https://github.com/naborajs/CloudDrive/releases/latest) | **Release (`v2.1.0`)** |
+| **`NSCloudDrive.exe` (`v2.1.0`)** | 64-bit Windows Standalone Launcher & 24/7 C# Daemon | [⬇️ **Download EXE (`v2.1.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.0/NSCloudDrive.exe) | Verified |
+| **`NSCloudDrive-v2.1.0-Windows-x64.zip`** | Portable Windows Release Archive | [📦 **Download ZIP (`v2.1.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.0/NSCloudDrive-v2.1.0-Windows-x64.zip) | `.sha256` in Release |
+| **`NSCloudDrive-v2.1.0-Linux-x64.tar.gz`** | Headless Linux CLI (`pwsh` + FUSE 3) & Web Dashboard | [🐧 **Download Linux TAR.GZ (`v2.1.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.0/NSCloudDrive-v2.1.0-Linux-x64.tar.gz) | `.sha256` in Release |
 | **`Community Hub`** | Feature requests, future releases, Q&A, and community chat | [💬 **Join Discussion #1**](https://github.com/naborajs/CloudDrive/discussions/1) | Active |
 
 > [!TIP]
-> **First-time stable users:** Open **[releases/latest](https://github.com/naborajs/CloudDrive/releases/latest)**, download the latest published portable archive (currently **`v1.0.0`**), extract it to a folder such as `C:\Tools\NSCloudDrive`, and run **`NSCloudDrive.exe`**.
+> **First-time stable users:** Open **[releases/latest](https://github.com/naborajs/CloudDrive/releases/latest)**, download `NSCloudDrive-v2.1.0-Windows-x64.zip`, extract it to a folder such as `C:\Tools\NSCloudDrive`, and run **`NSCloudDrive.exe`**.
 
 </div>
 
@@ -91,9 +91,9 @@
 
 ## Overview
 
-Running out of SSD space while browser tabs and per-cloud sync clients burn gigabytes of RAM? **NS Cloud Drive** solves both low SSD storage and the RAM crunch with one super-lightweight Windows & Linux desktop app. Instead of juggling separate cloud apps and slow web tabs, it merges your **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / Metal Object Storage**, and **Linux VPS (SSH/SFTP)** accounts into native local drives right inside **File Explorer** (WinFsp NTFS) and Linux **FUSE 3** (`~/CloudDrives/<account>`). Files appear like local hardware with capacity bars, folder browsing, on-demand streaming downloads, and a verified SSD staging cache (`D:\CloudCache`) for live uploads—running across 4 active drives at **21.62 MB PrivWS / 35.12 MB WS** in the upcoming `v2.0.0` daemon architecture.
+Running out of SSD space while browser tabs and per-cloud sync clients burn gigabytes of RAM? **NS Cloud Drive** solves both low SSD storage and the RAM crunch with one super-lightweight Windows & Linux desktop app. Instead of juggling separate cloud apps and slow web tabs, it merges your **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / Metal Object Storage**, and **Linux VPS (SSH/SFTP)** accounts into native local drives right inside **File Explorer** (WinFsp NTFS) and Linux **FUSE 3** (`~/CloudDrives/<account>`). Files appear like local hardware with capacity bars, folder browsing, on-demand streaming downloads, and a verified SSD staging cache (`D:\CloudCache`) for live uploads—running across 4 active drives at **21.62 MB PrivWS / 35.12 MB WS** in the **`v2.1.0`** low-RAM daemon architecture.
 
-Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v2.0.0** (in development on `main` / `feat/low-ram-daemon-architecture`) adds:
+Building on the **`v2.0.0`** baseline, **NS Cloud Drive `v2.1.0`** adds:
 - **Low-RAM 24/7 Daemon & On-Demand UI Architecture**: A pure-C# .NET 4.8 24/7 Tray/Watchdog/Webhook Daemon (`NSCloudDrive.exe --daemon`, loading `0` PowerShell `System.Management.Automation.dll` modules) paired with an On-Demand PowerShell 5.1 + WPF UI (`--ui`, `--bootstrap-minimized`, `-DaemonControlled`) that exits cleanly to `0 MB` on close-to-tray when no `CloudTransferManager` batch job is active (and hides + auto-exits when an active batch completes).
 - **Single Persistent Authenticated `rclone rcd` & Multi-Tenant `NSCloudDrive.TeraBoxBridge.exe`**: All mounted drives run inside one authenticated `rclone rcd` engine with DPAPI-encrypted `rcd-session.key`, in-memory `config/create` remotes, Go heap tuning (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`), and global `CacheDir` namespace isolation—paired with one multi-tenant `NSCloudDrive.TeraBoxBridge.exe` serving all TeraBox accounts concurrently without spawning duplicate `cpx.exe` processes.
 - **Persisted Connection Intent & 6 Startup Provider Paths**: Explicit per-account `MountRequested` state persisted independently from `AutoMount` and UI preferences, plus unified startup restore and auto-reconnect support across all **6 providers** (`gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`).
@@ -136,7 +136,7 @@ Diagnostics stay at 0% idle CPU polling until you click `Get Analytics`—displa
 https://github.com/user-attachments/assets/e3ada226-7363-4cf0-a74c-983a9a668fbc
 
 #### 5. GitHub Releases & SHA-256 Download (`20.2s`)
-Download standalone Windows builds and Linux packages with verifiable `.sha256` checksums directly from [GitHub Releases](https://github.com/naborajs/CloudDrive/releases) (`v1.0.0` live for stable users; `v2.0.0` in preparation).
+Download standalone Windows builds and Linux packages with verifiable `.sha256` checksums directly from [GitHub Releases](https://github.com/naborajs/CloudDrive/releases).
 
 https://github.com/user-attachments/assets/086903cf-0b3d-42cf-8d85-70b5b985ab23
 
@@ -327,8 +327,8 @@ flowchart TD
 ## Quick Start, Packaging & Installation
 
 ### Option 1: Published Release (Recommended for Stable Users)
-1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (currently **`v1.0.0`** until `v2.0.0` is published).
-2. Download **`NSCloudDrive-v1.0.0-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
+1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (**`v2.1.0`**).
+2. Download **`NSCloudDrive-v2.1.0-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
 3. Double-click **`NSCloudDrive.exe`** to launch the dashboard.
 
 ### Option 2: Native Executable Launcher (For Cloned Repository)
@@ -350,12 +350,12 @@ nsclouddrive mount all
 nsclouddrive ui start
 ```
 
-### Building Upcoming v2.0.0 Release Packages from Source
-`scripts/Package-Release.ps1` defaults `-Version` to `'2.0.0'` (or pass `-Version 2.0.0` explicitly) when building upcoming v2.0.0 Windows and Linux archives:
+### Building `v2.1.0` Release Packages from Source
+`scripts/Package-Release.ps1` defaults `-Version` to `'2.1.0'` (or pass `-Version 2.1.0` explicitly) when building Windows and Linux release archives:
 ```powershell
-.\scripts\Package-Release.ps1 -Version 2.0.0
+.\scripts\Package-Release.ps1 -Version 2.1.0
 ```
-This outputs `dist/NSCloudDrive-v2.0.0-Windows-x64.zip` and `dist/NSCloudDrive-v2.0.0-Linux-x64.tar.gz` along with `.sha256` checksum files.
+This outputs `dist/NSCloudDrive-v2.1.0-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.0-Linux-x64.tar.gz` along with `.sha256` checksum files.
 
 ---
 
@@ -427,7 +427,7 @@ NS Cloud Drive provides a built-in diagnostics monitor designed with zero idle C
 <p align="center">
   <img src="assets/screenshots/03_analytics_dashboard.png" alt="NS Cloud Drive - On-Demand Analytics Dashboard" width="900" />
   <br />
-  <em>Figure 3: On-Demand Analytics — Real-time mount health breakdown, latency probes, SSD cache pressure, and host hardware footprint.</em>
+  <em>Figure 4: On-Demand Analytics — Real-time mount health breakdown, latency probes, SSD cache pressure, and host hardware footprint.</em>
 </p>
 
 ---
@@ -472,7 +472,7 @@ NS Cloud Drive features a responsive Windows Presentation Foundation (WPF) inter
 <p align="center">
   <img src="assets/screenshots/02_options_themes.png" alt="NS Cloud Drive - Options and Theme Configuration" width="900" />
   <br />
-  <em>Figure 4: Options & Preferences — Instant theme selection, SSD staging cache thresholds, Explorer integration, and Windows startup settings.</em>
+  <em>Figure 5: Options & Preferences — Instant theme selection, SSD staging cache thresholds, Explorer integration, and Windows startup settings.</em>
 </p>
 
 ---
@@ -498,7 +498,7 @@ NS Cloud Drive is engineered to keep all cloud drives mounted 24/7 with minimal 
 <p align="center">
   <img src="assets/screenshots/04_logs_diagnostics.png" alt="NS Cloud Drive - Security Audit & Diagnostic Logs" width="900" />
   <br />
-  <em>Figure 5: Security & Audit Log Viewer — Real-time sanitized logging, per-account event tracing, severity filtering, and privacy retention rules.</em>
+  <em>Figure 6: Security & Audit Log Viewer — Real-time sanitized logging, per-account event tracing, severity filtering, and privacy retention rules.</em>
 </p>
 
 ---
