@@ -91,9 +91,9 @@
 
 ## Overview
 
-**NS Cloud Drive** transforms your cloud storage accounts (**Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, and **S3 / Metal Object Storage**) and remote servers (**Linux VPS via SSH/SFTP**) into native Windows virtual drives in File Explorer—and directory mounts via a headless CLI and companion Web UI on Linux. Files appear like local drives with capacity bars, folder browsing, drag-and-drop transfers, and on-demand streaming.
+Running out of SSD space while browser tabs and per-cloud sync clients burn gigabytes of RAM? **NS Cloud Drive** solves both low SSD storage and the RAM crunch with one super-lightweight Windows & Linux desktop app. Instead of juggling separate cloud apps and slow web tabs, it merges your **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / Metal Object Storage**, and **Linux VPS (SSH/SFTP)** accounts into native local drives right inside **File Explorer** (WinFsp NTFS) and Linux **FUSE 3** (`~/CloudDrives/<account>`). Files appear like local hardware with capacity bars, folder browsing, on-demand streaming downloads, and a verified SSD staging cache (`D:\CloudCache`) for live uploads—running across 4 active drives at **21.62 MB PrivWS / 35.12 MB WS** in the upcoming `v2.0.0` daemon architecture.
 
-Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v2.0.0** adds:
+Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v2.0.0** (in development on `main` / `feat/low-ram-daemon-architecture`) adds:
 - **Low-RAM 24/7 Daemon & On-Demand UI Architecture**: A pure-C# .NET 4.8 24/7 Tray/Watchdog/Webhook Daemon (`NSCloudDrive.exe --daemon`, loading `0` PowerShell `System.Management.Automation.dll` modules) paired with an On-Demand PowerShell 5.1 + WPF UI (`--ui`, `--bootstrap-minimized`, `-DaemonControlled`) that exits cleanly to `0 MB` on close-to-tray when no `CloudTransferManager` batch job is active (and hides + auto-exits when an active batch completes).
 - **Single Persistent Authenticated `rclone rcd` & Multi-Tenant `NSCloudDrive.TeraBoxBridge.exe`**: All mounted drives run inside one authenticated `rclone rcd` engine with DPAPI-encrypted `rcd-session.key`, in-memory `config/create` remotes, Go heap tuning (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`), and global `CacheDir` namespace isolation—paired with one multi-tenant `NSCloudDrive.TeraBoxBridge.exe` serving all TeraBox accounts concurrently without spawning duplicate `cpx.exe` processes.
 - **Persisted Connection Intent & 6 Startup Provider Paths**: Explicit per-account `MountRequested` state persisted independently from `AutoMount` and UI preferences, plus unified startup restore and auto-reconnect support across all **6 providers** (`gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`).
@@ -107,7 +107,86 @@ Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v2.0.0** 
 ## Visual Tour & Interface
 
 > [!TIP]
-> For a comprehensive, step-by-step walkthrough of all features and screens, see the [Visual User Guide](docs/USER_GUIDE.md).
+> For a comprehensive, step-by-step walkthrough of all features and screens, see the [Visual User Guide](docs/USER_GUIDE.md) or watch the full gallery on [Community Discussion #1](https://github.com/naborajs/CloudDrive/discussions/1#discussioncomment-20164336).
+
+### Full End-to-End Walkthrough Video (`2m11s` · 1080p60 with Smooth Ambient Audio)
+
+https://github.com/user-attachments/assets/bede96e6-57cb-4fc8-b863-769e9b49e9d4
+
+<details>
+<summary><strong>Animated WebP Highlight Preview (Offline / Lightweight Fallback)</strong></summary>
+
+<p align="center">
+  <img src="assets/previews/01-full-walkthrough.webp" alt="NS Cloud Drive - Full End-to-End Walkthrough Preview" width="900" />
+  <br />
+  <em><strong>Full Walkthrough Preview:</strong> Multi-provider mounting, pure-C# low-RAM daemon operation, theme switching, live File Explorer upload to TeraBox Web, GitHub Releases download, and on-demand Analytics.</em>
+</p>
+
+</details>
+
+### Feature Walkthrough Clips (Animated Previews + Full 1080p60 Videos)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/previews/02-providers-and-disks.webp" alt="Disks Dashboard and Add Cloud Disk Modal" width="100%" /><br />
+      <strong>1. Providers &amp; Disks Dashboard (9.2s)</strong><br />
+      <sub>Manage mounted drives and connect Google Drive, TeraBox, VPS SSH/SFTP, Proton Drive, MEGA, and S3 from one native dashboard instead of separate sync apps. (<a href="https://github.com/user-attachments/assets/c98ab8a1-619f-4a9b-9447-fb379a0768fc">Play 1080p60 MP4</a>)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/previews/03-options-themes-and-logs.webp" alt="Options, Cache Retention, Gaming Mode, Themes, and Logs" width="100%" /><br />
+      <strong>2. Smart Cache, Gaming Mode, Themes &amp; Logs (22.6s)</strong><br />
+      <sub>Configure SSD cache cleanup policies, adaptive bandwidth &amp; Gaming Mode throttling, local redacted logs, and live Pure Black &harr; Pure White theme switching. (<a href="https://github.com/user-attachments/assets/5c5f393e-63c5-4537-a193-34f13d38657f">Play 1080p60 MP4</a>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/previews/04-explorer-mounts-and-live-upload.webp" alt="File Explorer Local Disks and Live TeraBox Upload" width="100%" /><br />
+      <strong>3. Explorer Local Disks &amp; Live Upload Sync (38.0s)</strong><br />
+      <sub>Browse <code>G:</code>, <code>I:</code>, <code>T:</code>, and <code>V:</code> as native <code>FUSE-NTFS</code> local disks, save a file directly inside <code>I:\CloudDrive Demo</code>, and watch it appear live in TeraBox Web. (<a href="https://github.com/user-attachments/assets/66dadc20-b672-4ad4-aeb6-737bfd82b200">Play 1080p60 MP4</a>)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/previews/06-live-analytics-and-dashboard.webp" alt="On-Demand Live Analytics Dashboard" width="100%" /><br />
+      <strong>4. On-Demand Live Analytics (13.1s)</strong><br />
+      <sub>Diagnostics remain at 0% background CPU until you click <code>Get Analytics</code>—displaying throughput, ICMP ping, SSD cache quota, and per-drive health on demand. (<a href="https://github.com/user-attachments/assets/e3ada226-7363-4cf0-a74c-983a9a668fbc">Play 1080p60 MP4</a>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="assets/previews/05-github-release-download.webp" alt="GitHub Release Archive and SHA-256 Download Walkthrough" width="760" /><br />
+      <strong>5. GitHub Releases &amp; SHA-256 Verification (20.2s)</strong><br />
+      <sub>Download standalone Windows builds and Linux packages with verifiable <code>.sha256</code> checksums directly from <a href="https://github.com/naborajs/CloudDrive/releases">GitHub Releases</a> (stable release currently on <code>v1.0.0</code>; <code>v2.0.0</code> in preparation). (<a href="https://github.com/user-attachments/assets/086903cf-0b3d-42cf-8d85-70b5b985ab23">Play 1080p60 MP4</a>)</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>Play Full Individual 1080p60 Clips Inline (with Ambient Audio)</strong></summary>
+
+**1. Providers & Disks Dashboard (9.2s):**
+
+https://github.com/user-attachments/assets/c98ab8a1-619f-4a9b-9447-fb379a0768fc
+
+**2. Options, Smart Cache, Gaming Mode, Themes & Logs (22.6s):**
+
+https://github.com/user-attachments/assets/5c5f393e-63c5-4537-a193-34f13d38657f
+
+**3. File Explorer Mounts & Live TeraBox Upload (38.0s):**
+
+https://github.com/user-attachments/assets/66dadc20-b672-4ad4-aeb6-737bfd82b200
+
+**4. GitHub Releases & SHA-256 Download (20.2s):**
+
+https://github.com/user-attachments/assets/086903cf-0b3d-42cf-8d85-70b5b985ab23
+
+**5. On-Demand Live Analytics Dashboard (13.1s):**
+
+https://github.com/user-attachments/assets/e3ada226-7363-4cf0-a74c-983a9a668fbc
+
+</details>
+
+<details>
+<summary><strong>High-Resolution Still Screenshots (Explorer, Dashboard, Transfer Center)</strong></summary>
 
 <p align="center">
   <img src="assets/screenshots/06_windows_explorer_mounts.png" alt="NS Cloud Drive - Windows 11 File Explorer Multi-Account Integration" width="920" />
@@ -124,8 +203,10 @@ Building on the published `v1.0.0` baseline, **upcoming NS Cloud Drive v2.0.0** 
 <p align="center">
   <img src="assets/screenshots/05_transfer_center.png" alt="NS Cloud Drive - Transfer Center & Verification" width="850" />
   <br />
-  <em>Figure 3: Transfer Center & History — Durable queue management, cryptographic confirmation (MD5 / SHA-1 hashes), and remote lifecycle verification.</em>
+  <em>Figure 3: Transfer Center &amp; History — Durable queue management, cryptographic confirmation (MD5 / SHA-1 hashes), and remote lifecycle verification.</em>
 </p>
+
+</details>
 
 ---
 
