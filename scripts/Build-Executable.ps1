@@ -129,6 +129,8 @@ $compilerArgs = @(
     "/out:`"$outputExe`"",
     '/r:System.dll',
     '/r:System.Core.dll',
+    '/r:System.Security.dll',
+    '/r:System.Web.Extensions.dll',
     '/r:System.Windows.Forms.dll',
     '/r:System.Drawing.dll'
 )
