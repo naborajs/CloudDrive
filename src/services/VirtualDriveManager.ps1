@@ -74,6 +74,29 @@ namespace NSCloudDrive
                         stream.Write(body, 0, body.Length);
                     }
                     using (WebResponse resp = req.GetResponse()) { }
+
+                    if (!string.IsNullOrEmpty(fsName) &&
+                        (fsName.IndexOf("gdrive", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         fsName.IndexOf("google", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        HttpWebRequest refreshReq = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + rcPort + "/vfs/refresh");
+                        refreshReq.Method = "POST";
+                        refreshReq.ContentType = "application/json";
+                        refreshReq.Timeout = 4000;
+                        if (!string.IsNullOrEmpty(rcUser) || !string.IsNullOrEmpty(rcPass))
+                        {
+                            string token = Convert.ToBase64String(Encoding.ASCII.GetBytes((rcUser ?? "") + ":" + (rcPass ?? "")));
+                            refreshReq.Headers["Authorization"] = "Basic " + token;
+                        }
+                        string refreshPayload = "{\"fs\":\"" + fsName.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"recursive\":\"true\",\"_async\":\"true\"}";
+                        byte[] refreshBody = Encoding.UTF8.GetBytes(refreshPayload);
+                        refreshReq.ContentLength = refreshBody.Length;
+                        using (Stream rStream = refreshReq.GetRequestStream())
+                        {
+                            rStream.Write(refreshBody, 0, refreshBody.Length);
+                        }
+                        using (WebResponse refreshResp = refreshReq.GetResponse()) { }
+                    }
                 }
                 catch { }
             });
