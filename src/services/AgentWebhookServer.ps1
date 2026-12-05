@@ -5,17 +5,379 @@ $ErrorActionPreference = 'Stop'
 .SYNOPSIS
     AgentWebhookServer provides a local HTTP listener for remote and local AI agents.
 .DESCRIPTION
-    Listens on 127.0.0.1:5998 (configurable) in a dedicated MTA Runspace for incoming
-    HTTP POST notifications from agents operating on Linux VPS or local environments
-    (e.g. training completed, dataset ready, file generated). Triggers desktop alerts and
-    persists notifications to agent-notifications.jsonl.
+    Listens on 127.0.0.1:5998 (configurable) via a lightweight compiled C# HttpListener
+    helper for incoming HTTP POST notifications from agents operating on Linux VPS or local
+    environments (e.g. training completed, dataset ready, file generated). Persists
+    notifications safely to agent-notifications.jsonl without keeping a dedicated
+    PowerShell Runspace resident.
 #>
 
-$script:AgentWebhookRunspace = $null
-$script:AgentWebhookPowerShell = $null
-$script:AgentWebhookAsyncHandle = $null
-$script:AgentWebhookRunning = $false
 $script:AgentWebhookPort = 5998
+$script:AgentWebhookRunning = $false
+$script:AgentWebhookExternalDaemon = $false
+
+$script:AgentWebhookListenerCSharp = @'
+using System;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Threading;
+
+namespace NSCloudDrive.Services
+{
+    public sealed class AgentWebhookListener
+    {
+        private static readonly object InstanceLock = new object();
+        private static AgentWebhookListener _current;
+
+        private readonly object _stateLock = new object();
+        private readonly object _fileLock = new object();
+        private HttpListener _listener;
+        private Thread _thread;
+        private volatile bool _running;
+        private volatile bool _ownsListener;
+        private volatile bool _externalDaemon;
+        private int _port;
+        private string _logPath;
+
+        private AgentWebhookListener() { }
+
+        public static AgentWebhookListener Instance
+        {
+            get
+            {
+                lock (InstanceLock)
+                {
+                    if (_current == null)
+                    {
+                        _current = new AgentWebhookListener();
+                    }
+                    return _current;
+                }
+            }
+        }
+
+        public bool IsRunning
+        {
+            get
+            {
+                if (_externalDaemon) return true;
+                if (!_running) return false;
+                HttpListener l = _listener;
+                return l != null && l.IsListening;
+            }
+        }
+
+        public bool OwnsListener { get { return _ownsListener; } }
+        public bool IsExternalDaemon { get { return _externalDaemon; } }
+        public int Port { get { return _port; } }
+
+        public bool Start(int port, string logPath)
+        {
+            lock (_stateLock)
+            {
+                if (_running && _ownsListener && _port == port && _listener != null && _listener.IsListening)
+                {
+                    _logPath = logPath;
+                    return true;
+                }
+
+                StopInternal();
+
+                _port = port;
+                _logPath = logPath;
+                _externalDaemon = false;
+                _ownsListener = false;
+                _running = false;
+
+                HttpListener listener = new HttpListener();
+                listener.Prefixes.Add("http://127.0.0.1:" + port + "/");
+                try
+                {
+                    listener.Start();
+                }
+                catch
+                {
+                    try { listener.Close(); } catch { }
+                    if (ProbeExternalHealth(port))
+                    {
+                        _externalDaemon = true;
+                        _ownsListener = false;
+                        _running = true;
+                        return true;
+                    }
+                    return false;
+                }
+
+                _listener = listener;
+                _ownsListener = true;
+                _running = true;
+
+                Thread thread = new Thread(ListenLoop);
+                thread.IsBackground = true;
+                thread.Name = "NSCloudDrive.AgentWebhook";
+                _thread = thread;
+                thread.Start();
+                return true;
+            }
+        }
+
+        public void Stop()
+        {
+            lock (_stateLock)
+            {
+                StopInternal();
+            }
+        }
+
+        private void StopInternal()
+        {
+            bool wasExternal = _externalDaemon;
+            _running = false;
+            _externalDaemon = false;
+            _ownsListener = false;
+
+            if (wasExternal)
+            {
+                _listener = null;
+                _thread = null;
+                return;
+            }
+
+            HttpListener listener = _listener;
+            _listener = null;
+            if (listener != null)
+            {
+                try { listener.Stop(); } catch { }
+                try { listener.Close(); } catch { }
+            }
+
+            Thread thread = _thread;
+            _thread = null;
+            if (thread != null && thread.IsAlive && Thread.CurrentThread != thread)
+            {
+                try { thread.Join(1500); } catch { }
+            }
+        }
+
+        private static bool ProbeExternalHealth(int port)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/health");
+                req.Method = "GET";
+                req.Timeout = 400;
+                req.ReadWriteTimeout = 400;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    if ((int)resp.StatusCode != 200) return false;
+                    Stream stream = resp.GetResponseStream();
+                    if (stream == null) return false;
+                    using (StreamReader sr = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        string body = sr.ReadToEnd();
+                        return body.IndexOf("online", StringComparison.OrdinalIgnoreCase) >= 0
+                            || body.IndexOf("NSCloudDrive", StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void ListenLoop()
+        {
+            while (_running)
+            {
+                HttpListener listener = _listener;
+                if (listener == null || !listener.IsListening) break;
+
+                HttpListenerContext context;
+                try
+                {
+                    context = listener.GetContext();
+                }
+                catch
+                {
+                    break;
+                }
+
+                try
+                {
+                    HandleContext(context, listener);
+                }
+                catch
+                {
+                    try { context.Response.Close(); } catch { }
+                }
+            }
+            _running = false;
+        }
+
+        private void HandleContext(HttpListenerContext context, HttpListener listener)
+        {
+            HttpListenerRequest req = context.Request;
+            HttpListenerResponse resp = context.Response;
+            string path = (req.Url != null ? req.Url.AbsolutePath : "/").ToLowerInvariant();
+            string method = (req.HttpMethod ?? "GET").ToUpperInvariant();
+
+            resp.Headers.Add("Access-Control-Allow-Origin", "*");
+            resp.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+            resp.Headers.Add("Access-Control-Allow-Headers", "Content-Type");
+
+            if (method == "OPTIONS")
+            {
+                resp.StatusCode = 200;
+                resp.Close();
+                return;
+            }
+
+            if (path == "/health" || path == "/status")
+            {
+                WriteJsonResponse(resp, 200, "{\"status\":\"online\",\"service\":\"NSCloudDrive Agent Webhook Server\",\"success\":true}");
+                return;
+            }
+
+            if (path == "/shutdown")
+            {
+                WriteJsonResponse(resp, 200, "{\"status\":\"shutting_down\",\"success\":true}");
+                _running = false;
+                try { listener.Stop(); } catch { }
+                return;
+            }
+
+            if (path == "/agent-notify")
+            {
+                string bodyText = string.Empty;
+                if (req.HasEntityBody)
+                {
+                    Encoding enc = req.ContentEncoding ?? Encoding.UTF8;
+                    using (StreamReader reader = new StreamReader(req.InputStream, enc))
+                    {
+                        bodyText = reader.ReadToEnd();
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(bodyText))
+                {
+                    AppendNotificationLine(bodyText);
+                }
+
+                WriteJsonResponse(resp, 200, "{\"status\":\"received\",\"success\":true}");
+                return;
+            }
+
+            resp.StatusCode = 404;
+            resp.KeepAlive = false;
+            resp.Close();
+        }
+
+        private static void WriteJsonResponse(HttpListenerResponse resp, int statusCode, string payload)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(payload);
+            resp.ContentType = "application/json";
+            resp.ContentLength64 = bytes.Length;
+            resp.KeepAlive = false;
+            resp.StatusCode = statusCode;
+            resp.OutputStream.Write(bytes, 0, bytes.Length);
+            resp.Close();
+        }
+
+        private void AppendNotificationLine(string bodyText)
+        {
+            string targetLog = _logPath;
+            if (string.IsNullOrWhiteSpace(targetLog)) return;
+
+            string normalized = NormalizeSingleLine(bodyText);
+            if (string.IsNullOrWhiteSpace(normalized)) return;
+
+            try
+            {
+                lock (_fileLock)
+                {
+                    string parentDir = Path.GetDirectoryName(targetLog);
+                    if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                    {
+                        Directory.CreateDirectory(parentDir);
+                    }
+                    File.AppendAllText(targetLog, normalized + "\r\n", new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+
+        private static string NormalizeSingleLine(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string trimmed = raw.Trim();
+            if (!trimmed.StartsWith("{") && !trimmed.StartsWith("["))
+            {
+                return trimmed.Replace("\r", " ").Replace("\n", " ").Trim();
+            }
+
+            StringBuilder sb = new StringBuilder(trimmed.Length);
+            bool inString = false;
+            bool escape = false;
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                char c = trimmed[i];
+                if (inString)
+                {
+                    if (escape)
+                    {
+                        sb.Append(c);
+                        escape = false;
+                    }
+                    else if (c == '\\')
+                    {
+                        sb.Append(c);
+                        escape = true;
+                    }
+                    else if (c == '"')
+                    {
+                        sb.Append(c);
+                        inString = false;
+                    }
+                    else if (c == '\r' || c == '\n')
+                    {
+                        sb.Append(' ');
+                    }
+                    else
+                    {
+                        sb.Append(c);
+                    }
+                }
+                else
+                {
+                    if (c == '"')
+                    {
+                        sb.Append(c);
+                        inString = true;
+                    }
+                    else if (c == '\r' || c == '\n' || c == '\t' || c == ' ')
+                    {
+                        continue;
+                    }
+                    else
+                    {
+                        sb.Append(c);
+                    }
+                }
+            }
+            return sb.ToString();
+        }
+    }
+}
+'@
+
+function Ensure-AgentWebhookListenerType {
+    if (-not ('NSCloudDrive.Services.AgentWebhookListener' -as [type])) {
+        Add-Type -TypeDefinition $script:AgentWebhookListenerCSharp -Language CSharp -ErrorAction Stop
+    }
+    return [NSCloudDrive.Services.AgentWebhookListener]::Instance
+}
 
 function Get-AgentNotificationLogPath {
     return (Join-Path $env:LOCALAPPDATA 'NSCloudDrive\state\agent-notifications.jsonl')
@@ -25,11 +387,26 @@ function Get-AgentWebhookStatus {
     [CmdletBinding()]
     param()
 
+    $isRunning = $false
+    $externalDaemon = $false
+    $port = $script:AgentWebhookPort
+
+    if ('NSCloudDrive.Services.AgentWebhookListener' -as [type]) {
+        $instance = [NSCloudDrive.Services.AgentWebhookListener]::Instance
+        $isRunning = [bool]$instance.IsRunning
+        $externalDaemon = [bool]$instance.IsExternalDaemon
+        if ($instance.Port -gt 0) { $port = [int]$instance.Port }
+    }
+
+    $script:AgentWebhookRunning = $isRunning
+    $script:AgentWebhookExternalDaemon = $externalDaemon
+
     return [ordered]@{
-        IsRunning = [bool]($script:AgentWebhookRunning -and $null -ne $script:AgentWebhookRunspace)
-        Port = $script:AgentWebhookPort
-        Endpoint = "http://127.0.0.1:$($script:AgentWebhookPort)/agent-notify"
-        HealthEndpoint = "http://127.0.0.1:$($script:AgentWebhookPort)/health"
+        IsRunning = $isRunning
+        Port = $port
+        Endpoint = "http://127.0.0.1:$port/agent-notify"
+        HealthEndpoint = "http://127.0.0.1:$port/health"
+        ExternalDaemon = $externalDaemon
     }
 }
 
@@ -65,129 +442,13 @@ function Start-AgentWebhookServer {
         [int]$Port = 5998
     )
 
-    if ($script:AgentWebhookRunning -and $null -ne $script:AgentWebhookRunspace) {
-        if ($script:AgentWebhookPort -eq $Port) {
-            return (Get-AgentWebhookStatus)
-        }
-        Stop-AgentWebhookServer
-    }
-
     $script:AgentWebhookPort = $Port
     $logFile = Get-AgentNotificationLogPath
+    $listener = Ensure-AgentWebhookListenerType
+    $started = [bool]$listener.Start($Port, $logFile)
+    $script:AgentWebhookRunning = $started
+    $script:AgentWebhookExternalDaemon = [bool]$listener.IsExternalDaemon
 
-    $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
-    $rs.ApartmentState = [System.Threading.ApartmentState]::MTA
-    $rs.Open()
-
-    $ps = [System.Management.Automation.PowerShell]::Create()
-    $ps.Runspace = $rs
-
-    [void]$ps.AddScript({
-        param([int]$p, [string]$targetLog)
-        $listener = [System.Net.HttpListener]::new()
-        $listener.Prefixes.Add("http://127.0.0.1:$p/")
-        try {
-            $listener.Start()
-        } catch {
-            return
-        }
-
-        while ($listener.IsListening) {
-            try {
-                $context = $listener.GetContext()
-                $req = $context.Request
-                $resp = $context.Response
-                $path = $req.Url.AbsolutePath.ToLowerInvariant()
-                $method = $req.HttpMethod.ToUpperInvariant()
-
-                $resp.Headers.Add('Access-Control-Allow-Origin', '*')
-                $resp.Headers.Add('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-                $resp.Headers.Add('Access-Control-Allow-Headers', 'Content-Type')
-
-                if ($method -eq 'OPTIONS') {
-                    $resp.StatusCode = 200
-                    $resp.Close()
-                    continue
-                }
-
-                if ($path -eq '/health' -or $path -eq '/status') {
-                    $payload = '{"status":"online","service":"NSCloudDrive Agent Webhook Server","success":true}'
-                    $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
-                    $resp.ContentType = 'application/json'
-                    $resp.ContentLength64 = $bytes.Length
-                    $resp.KeepAlive = $false
-                    $resp.StatusCode = 200
-                    $resp.OutputStream.Write($bytes, 0, $bytes.Length)
-                    $resp.Close()
-                    continue
-                }
-
-                if ($path -eq '/shutdown') {
-                    $payload = '{"status":"shutting_down","success":true}'
-                    $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
-                    $resp.ContentType = 'application/json'
-                    $resp.ContentLength64 = $bytes.Length
-                    $resp.KeepAlive = $false
-                    $resp.StatusCode = 200
-                    $resp.OutputStream.Write($bytes, 0, $bytes.Length)
-                    $resp.Close()
-                    try { $listener.Stop() } catch { }
-                    break
-                }
-
-                if ($path -eq '/agent-notify') {
-                    $bodyText = ''
-                    if ($req.HasEntityBody) {
-                        $reader = [System.IO.StreamReader]::new($req.InputStream, $req.ContentEncoding)
-                        $bodyText = $reader.ReadToEnd()
-                        $reader.Close()
-                    }
-
-                    if (-not [string]::IsNullOrWhiteSpace($bodyText)) {
-                        try {
-                            $parentDir = [System.IO.Path]::GetDirectoryName($targetLog)
-                            if (-not [string]::IsNullOrEmpty($parentDir) -and -not (Test-Path -LiteralPath $parentDir)) {
-                                [void][System.IO.Directory]::CreateDirectory($parentDir)
-                            }
-                            # Normalize to single-line JSONL entry
-                            $normalizedEntry = $null
-                            try {
-                                $normalizedEntry = ($bodyText | ConvertFrom-Json | ConvertTo-Json -Compress)
-                            } catch {
-                                $normalizedEntry = ($bodyText -replace '[\r\n]+', ' ')
-                            }
-                            [System.IO.File]::AppendAllText($targetLog, "$normalizedEntry`r`n")
-                        } catch { }
-                    }
-
-                    $respData = '{"status":"received","success":true}'
-                    $bytes = [System.Text.Encoding]::UTF8.GetBytes($respData)
-                    $resp.ContentType = 'application/json'
-                    $resp.ContentLength64 = $bytes.Length
-                    $resp.KeepAlive = $false
-                    $resp.StatusCode = 200
-                    $resp.OutputStream.Write($bytes, 0, $bytes.Length)
-                    $resp.Close()
-                    continue
-                }
-
-                $resp.StatusCode = 404
-                $resp.KeepAlive = $false
-                $resp.Close()
-            } catch {
-                break
-            }
-        }
-        try { $listener.Close() } catch { }
-    }).AddArgument($Port).AddArgument($logFile)
-
-    $script:AgentWebhookRunspace = $rs
-    $script:AgentWebhookPowerShell = $ps
-    $script:AgentWebhookAsyncHandle = $ps.BeginInvoke()
-    $script:AgentWebhookRunning = $true
-
-    # Brief warm-up sleep
-    Start-Sleep -Milliseconds 250
     return (Get-AgentWebhookStatus)
 }
 
@@ -196,22 +457,12 @@ function Stop-AgentWebhookServer {
     param()
 
     $script:AgentWebhookRunning = $false
+    $script:AgentWebhookExternalDaemon = $false
 
-    if ($null -ne $script:AgentWebhookPowerShell) {
+    if ('NSCloudDrive.Services.AgentWebhookListener' -as [type]) {
         try {
-            $wc = [System.Net.WebClient]::new()
-            try { $wc.DownloadString("http://127.0.0.1:$($script:AgentWebhookPort)/shutdown") | Out-Null } catch { }
-            $wc.Dispose()
+            [NSCloudDrive.Services.AgentWebhookListener]::Instance.Stop()
         } catch { }
-        try { $script:AgentWebhookPowerShell.Stop() } catch { }
-        try { $script:AgentWebhookPowerShell.Dispose() } catch { }
-        $script:AgentWebhookPowerShell = $null
-    }
-
-    if ($null -ne $script:AgentWebhookRunspace) {
-        try { $script:AgentWebhookRunspace.Close() } catch { }
-        try { $script:AgentWebhookRunspace.Dispose() } catch { }
-        $script:AgentWebhookRunspace = $null
     }
 
     return (Get-AgentWebhookStatus)

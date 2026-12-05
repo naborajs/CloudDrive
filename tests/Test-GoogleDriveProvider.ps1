@@ -35,18 +35,18 @@ if (-not $timedOut -or $timeoutClock.Elapsed.TotalSeconds -gt 5) {
 }
 Write-Output '  [PASS] Rclone helper stdout/stderr draining and bounded timeout verified'
 
-# All providers receive WinFsp ThreadCount=64 dispatcher capacity to prevent
-# Explorer and Windows Photos RPC timeouts and crashes.
+# All providers receive WinFsp ThreadCount=24 dispatcher capacity to prevent
+# Explorer and Windows Photos RPC timeouts while keeping thread-pool memory lean.
 $mountArgsCacheDirectory = Join-Path $env:TEMP ('gdrive-provider-mount-args-' + [Guid]::NewGuid().ToString('N'))
 $googleMountArgs = Build-RcloneMountArguments -RemoteName 'gdrive_personal' -DriveLetter 'G' -ConfigPath '' -CacheDirectory $mountArgsCacheDirectory
 $teraBoxMountArgs = Build-RcloneMountArguments -RemoteName 'terabox' -DriveLetter 'T' -ConfigPath '' -CacheDirectory $mountArgsCacheDirectory
-if ($googleMountArgs -notcontains '--fuse-flag' -or $googleMountArgs -notcontains '--ThreadCount=64') {
-    throw 'Google Drive mount arguments must pass the WinFsp ThreadCount flag.'
+if ($googleMountArgs -notcontains '--fuse-flag' -or $googleMountArgs -notcontains '--ThreadCount=24') {
+    throw 'Google Drive mount arguments must pass the WinFsp ThreadCount=24 flag.'
 }
-if ($teraBoxMountArgs -notcontains '--fuse-flag' -or $teraBoxMountArgs -notcontains '--ThreadCount=64') {
-    throw 'TeraBox mount arguments must also pass the WinFsp ThreadCount flag to prevent crash.'
+if ($teraBoxMountArgs -notcontains '--fuse-flag' -or $teraBoxMountArgs -notcontains '--ThreadCount=24') {
+    throw 'TeraBox mount arguments must also pass the WinFsp ThreadCount=24 flag to prevent crash.'
 }
-Write-Output '  [PASS] Mount WinFsp ThreadCount=64 dispatcher setting verified for all providers'
+Write-Output '  [PASS] Mount WinFsp ThreadCount=24 dispatcher setting verified for all providers'
 
 # Sandbox LOCALAPPDATA to prevent touching real user credentials
 $origGlobalLocalAppData = $env:LOCALAPPDATA

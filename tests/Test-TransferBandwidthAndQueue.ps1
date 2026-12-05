@@ -75,14 +75,14 @@ Write-Host "`n2. Testing Virtual Drive Mount Tuning & Concurrency Arguments..." 
 # Test poll and writeback intervals
 $gdArgs = Build-RcloneMountArguments -RemoteName 'gdrive_primary' -DriveLetter 'G' -CacheDirectory $testCacheDirectory -InitialBwLimit '2M'
 $pollIdx = $gdArgs.IndexOf('--vfs-cache-poll-interval')
-if ($pollIdx -lt 0 -or $gdArgs[$pollIdx + 1] -ne '2s') {
-    throw "Expected --vfs-cache-poll-interval 2s, got '$($gdArgs[$pollIdx + 1])'"
+if ($pollIdx -lt 0 -or $gdArgs[$pollIdx + 1] -ne '20s') {
+    throw "Expected --vfs-cache-poll-interval 20s, got '$($gdArgs[$pollIdx + 1])'"
 }
 $wbIdx = $gdArgs.IndexOf('--vfs-write-back')
 if ($wbIdx -lt 0 -or $gdArgs[$wbIdx + 1] -ne '1s') {
     throw "Expected --vfs-write-back 1s, got '$($gdArgs[$wbIdx + 1])'"
 }
-Write-Host "  [PASS] VFS poll interval (2s) and writeback latency (1s) verified." -ForegroundColor Green
+Write-Host "  [PASS] VFS poll interval (20s) and writeback latency (1s) verified." -ForegroundColor Green
 
 # Test provider tuning: Google Drive chunk size, upload cutoff, transfers
 if ($gdArgs -notcontains '--drive-chunk-size' -or $gdArgs[$gdArgs.IndexOf('--drive-chunk-size') + 1] -ne '32M') {
@@ -130,6 +130,87 @@ if ($checkLimited.AppliedRate -ne '1M' -or $checkLimited.IsCongested) {
     throw "Limited policy must apply 1M without congestion flag"
 }
 Write-Host "  [PASS] User bandwidth policies bypass ICMP congestion throttling." -ForegroundColor Green
+
+# 3.1 Verify settings caching by LastWriteTimeUtc and Unlimited fast-exit
+$bwSettingsDir = Join-Path $sandboxDir 'bw-settings'
+$null = [System.IO.Directory]::CreateDirectory($bwSettingsDir)
+Set-SettingsDirectoryOverride -Path $bwSettingsDir
+Reset-AdaptiveBandwidthSettingsCache
+$script:AdaptiveBandwidthState.CurrentAppliedRate = 'off'
+
+$script:bwTestSettingsReads = 0
+$script:bwTestGamingScans = 0
+$script:bwTestLatencyProbes = 0
+$script:bwTestVfsPolls = 0
+$script:bwTestApplyCalls = 0
+$script:bwTestLastAppliedRate = ''
+
+$origGetSettings = (Get-Command Get-NSCloudDriveSettings).ScriptBlock
+$origTestGaming = (Get-Command Test-GamingWorkloadActive).ScriptBlock
+$origMeasureLatency = (Get-Command Measure-NetworkLatencyProbe).ScriptBlock
+$origGetVfsStats = (Get-Command Get-VirtualDriveVfsStats).ScriptBlock
+$origSetAllLimits = (Get-Command Set-AllVirtualDrivesBandwidthLimit).ScriptBlock
+
+try {
+    Set-NSCloudDriveSettings @{ BandwidthPolicy = 'Unlimited'; BandwidthLimitPreset = '5 MB/s' }
+    function Get-NSCloudDriveSettings {
+        $script:bwTestSettingsReads++
+        & $origGetSettings
+    }
+    function Test-GamingWorkloadActive {
+        $script:bwTestGamingScans++
+        return $false
+    }
+    function Measure-NetworkLatencyProbe {
+        $script:bwTestLatencyProbes++
+        return 20.0
+    }
+    function Get-VirtualDriveVfsStats {
+        param([string]$DriveLetter = '')
+        $script:bwTestVfsPolls++
+        return [ordered]@{ IsActive = $false; UploadsInProgress = 0; SmoothedSpeed = 0.0 }
+    }
+    function Set-AllVirtualDrivesBandwidthLimit {
+        param([string]$Rate = 'off')
+        $script:bwTestApplyCalls++
+        $script:bwTestLastAppliedRate = $Rate
+        return @{}
+    }
+
+    $null = Invoke-AdaptiveBandwidthCheck
+    $null = Invoke-AdaptiveBandwidthCheck
+    $null = Invoke-AdaptiveBandwidthCheck
+    if ($script:bwTestSettingsReads -ne 1) {
+        throw "Expected cached settings to read settings.json once across 3 unchanged Unlimited checks, got $($script:bwTestSettingsReads)"
+    }
+    if ($script:bwTestGamingScans -ne 0 -or $script:bwTestLatencyProbes -ne 0 -or $script:bwTestVfsPolls -ne 0 -or $script:bwTestApplyCalls -ne 0) {
+        throw "Expected Unlimited fast-exit to skip process scans ($($script:bwTestGamingScans)), probes ($($script:bwTestLatencyProbes)), VFS polls ($($script:bwTestVfsPolls)), and limit writes ($($script:bwTestApplyCalls))"
+    }
+
+    Start-Sleep -Milliseconds 30
+    Set-NSCloudDriveSettings @{ BandwidthPolicy = 'Limited'; BandwidthLimitPreset = '2 MB/s' }
+    $liveLimited = Invoke-AdaptiveBandwidthCheck
+    if ($script:bwTestSettingsReads -ne 2 -or $liveLimited.AppliedRate -ne '2M' -or $script:bwTestApplyCalls -ne 1 -or $script:bwTestLastAppliedRate -ne '2M') {
+        throw "Expected settings update to invalidate cache immediately and apply '2M' (reads=$($script:bwTestSettingsReads), rate=$($liveLimited.AppliedRate), applies=$($script:bwTestApplyCalls))"
+    }
+
+    Start-Sleep -Milliseconds 30
+    Set-NSCloudDriveSettings @{ BandwidthPolicy = 'Unlimited'; BandwidthLimitPreset = '5 MB/s' }
+    $liveUnlimited = Invoke-AdaptiveBandwidthCheck
+    $liveUnlimited2 = Invoke-AdaptiveBandwidthCheck
+    if ($liveUnlimited.AppliedRate -ne 'off' -or $liveUnlimited2.AppliedRate -ne 'off' -or $script:bwTestApplyCalls -ne 2 -or $script:bwTestSettingsReads -ne 3) {
+        throw "Expected transition back to Unlimited to clear rate once and fast-exit thereafter (reads=$($script:bwTestSettingsReads), applies=$($script:bwTestApplyCalls))"
+    }
+    Write-Host "  [PASS] AdaptiveBandwidthManager caches settings by LastWriteTimeUtc and fast-exits on Unlimited." -ForegroundColor Green
+} finally {
+    Set-Item -Path 'Function:\Get-NSCloudDriveSettings' -Value $origGetSettings
+    Set-Item -Path 'Function:\Test-GamingWorkloadActive' -Value $origTestGaming
+    Set-Item -Path 'Function:\Measure-NetworkLatencyProbe' -Value $origMeasureLatency
+    Set-Item -Path 'Function:\Get-VirtualDriveVfsStats' -Value $origGetVfsStats
+    Set-Item -Path 'Function:\Set-AllVirtualDrivesBandwidthLimit' -Value $origSetAllLimits
+    Reset-AdaptiveBandwidthSettingsCache
+    Reset-SettingsDirectoryOverride
+}
 
 # ==============================================================================
 # 4. RESILIENT TRANSFER QUEUE: STRESS, CONCURRENCY & RECOVERY

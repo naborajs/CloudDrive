@@ -1,6 +1,7 @@
 param(
     [switch]$Minimized,
-    [switch]$FromLauncher
+    [switch]$FromLauncher,
+    [switch]$DaemonControlled
 )
 
 Set-StrictMode -Version Latest
@@ -152,8 +153,28 @@ try {
     Set-ItemProperty -Path $aumidKey -Name 'IconBackgroundColor' -Value '0' -Type String -Force
 } catch { }
 
-function Invoke-MemoryTrim {
+$script:SharedBrushConverter = [System.Windows.Media.BrushConverter]::new()
+$script:CachedBrushes = @{}
+function Get-CachedBrush([string]$Color) {
+    if ([string]::IsNullOrWhiteSpace($Color)) { return [System.Windows.Media.Brushes]::Transparent }
+    if ($script:CachedBrushes.ContainsKey($Color)) {
+        return $script:CachedBrushes[$Color]
+    }
+    $brush = $script:SharedBrushConverter.ConvertFromString($Color)
     try {
+        if ($brush -and $brush.CanFreeze) { $brush.Freeze() }
+    } catch { }
+    $script:CachedBrushes[$Color] = $brush
+    return $brush
+}
+
+function Invoke-MemoryTrim {
+    param([switch]$CollectGC)
+    try {
+        if ($CollectGC) {
+            [System.GC]::Collect(2, [System.GCCollectionMode]::Optimized, $true, $true)
+            [System.GC]::WaitForPendingFinalizers()
+        }
         $p = [System.Diagnostics.Process]::GetCurrentProcess()
         [NSCloudDrive.Win32]::EmptyWorkingSet($p.Handle) | Out-Null
     } catch { }
@@ -188,6 +209,12 @@ foreach ($settingKey in $script:Settings.Keys) {
 if (-not $PSBoundParameters.ContainsKey('Minimized')) {
     $Minimized = [switch]$false
 }
+if (-not $PSBoundParameters.ContainsKey('DaemonControlled')) {
+    $DaemonControlled = [switch]$false
+}
+$script:DaemonControlledMode = [bool]$DaemonControlled
+$script:AppRunningLive = ($MyInvocation.InvocationName -ne '.')
+$script:PendingAutoExitAfterBatch = $false
 $script:CacheDirectory = if ($script:Settings.CacheDirectory) { $script:Settings.CacheDirectory } else { 'D:\CloudCache' }
 $script:GDriveLetter = Get-PreferredDriveLetter 'gdrive'
 $script:TeraBoxLetter = Get-PreferredDriveLetter 'terabox'
@@ -462,6 +489,7 @@ function Resume-CloudTransferQueueItem([string]$QueueOrJobId) {
     return ($found -and -not $blocked)
 }
 $script:IsExiting = $false
+$script:UiExitCompleted = $false
 $script:AppMutex = $null
 $script:RestoreEvent = $null
 $script:LastFullUpdate = [DateTime]::UtcNow
@@ -540,10 +568,16 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (-not $isNewInstance) {
         Write-Host 'NS Cloud Drive is already running. Restoring window to foreground...'
         try {
-            $existingEvent = [System.Threading.EventWaitHandle]::OpenExisting('Local\NSCloudDrive_RestoreWindow_Event')
-            $existingEvent.Set() | Out-Null
-            $existingEvent.Dispose()
-        } catch { }
+            $openDaemonEvent = [System.Threading.EventWaitHandle]::OpenExisting('Local\NSCloudDrive_DaemonOpenUi_Event')
+            if (-not $Minimized) { $openDaemonEvent.Set() | Out-Null }
+            $openDaemonEvent.Dispose()
+        } catch {
+            try {
+                $existingEvent = [System.Threading.EventWaitHandle]::OpenExisting('Local\NSCloudDrive_RestoreWindow_Event')
+                $existingEvent.Set() | Out-Null
+                $existingEvent.Dispose()
+            } catch { }
+        }
 
         try {
             $wshell = New-Object -ComObject WScript.Shell
@@ -562,10 +596,200 @@ function New-Label([string]$Text, [int]$Size = 13, [string]$Color = '#F2F3F5', [
     $label = [System.Windows.Controls.TextBlock]::new()
     $label.Text = $Text
     $label.FontSize = $Size
-    $label.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($Color)
+    $label.Foreground = Get-CachedBrush $Color
     if ($Bold) { $label.FontWeight = [System.Windows.FontWeights]::SemiBold }
     $label.TextWrapping = 'Wrap'
     return $label
+}
+
+function Test-HasActiveTransferBatchJobs {
+    try {
+        if (-not (Get-Command 'Get-CloudTransferQueue' -ErrorAction SilentlyContinue)) {
+            return $false
+        }
+        $qRes = Get-CloudTransferQueue
+        $items = if ($qRes -is [array] -and $qRes.Count -gt 0 -and $qRes[0] -is [array]) {
+            @($qRes[0])
+        } elseif ($null -ne $qRes) {
+            @($qRes)
+        } else {
+            @()
+        }
+        foreach ($item in $items) {
+            if ($null -eq $item -or $item -isnot [System.Collections.IDictionary]) { continue }
+            $st = if ($item.Contains('Status')) { [string]$item['Status'] } else { '' }
+            if ($st -in @('Queued', 'Uploading', 'Staging', 'Staged', 'Waiting for network/provider', 'Upload pending remote confirmation', 'Awaiting remote confirmation', 'Verifying remote file')) {
+                return $true
+            }
+        }
+    } catch { }
+    return $false
+}
+
+function Stop-NSUiBackgroundWorkersAndPool {
+    try { Stop-AnalyticsCollection } catch { }
+    try {
+        $bwSettings = Get-CachedAdaptiveBandwidthSettings
+        if ($bwSettings -and [string]$bwSettings.BandwidthPolicy -eq 'Adaptive' -and $script:AdaptiveBandwidthState -and $script:AdaptiveBandwidthState.CurrentAppliedRate -ne 'off') {
+            $null = Set-AllVirtualDrivesBandwidthLimit -Rate 'off'
+            $script:AdaptiveBandwidthState.CurrentAppliedRate = 'off'
+        }
+    } catch { }
+    try {
+        if ($script:LogsLoadTimer) {
+            $script:LogsLoadTimer.Stop()
+            $script:LogsLoadTimer = $null
+        }
+    } catch { }
+
+    $ops = [System.Collections.Generic.List[object]]::new()
+    foreach ($varName in @(
+        'StartupAutoMountWorker',
+        'ProviderStatusWorker',
+        'ReconnectWorker',
+        'StartupCacheRecoveryWorker',
+        'InactivityCacheEvictionWorker',
+        'CacheStatisticsWorker',
+        'PendingVfsRecoveryScanWorker',
+        'SelectedStagedCacheLinkWorker',
+        'TransferRemoteCheckWorker',
+        'OptionsCacheCleanupWorker',
+        'LogsLoadOperation',
+        'AnalyticsStorageWorker',
+        'AnalyticsPendingUploadWorker',
+        'StagedCacheCleanupWorker'
+    )) {
+        $v = Get-Variable -Name $varName -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -ne $v) {
+            [void]$ops.Add($v)
+            Set-Variable -Name $varName -Scope Script -Value $null
+        }
+    }
+    if ($script:LegacyMountWorkers) {
+        foreach ($k in @($script:LegacyMountWorkers.Keys)) {
+            if ($null -ne $script:LegacyMountWorkers[$k]) {
+                [void]$ops.Add($script:LegacyMountWorkers[$k])
+            }
+        }
+        $script:LegacyMountWorkers.Clear()
+    }
+    if ($script:DriveDisconnectWorkers) {
+        foreach ($k in @($script:DriveDisconnectWorkers.Keys)) {
+            $req = $script:DriveDisconnectWorkers[$k]
+            if ($req -and $req.PSObject.Properties['Operation'] -and $null -ne $req.Operation) {
+                [void]$ops.Add($req.Operation)
+            }
+        }
+        $script:DriveDisconnectWorkers.Clear()
+    }
+
+    $pendingStop = [System.Collections.Generic.List[object]]::new()
+    foreach ($op in $ops) {
+        try {
+            if ($op -and $op.PSObject.Properties['PowerShell'] -and $op.PowerShell) {
+                if (-not (Test-NSBackgroundOperationCompleted $op)) {
+                    [void]$op.PowerShell.BeginStop($null, $null)
+                    [void]$pendingStop.Add($op)
+                } else {
+                    try { $op.PowerShell.Dispose() } catch { }
+                }
+            }
+        } catch { }
+    }
+
+    if ($pendingStop.Count -gt 0) {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($sw.ElapsedMilliseconds -lt 500) {
+            $anyAlive = $false
+            foreach ($op in $pendingStop) {
+                if (-not (Test-NSBackgroundOperationCompleted $op)) {
+                    $anyAlive = $true
+                    break
+                }
+            }
+            if (-not $anyAlive) { break }
+            [System.Threading.Thread]::Sleep(20)
+        }
+    }
+
+    $allStopped = $true
+    foreach ($op in $pendingStop) {
+        if (Test-NSBackgroundOperationCompleted $op) {
+            try { $op.PowerShell.Dispose() } catch { }
+        } else {
+            $allStopped = $false
+        }
+    }
+
+    if ($allStopped) {
+        if (Get-Command 'Close-NSBackgroundRunspacePool' -ErrorAction SilentlyContinue) {
+            try { Close-NSBackgroundRunspacePool } catch { }
+        }
+    } else {
+        try {
+            if ($null -ne $script:NSBackgroundRunspacePool) {
+                [void]$script:NSBackgroundRunspacePool.BeginClose($null, $null)
+            }
+        } catch { }
+    }
+}
+
+function Invoke-DaemonControlledUiExit {
+    if ($script:UiExitCompleted) { return }
+    $script:UiExitCompleted = $true
+    $script:IsExiting = $true
+    $script:PendingAutoExitAfterBatch = $false
+    try { if ($timer) { $timer.Stop() } } catch { }
+    try {
+        if ($script:StartupAutoMountTimer) {
+            $script:StartupAutoMountTimer.Stop()
+            $script:StartupAutoMountTimer = $null
+        }
+    } catch { }
+    Stop-NSUiBackgroundWorkersAndPool
+    try {
+        if ($notifyIcon) {
+            $notifyIcon.Visible = $false
+            $notifyIcon.Dispose()
+        }
+    } catch { }
+    try { Dispose-AppNotifyIcon } catch { }
+    if (([System.Management.Automation.PSTypeName]'NSCloudDrive.WindowRestoreHelper').Type) {
+        try { [NSCloudDrive.WindowRestoreHelper]::StopListening() } catch { }
+    }
+    if ($script:RestoreEvent) {
+        try { $script:RestoreEvent.Dispose() } catch { }
+        $script:RestoreEvent = $null
+    }
+    Invoke-MemoryTrim -CollectGC
+    try {
+        if ([System.Windows.Application]::Current) {
+            [System.Windows.Application]::Current.Shutdown(0)
+        } else {
+            $window.Close()
+        }
+    } catch {
+        try { $window.Close() } catch { }
+    }
+}
+
+function Show-AndRestoreMainWindow {
+    if ($script:IsExiting) { return }
+    $script:PendingAutoExitAfterBatch = $false
+    $window.Show()
+    $window.WindowState = [System.Windows.WindowState]::Normal
+    $window.Topmost = $true
+    $window.Topmost = $false
+    $window.Activate() | Out-Null
+    $window.Focus() | Out-Null
+    try {
+        $wshell = New-Object -ComObject WScript.Shell
+        $wshell.AppActivate('NS Cloud Drive') | Out-Null
+    } catch { }
+    if ($timer) {
+        $timer.Interval = [TimeSpan]::FromSeconds(1)
+    }
+    Update-AllUIState
 }
 
 function New-OptionsInfoIcon([string]$ExplanationText, [string]$Title = '') {
@@ -7083,6 +7307,25 @@ function Start-ProviderStatusRefreshWorker {
     }
 }
 
+function Invoke-NSExitCacheCleanup {
+    try {
+        if (-not (Get-Command 'Invoke-ShutdownCacheCleanup' -ErrorAction SilentlyContinue)) { return }
+        $baseCacheDir = if ($script:CacheDirectory) { [string]$script:CacheDirectory } else { Get-CacheDefaultDirectory }
+        if ([string]::IsNullOrWhiteSpace($baseCacheDir)) { return }
+        $targets = @(Get-ManagedCacheRecoveryTargets -CacheDirectory $baseCacheDir)
+        $cleanupResult = Invoke-ShutdownCacheCleanup -CacheDirectory $baseCacheDir -MountCacheDirectories $targets
+        if ($cleanupResult -and $cleanupResult.Errors -and $cleanupResult.Errors.Count -gt 0) {
+            foreach ($errMsg in @($cleanupResult.Errors)) {
+                Write-NSCloudLog -Severity 'Warning' -Operation 'shutdown-cache-cleanup' -Message ([string]$errMsg)
+            }
+        }
+    } catch {
+        try {
+            Write-NSCloudLog -Severity 'Warning' -Operation 'shutdown-cache-cleanup' -Message ([string]$_.Exception.Message)
+        } catch { }
+    }
+}
+
 function Start-StartupCacheRecoveryWorker {
     if ($script:StartupCacheRecoveryWorker) { return }
 
@@ -7090,24 +7333,10 @@ function Start-StartupCacheRecoveryWorker {
         param([string]$sourceRoot, [string]$cacheDirectory)
         $ErrorActionPreference = 'Stop'
         . (Join-Path $sourceRoot 'services\SettingsManager.ps1')
+        . (Join-Path $sourceRoot 'services\VirtualDriveManager.ps1')
         . (Join-Path $sourceRoot 'services\CacheManager.ps1')
-        $targets = [System.Collections.Generic.List[string]]::new()
-        $targetSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($account in @(Get-CloudAccounts)) {
-            $providerId = ([string]$account.ProviderId).ToLowerInvariant()
-            $accountId = [string]$account.Id
-            if ($providerId -notin @('gdrive', 'terabox', 'vps', 'proton', 'mega', 's3') -or $accountId -notmatch "^${providerId}_[A-Za-z0-9_-]{1,128}$") {
-                continue
-            }
-            $accountCacheBase = if ($account.CacheDirectory) { [string]$account.CacheDirectory } else { $cacheDirectory }
-            $accountCachePath = Join-Path $accountCacheBase $accountId
-            if ($targetSet.Add($accountCachePath)) { $targets.Add($accountCachePath) }
-        }
-        foreach ($legacyMountKey in @('gdrive', 'terabox')) {
-            $legacyCachePath = Join-Path $cacheDirectory $legacyMountKey
-            if ($targetSet.Add($legacyCachePath)) { $targets.Add($legacyCachePath) }
-        }
-        $recovery = Invoke-StartupCacheRecovery -CacheDirectory $cacheDirectory -MountCacheDirectories @($targets.ToArray())
+        $targets = @(Get-ManagedCacheRecoveryTargets -CacheDirectory $cacheDirectory)
+        $recovery = Invoke-StartupCacheRecovery -CacheDirectory $cacheDirectory -MountCacheDirectories $targets -CleanSettledVfs
         [pscustomobject]@{ Success = ($recovery.Errors.Count -eq 0); Result = $recovery }
     }
 }
@@ -7834,6 +8063,9 @@ function Update-AllUIState {
         -not $script:ProviderStatusWorker -and
         ([DateTime]::UtcNow - $script:LastProviderStatusCheck).TotalSeconds -ge 120) {
         try { Start-ProviderStatusRefreshWorker } catch { }
+    }
+    if ($script:AppRunningLive -and $window -and -not $window.IsVisible) {
+        return
     }
 
     $statusSnapshot = $script:ProviderStatusSnapshot
@@ -9395,19 +9627,13 @@ if (Test-Path -LiteralPath $chosenIconPath -PathType Leaf) {
     $notifyIcon.Icon = [System.Drawing.SystemIcons]::Application
 }
 $notifyIcon.Text = 'NS Cloud Drive'
-$notifyIcon.Visible = $true
+$notifyIcon.Visible = (-not $script:DaemonControlledMode)
 
 $trayMenu = [System.Windows.Forms.ContextMenuStrip]::new()
 $menuOpen = $trayMenu.Items.Add('Open NS Cloud Drive')
 $menuOpen.Font = [System.Drawing.Font]::new($trayMenu.Font, [System.Drawing.FontStyle]::Bold)
 $menuOpen.Add_Click({
-    $window.Show()
-    $window.WindowState = [System.Windows.WindowState]::Normal
-    $window.Topmost = $true
-    $window.Topmost = $false
-    $window.Activate() | Out-Null
-    $window.Focus() | Out-Null
-    Update-AllUIState
+    Show-AndRestoreMainWindow
 })
 
 $trayMenu.Items.Add('-') | Out-Null
@@ -9459,8 +9685,18 @@ $trayMenu.Items.Add($snoozeSubMenu) | Out-Null
 $menuExit = $trayMenu.Items.Add('Exit NS Cloud Drive')
 $menuExit.Add_Click({
     $script:IsExiting = $true
+    $script:UiExitCompleted = $true
+    try { if ($timer) { $timer.Stop() } } catch { }
+    try {
+        if ($script:StartupAutoMountTimer) {
+            $script:StartupAutoMountTimer.Stop()
+            $script:StartupAutoMountTimer = $null
+        }
+    } catch { }
+    Stop-NSUiBackgroundWorkersAndPool
     try { if (Get-Command 'Stop-AgentWebhookServer' -ErrorAction SilentlyContinue) { Stop-AgentWebhookServer | Out-Null } } catch { }
     Stop-VirtualDriveMount | Out-Null
+    Invoke-NSExitCacheCleanup
     Remove-NSCloudDriveOwnedExplorerIcons
     $notifyIcon.Visible = $false
     $notifyIcon.Dispose()
@@ -9482,26 +9718,11 @@ $menuExit.Add_Click({
 
 $notifyIcon.ContextMenuStrip = $trayMenu
 $notifyIcon.Add_DoubleClick({
-    $window.Show()
-    $window.WindowState = [System.Windows.WindowState]::Normal
-    $window.Topmost = $true
-    $window.Topmost = $false
-    $window.Activate() | Out-Null
-    $window.Focus() | Out-Null
-    try {
-        $wshell = New-Object -ComObject WScript.Shell
-        $wshell.AppActivate('NS Cloud Drive') | Out-Null
-    } catch { }
-    Update-AllUIState
+    Show-AndRestoreMainWindow
 })
 
 $notifyIcon.Add_BalloonTipClicked({
-    $window.Show()
-    $window.WindowState = [System.Windows.WindowState]::Normal
-    $window.Topmost = $true
-    $window.Topmost = $false
-    $window.Activate() | Out-Null
-    $window.Focus() | Out-Null
+    Show-AndRestoreMainWindow
     try {
         Show-TransferCenterModal -Owner $window
     } catch { }
@@ -9513,14 +9734,44 @@ $window.Add_Closing({
         if ($script:Settings.MinimizeToTrayOnClose) {
             $eventArgs.Cancel = $true
             Stop-AnalyticsCollection
-            $window.Hide()
-            Invoke-MemoryTrim
-            $notifyIcon.ShowBalloonTip(2000, 'NS Cloud Drive', 'Running in background. Double-click tray icon to open.', [System.Windows.Forms.ToolTipIcon]::Info)
+            if ($script:DaemonControlledMode -and $script:AppRunningLive) {
+                if (Test-HasActiveTransferBatchJobs) {
+                    $script:PendingAutoExitAfterBatch = $true
+                    $window.Hide()
+                    Invoke-MemoryTrim -CollectGC
+                } else {
+                    # Defer Shutdown(0) until after the current Window.Closing frame unwinds
+                    [void]$window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Normal, [Action]{
+                        Invoke-DaemonControlledUiExit
+                    })
+                }
+            } else {
+                $window.Hide()
+                Invoke-MemoryTrim -CollectGC
+                $notifyIcon.ShowBalloonTip(2000, 'NS Cloud Drive', 'Running in background. Double-click tray icon to open.', [System.Windows.Forms.ToolTipIcon]::Info)
+            }
         } else {
             $script:IsExiting = $true
-            try { if (Get-Command 'Stop-AgentWebhookServer' -ErrorAction SilentlyContinue) { Stop-AgentWebhookServer | Out-Null } } catch { }
+            $script:UiExitCompleted = $true
+            try { if ($timer) { $timer.Stop() } } catch { }
+            try {
+                if ($script:StartupAutoMountTimer) {
+                    $script:StartupAutoMountTimer.Stop()
+                    $script:StartupAutoMountTimer = $null
+                }
+            } catch { }
+            Stop-NSUiBackgroundWorkersAndPool
+            try { if (-not $script:DaemonControlledMode -and (Get-Command 'Stop-AgentWebhookServer' -ErrorAction SilentlyContinue)) { Stop-AgentWebhookServer | Out-Null } } catch { }
             Stop-VirtualDriveMount | Out-Null
+            if (-not $script:DaemonControlledMode) { Invoke-NSExitCacheCleanup }
             Remove-NSCloudDriveOwnedExplorerIcons
+            if ($script:DaemonControlledMode -and $script:AppRunningLive) {
+                try {
+                    $exitEvt = [System.Threading.EventWaitHandle]::OpenExisting('Local\NSCloudDrive_DaemonExit_Event')
+                    $exitEvt.Set() | Out-Null
+                    $exitEvt.Dispose()
+                } catch { }
+            }
             $notifyIcon.Visible = $false
             $notifyIcon.Dispose()
             Dispose-AppNotifyIcon
@@ -9536,6 +9787,14 @@ $window.Add_Closing({
                 $script:AppMutex.Dispose()
                 $script:AppMutex = $null
             }
+            Invoke-MemoryTrim -CollectGC
+            if ($script:DaemonControlledMode -and $script:AppRunningLive) {
+                try {
+                    if ([System.Windows.Application]::Current) {
+                        [System.Windows.Application]::Current.Shutdown(0)
+                    }
+                } catch { }
+            }
         }
     }
 })
@@ -9543,22 +9802,20 @@ $window.Add_Closing({
 $window.Add_IsVisibleChanged({
     if (-not $window.IsVisible) {
         Stop-AnalyticsCollection
+    } else {
+        if ($timer) { $timer.Interval = [TimeSpan]::FromSeconds(1) }
+        Update-AllUIState
     }
 })
 $window.Add_StateChanged({
     if ($window.WindowState -eq [System.Windows.WindowState]::Minimized) {
         Stop-AnalyticsCollection
+        Invoke-MemoryTrim -CollectGC
     }
 })
 
 $window.Add_Activated({
     Update-AllUIState
-})
-
-$window.Add_StateChanged({
-    if ($window.WindowState -eq [System.Windows.WindowState]::Minimized) {
-        Invoke-MemoryTrim
-    }
 })
 
 # ==============================================================================
@@ -9629,12 +9886,24 @@ function Start-LegacyMountWorker {
     param(
         [Parameter(Mandatory = $true)][string]$ProviderId,
         [Parameter(Mandatory = $true)][string]$DriveLetter,
-        [string]$DisplayName = ''
+        [string]$DisplayName = '',
+        [string]$AccountId = ''
     )
     $providerKey = $ProviderId.ToLowerInvariant()
     if (Test-LegacyMountBusy $providerKey) { return $false }
 
     $cleanLetter = $DriveLetter.ToUpperInvariant().TrimEnd(':').TrimEnd('\')
+    if ([string]::IsNullOrWhiteSpace($AccountId) -and $providerKey -eq 'terabox') {
+        try {
+            $matchedTb = @(Get-CloudAccounts | Where-Object {
+                $_.ProviderId -eq 'terabox' -and
+                ([string]$_.DriveLetter).ToUpperInvariant().TrimEnd(':', '\') -eq $cleanLetter
+            }) | Select-Object -First 1
+            if ($matchedTb) {
+                $AccountId = [string]$matchedTb.Id
+            }
+        } catch { }
+    }
     $progress = [hashtable]::Synchronized(@{ Stage = 'Starting mount worker'; DriveLetter = $cleanLetter; Error = $null; StartedAt = [DateTime]::UtcNow })
     $script:LegacyMountStates[$providerKey] = [ordered]@{
         State = 'Mounting'; Stage = 'Starting mount worker'; Error = $null
@@ -9642,9 +9911,9 @@ function Start-LegacyMountWorker {
     }
     try {
         $script:LegacyMountWorkers[$providerKey] = Start-NSBackgroundOperation -ArgumentList @(
-            $PSScriptRoot, $script:CacheDirectory, [int]$script:Settings.CacheMaxGigabytes, $providerKey, $cleanLetter, $DisplayName, $progress
+            $PSScriptRoot, $script:CacheDirectory, [int]$script:Settings.CacheMaxGigabytes, $providerKey, $cleanLetter, $DisplayName, $AccountId, $progress
         ) -ScriptBlock {
-            param([string]$sourceRoot, [string]$cacheDirectory, [int]$cacheMaxGigabytes, [string]$providerKey, [string]$driveLetter, [string]$displayName, [hashtable]$progress)
+            param([string]$sourceRoot, [string]$cacheDirectory, [int]$cacheMaxGigabytes, [string]$providerKey, [string]$driveLetter, [string]$displayName, [string]$accountId, [hashtable]$progress)
             $ErrorActionPreference = 'Stop'
             . (Join-Path $sourceRoot 'models\ConnectionState.ps1')
             . (Join-Path $sourceRoot 'providers\GoogleDriveProvider.ps1')
@@ -9664,14 +9933,14 @@ function Start-LegacyMountWorker {
                 }
             } elseif ($providerKey -eq 'terabox') {
                 $progress.Stage = 'Validating TeraBox session'
-                $check = Test-TeraBoxBackendSession
+                $check = Test-TeraBoxBackendSession -AccountId $accountId
                 if (-not $check.IsValid) {
                     $checkState = [string](Get-SafeProperty $check 'State' 'Error')
                     return [pscustomobject]@{ WorkerKey = "__${providerKey}_legacy__"; ProviderId = $providerKey; State = if ($checkState -eq 'Disconnected') { 'Disconnected' } else { 'AuthRequired' }; Error = (Get-SafeProperty $check 'Error' 'Provider returned an incomplete status response.'); DriveLetter = $driveLetter }
                 }
                 $progress.Stage = "Starting and verifying ${driveLetter}: mount"
-                $environment = Get-TeraBoxRcloneEnvironment
-                Start-VirtualDriveMount -RemoteName 'terabox' -ProviderId 'terabox' -DriveLetter $driveLetter `
+                $environment = Get-TeraBoxRcloneEnvironment -AccountId $accountId
+                Start-VirtualDriveMount -RemoteName 'terabox' -ProviderId 'terabox' -AccountId $accountId -DriveLetter $driveLetter `
                     -VolumeLabel $(if ($displayName) { $displayName } else { 'TeraBox' }) `
                     -CacheDirectory $cacheDirectory -CacheMaxGigabytes $cacheMaxGigabytes -EnvironmentVariables $environment | Out-Null
             } else {
@@ -9812,9 +10081,9 @@ function Invoke-AutoReconnectWatchdog {
         $script:ReconnectWorkerAccountId = $AccountId
         $script:ReconnectWorkerProgress = $mountProgress
         $script:ReconnectWorker = Start-NSBackgroundOperation -ArgumentList @(
-            $PSScriptRoot, $cacheDirectory, $cacheMaxGigabytes, $workerAccounts, $nextAllowed, $failureCounts, $mountProgress
+            $PSScriptRoot, $cacheDirectory, $cacheMaxGigabytes, $workerAccounts, $nextAllowed, $failureCounts, $mountProgress, $AccountId
         ) -ScriptBlock {
-            param([string]$sourceRoot, [string]$cacheDirectory, [int]$cacheMaxGigabytes, [object[]]$accounts, [hashtable]$nextAllowed, [hashtable]$failureCounts, [hashtable]$mountProgress)
+            param([string]$sourceRoot, [string]$cacheDirectory, [int]$cacheMaxGigabytes, [object[]]$accounts, [hashtable]$nextAllowed, [hashtable]$failureCounts, [hashtable]$mountProgress, [string]$accountIdFilter)
             $ErrorActionPreference = 'Stop'
             . (Join-Path $sourceRoot 'models\ConnectionState.ps1')
             . (Join-Path $sourceRoot 'providers\GoogleDriveProvider.ps1')
@@ -9827,6 +10096,15 @@ function Invoke-AutoReconnectWatchdog {
                     return $r
                 }
                 return $null
+            }
+
+            if ([string]::IsNullOrWhiteSpace($accountIdFilter) -and (Get-Command 'Test-VirtualDriveSharedDaemonHealth' -ErrorAction SilentlyContinue)) {
+                try {
+                    $sharedHealth = Test-VirtualDriveSharedDaemonHealth
+                    if ($sharedHealth.HasConfiguredMounts -and -not $sharedHealth.Healthy -and (Get-Command 'Restore-VirtualDriveSharedDaemonMounts' -ErrorAction SilentlyContinue)) {
+                        [void](Restore-VirtualDriveSharedDaemonMounts -TimeoutSeconds 90)
+                    }
+                } catch { }
             }
 
             $now = [DateTime]::UtcNow
@@ -9899,22 +10177,23 @@ function Invoke-AutoReconnectWatchdog {
                         continue
                     } elseif ($account.ProviderId -eq 'terabox' -and (Get-VerifiedRclonePath)) {
                         if ($mountProgress.AccountId -eq $key) { $mountProgress.Stage = 'Validating TeraBox session' }
+                        $tbAccId = if ($key -like '__*') { '' } else { [string]$account.Id }
                         if ($key -like '__*') {
-                            $check = Test-TeraBoxBackendSession
+                            $check = Test-TeraBoxBackendSession -AccountId $tbAccId
                             if (-not $check.IsValid) {
                                 [pscustomobject]@{ WorkerKey = $key; State = 'Disconnected'; FailureCount = 0; NextAllowed = $null; Error = $null }
                                 continue
                             }
                         } else {
-                            $check = Test-TeraBoxBackendSession -AccountId $account.Id -Force
+                            $check = Test-TeraBoxBackendSession -AccountId $tbAccId -Force
                             if (-not $check.IsValid) {
                                 [pscustomobject]@{ WorkerKey = $key; State = 'AuthRequired'; FailureCount = 0; NextAllowed = $null; Error = (Format-SanitizedDiagnosticMessage ([string]$check.Error)); DriveLetter = $account.DriveLetter }
                                 continue
                             }
                         }
-                        $environment = if ($key -like '__*') { Get-TeraBoxRcloneEnvironment } else { Get-TeraBoxRcloneEnvironment -AccountId $account.Id }
+                        $environment = Get-TeraBoxRcloneEnvironment -AccountId $tbAccId
                         if ($mountProgress.AccountId -eq $key) { $mountProgress.Stage = "Starting and verifying $($account.DriveLetter): mount" }
-                        Start-VirtualDriveMount -RemoteName 'terabox' -ProviderId 'terabox' -AccountId $account.Id `
+                        Start-VirtualDriveMount -RemoteName 'terabox' -ProviderId 'terabox' -AccountId $tbAccId `
                             -DriveLetter $account.DriveLetter -VolumeLabel $account.DisplayName `
                             -CacheDirectory $accountCacheDirectory -CacheMaxGigabytes $accountCacheMaxGigabytes -EnvironmentVariables $environment `
                             -ReadOnly:$([bool]$account.ReadOnly) | Out-Null
@@ -10251,13 +10530,14 @@ function Invoke-StartupAutoMount {
                     if (-not $health.Success) { throw "Existing mount is not responsive: $($health.Error)" }
                     $results.Add([pscustomobject]@{ AccountId = 'terabox'; State = 'ExistingProcess'; Error = $null; DriveLetter = [string]$teraBoxStatus.DriveLetter })
                 } elseif ((Get-VerifiedRclonePath)) {
-                    $teraBoxCheck = Test-TeraBoxBackendSession
+                    $legacyTbAccountId = ''
+                    $teraBoxCheck = Test-TeraBoxBackendSession -AccountId $legacyTbAccountId
                     if (-not $teraBoxCheck.IsValid) {
                         $results.Add([pscustomobject]@{ AccountId = 'terabox'; State = [string](Get-SafeProperty $teraBoxCheck 'State' 'Error'); Error = (Get-SafeProperty $teraBoxCheck 'Error' 'Provider returned an incomplete status response.'); DriveLetter = [string](Get-PreferredDriveLetter 'terabox') })
                     } else {
-                        $environment = Get-TeraBoxRcloneEnvironment
+                        $environment = Get-TeraBoxRcloneEnvironment -AccountId $legacyTbAccountId
                         Set-StartupRestoreProgress -Progress $progress -Stage "Starting $teraBoxDriveLetter`: TeraBox mount (up to 90s)" -ProviderId 'terabox' -DriveLetter $teraBoxDriveLetter
-                        Start-VirtualDriveMount -RemoteName 'terabox' -ProviderId 'terabox' `
+                        Start-VirtualDriveMount -RemoteName 'terabox' -ProviderId 'terabox' -AccountId $legacyTbAccountId `
                             -DriveLetter (Get-PreferredDriveLetter 'terabox') -VolumeLabel 'TeraBox' `
                             -CacheDirectory $cacheDirectory -CacheMaxGigabytes ([int]$settings.CacheMaxGigabytes) -EnvironmentVariables $environment | Out-Null
                         $results.Add([pscustomobject]@{ AccountId = 'terabox'; State = 'Mounted'; Error = $null; DriveLetter = [string](Get-PreferredDriveLetter 'terabox') })
@@ -10337,7 +10617,7 @@ function Start-ApplicationStartupSequence {
     # keeps every historical staged file visible without guessing a hash-root target.
     try { Load-TransferNotificationHistory } catch { }
     try {
-        if (Get-Command 'Start-AgentWebhookServer' -ErrorAction SilentlyContinue) {
+        if (-not $script:DaemonControlledMode -and (Get-Command 'Start-AgentWebhookServer' -ErrorAction SilentlyContinue)) {
             Start-AgentWebhookServer -Port 5998 | Out-Null
         }
     } catch { }
@@ -10939,8 +11219,9 @@ function Update-LiveTransferActivity {
             }
         }
 
-        # Update Disks dashboard card
-        $liveTransferFileName.Text = $fileName
+        if (-not ($script:AppRunningLive -and $window -and -not $window.IsVisible)) {
+            # Update Disks dashboard card
+            $liveTransferFileName.Text = $fileName
         $liveTransferDriveBadgeText.Text = "${activeDrive}: " + [char]0x2022 + " $providerName"
         $liveTransferRoute.Text = $routeText
         $liveTransferProgressBar.Value = [Math]::Max(0.0, [Math]::Min(100.0, $pct))
@@ -11056,6 +11337,7 @@ function Update-LiveTransferActivity {
                     $analyticsTransferQueueStack.Children.Add($subRow) | Out-Null
                 }
             }
+        }
         }
 
         $notificationsAllowed = ($script:Settings.EnableNotifications -and -not (Test-NotificationsSnoozed $script:Settings))
@@ -11201,19 +11483,25 @@ function Update-LiveTransferActivity {
 
             if (-not $stateUnavailable -and $pendingCount -eq 0 -and [int]$pendingSummary.FailedCount -eq 0 -and [int]$pendingSummary.NeedsReviewCount -eq 0) {
                 $script:LastCompletedTransferTime = [DateTime]::UtcNow
-                $liveTransferFileName.Text = [string][char]0x2713 + " Completed: $($prev.FileName)"
-                $liveTransferDriveBadgeText.Text = "$($prev.Drive): " + [char]0x2022 + " $($prev.ProviderName)"
-                $liveTransferProgressBar.Value = 100.0
-                $liveTransferProgressBar.IsIndeterminate = $false
-                $liveTransferDetails.Text = if ($wasUpload) {
-                    "Verified & safely stored on $($prev.ProviderName). All bytes confirmed remotely."
-                } else {
-                    "Streaming cached locally from $($prev.ProviderName). File ready for immediate playback."
+                if (-not ($script:AppRunningLive -and $window -and -not $window.IsVisible)) {
+                    $liveTransferFileName.Text = [string][char]0x2713 + " Completed: $($prev.FileName)"
+                    $liveTransferDriveBadgeText.Text = "$($prev.Drive): " + [char]0x2022 + " $($prev.ProviderName)"
+                    $liveTransferProgressBar.Value = 100.0
+                    $liveTransferProgressBar.IsIndeterminate = $false
+                    $liveTransferDetails.Text = if ($wasUpload) {
+                        "Verified & safely stored on $($prev.ProviderName). All bytes confirmed remotely."
+                    } else {
+                        "Streaming cached locally from $($prev.ProviderName). File ready for immediate playback."
+                    }
+                    $liveTransferEta.Text = "Finished"
                 }
-                $liveTransferEta.Text = "Finished"
             } else {
                 $script:LastCompletedTransferTime = [DateTime]::MinValue
             }
+        }
+
+        if ($script:AppRunningLive -and $window -and -not $window.IsVisible) {
+            return
         }
 
         if ($stateUnavailable -or $pendingCount -gt 0 -or [int]$pendingSummary.FailedCount -gt 0 -or [int]$pendingSummary.NeedsReviewCount -gt 0) {
@@ -11395,21 +11683,13 @@ $timer.Add_Tick({
     if ($script:RestoreEvent) {
         try {
             if ($script:RestoreEvent.WaitOne(0)) {
-                $window.Show()
-                $window.WindowState = [System.Windows.WindowState]::Normal
-                $window.Topmost = $true
-                $window.Topmost = $false
-                $window.Activate() | Out-Null
-                $window.Focus() | Out-Null
-                try {
-                    $wshell = New-Object -ComObject WScript.Shell
-                    $wshell.AppActivate('NS Cloud Drive') | Out-Null
-                } catch { }
-                Update-AllUIState
+                Show-AndRestoreMainWindow
             }
         } catch { }
     }
 
+    Complete-AvailableStartupWorkers
+    Write-StartupAutoMountProgressLog
     [void](Complete-CacheStatisticsWorker)
     [void](Complete-AnalyticsPendingUploadWorker)
     if ($script:OptionsCacheCleanupWorker -and
@@ -11434,27 +11714,31 @@ $timer.Add_Tick({
         }
     }
 
-    $isVisible = ($window.IsVisible -and $window.WindowState -ne [System.Windows.WindowState]::Minimized)
-    if (-not $isVisible) {
-        # Low-RAM background optimization: throttle ticks to 5s intervals when hidden/minimized
-        $script:BackgroundTickCount = ($script:BackgroundTickCount + 1) % 5
-        if ($script:BackgroundTickCount -ne 0) {
-            if ($script:BackgroundTickCount -eq 1 -and (Get-Command Invoke-AdaptiveBandwidthCheck -ErrorAction SilentlyContinue)) {
-                Invoke-AdaptiveBandwidthCheck | Out-Null
-            }
-            if ($script:BackgroundTickCount -eq 3 -and (Get-Command Request-CloudTransferQueueProcessing -ErrorAction SilentlyContinue)) {
-                try { Request-CloudTransferQueueProcessing | Out-Null } catch { }
-            }
-            return
-        }
-    }
-
     $hasPendingJobs = $false
     try {
         if ($script:CloudTransferQueue -and $script:CloudTransferQueue.Count -gt 0) {
             $hasPendingJobs = $true
         }
     } catch { }
+
+    $isVisible = ($window.IsVisible -and $window.WindowState -ne [System.Windows.WindowState]::Minimized)
+    $transfersActive = ($hasPendingJobs -or $null -ne $script:LastActiveTransferInfo -or $script:HasPendingTransferSync)
+
+    if (-not $isVisible) {
+        if ($script:StartupAutoMountPending -or $null -ne $script:StartupAutoMountWorker) {
+            $timer.Interval = [TimeSpan]::FromSeconds(1)
+        } elseif ($transfersActive) {
+            $timer.Interval = [TimeSpan]::FromMilliseconds(1500)
+        } else {
+            $timer.Interval = [TimeSpan]::FromSeconds(30)
+        }
+
+        if (Get-Command Invoke-AdaptiveBandwidthCheck -ErrorAction SilentlyContinue) {
+            try { Invoke-AdaptiveBandwidthCheck | Out-Null } catch { }
+        }
+    } else {
+        $timer.Interval = [TimeSpan]::FromSeconds(1)
+    }
 
     if ($hasPendingJobs -and (Get-Command Request-CloudTransferQueueProcessing -ErrorAction SilentlyContinue)) {
         if (([DateTime]::UtcNow - $script:LastTransferQueueProcess).TotalSeconds -ge 3.0) {
@@ -11464,6 +11748,7 @@ $timer.Add_Tick({
     }
 
     Update-LiveTransferActivity
+
     if ($script:StartupAutoMountPending -and
         -not $script:StartupAutoMountWorker -and
         $script:StartupAutoMountTimer -and
@@ -11480,7 +11765,19 @@ $timer.Add_Tick({
             $script:StartupAutoMountError = Format-SanitizedDiagnosticMessage $_.Exception.Message
             $script:LastProviderStatusCheck = [DateTime]::MinValue
         } finally {
-            Update-AllUIState
+            if ($window.IsVisible) { Update-AllUIState }
+        }
+    }
+
+    if ($script:DaemonControlledMode -and $script:AppRunningLive -and -not $window.IsVisible) {
+        $batchBusy = Test-HasActiveTransferBatchJobs
+        if ($script:PendingAutoExitAfterBatch -and -not $batchBusy) {
+            Invoke-DaemonControlledUiExit
+            return
+        }
+        if ($Minimized -and $script:StartupSequenceStarted -and -not $script:StartupAutoMountPending -and $null -eq $script:StartupAutoMountWorker -and -not $batchBusy) {
+            Invoke-DaemonControlledUiExit
+            return
         }
     }
 
@@ -11493,9 +11790,10 @@ $timer.Add_Tick({
     } else {
         $hiddenInterval = if ($script:StartupAutoMountPending -or $script:StartupAutoMountWorker) { 1 } else { 30 }
         if (([DateTime]::UtcNow - $script:LastFullUpdate).TotalSeconds -ge $hiddenInterval) {
-            Update-AllUIState
             $script:LastFullUpdate = [DateTime]::UtcNow
-            Invoke-MemoryTrim
+            if (-not $transfersActive) {
+                Invoke-MemoryTrim
+            }
         }
     }
 
@@ -11542,17 +11840,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($script:RestoreEvent -and ([System.Management.Automation.PSTypeName]'NSCloudDrive.WindowRestoreHelper').Type) {
         $restoreAction = [Action]{
             try {
-                $window.Show()
-                $window.WindowState = [System.Windows.WindowState]::Normal
-                $window.Topmost = $true
-                $window.Topmost = $false
-                $window.Activate() | Out-Null
-                $window.Focus() | Out-Null
-                try {
-                    $wshell = New-Object -ComObject WScript.Shell
-                    $wshell.AppActivate('NS Cloud Drive') | Out-Null
-                } catch { }
-                Update-AllUIState
+                Show-AndRestoreMainWindow
             } catch { }
         }
         $syncContext = if ([System.Threading.SynchronizationContext]::Current) {
@@ -11567,9 +11855,11 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($Minimized) {
         $window.Hide()
         Start-ApplicationStartupSequence
-        try {
-            $notifyIcon.ShowBalloonTip(3000, 'NS Cloud Drive', 'NS Cloud Drive started in the background. Cloud drives are connecting.', [System.Windows.Forms.ToolTipIcon]::Info)
-        } catch { }
+        if (-not $script:DaemonControlledMode) {
+            try {
+                $notifyIcon.ShowBalloonTip(3000, 'NS Cloud Drive', 'NS Cloud Drive started in the background. Cloud drives are connecting.', [System.Windows.Forms.ToolTipIcon]::Info)
+            } catch { }
+        }
         $app.Run()
     } else {
         $window.Show()

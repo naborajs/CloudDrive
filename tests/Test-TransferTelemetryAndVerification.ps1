@@ -109,32 +109,47 @@ Write-Output "  [PASS] Loopback staging honestly reported: $stagingStr"
 # ------------------------------------------------------------------------------
 Write-Output '  -> Testing deterministic RC ports and mount argument builder...'
 
-$portT = Get-VirtualDriveRcPort -DriveLetter 'T'
-$portG = Get-VirtualDriveRcPort -DriveLetter 'G'
-$portH = Get-VirtualDriveRcPort -DriveLetter 'H'
-$portI = Get-VirtualDriveRcPort -DriveLetter 'I'
+$origTelemetryLocalAppData = $env:LOCALAPPDATA
+$origTelemetryAppData = $env:APPDATA
+$rcPortSandbox = Join-Path ([System.IO.Path]::GetTempPath()) ("nscd_rcport_sandbox_" + [Guid]::NewGuid().ToString('N'))
+[void][System.IO.Directory]::CreateDirectory($rcPortSandbox)
+try {
+    $env:LOCALAPPDATA = $rcPortSandbox
+    $env:APPDATA = $rcPortSandbox
 
-if ($portT -eq $portG -or $portG -eq $portH -or $portH -eq $portI) {
-    throw "RC ports must be unique per drive letter: T=$portT, G=$portG, H=$portH, I=$portI"
-}
-if ($portT -lt 5580 -or $portT -gt 5610) {
-    throw "RC port out of expected range: $portT"
-}
-Write-Output "  [PASS] Deterministic RC port mapping verified: T=$portT, G=$portG, H=$portH, I=$portI"
+    $portT = Get-VirtualDriveRcPort -DriveLetter 'T'
+    $portG = Get-VirtualDriveRcPort -DriveLetter 'G'
+    $portH = Get-VirtualDriveRcPort -DriveLetter 'H'
+    $portI = Get-VirtualDriveRcPort -DriveLetter 'I'
 
-# Verify Build-RcloneMountArguments with RcPort
-$argsWithRc = Build-RcloneMountArguments -RemoteName 'terabox' -DriveLetter 'T' -CacheDirectory $testCacheDirectory -RcPort $portT
-if ($argsWithRc[0] -ne 'mount' -or $argsWithRc[1] -ne 'terabox:' -or $argsWithRc[2] -ne 'T:\') {
-    throw 'Build-RcloneMountArguments corrupted leading positional mount arguments!'
+    if ($portT -eq $portG -or $portG -eq $portH -or $portH -eq $portI) {
+        throw "RC ports must be unique per drive letter: T=$portT, G=$portG, H=$portH, I=$portI"
+    }
+    if ($portT -lt 5580 -or $portT -gt 5610) {
+        throw "RC port out of expected range: $portT"
+    }
+    Write-Output "  [PASS] Deterministic RC port mapping verified: T=$portT, G=$portG, H=$portH, I=$portI"
+
+    # Verify Build-RcloneMountArguments with RcPort uses authenticated RC (never --rc-no-auth)
+    $argsWithRc = Build-RcloneMountArguments -RemoteName 'terabox' -DriveLetter 'T' -CacheDirectory $testCacheDirectory -RcPort $portT
+    if ($argsWithRc[0] -ne 'mount' -or $argsWithRc[1] -ne 'terabox:' -or $argsWithRc[2] -ne 'T:\') {
+        throw 'Build-RcloneMountArguments corrupted leading positional mount arguments!'
+    }
+    if ($argsWithRc -notcontains '--rc' -or $argsWithRc -notcontains '--rc-user' -or $argsWithRc -notcontains '--rc-pass' -or ($argsWithRc -contains '--rc-no-auth')) {
+        throw 'Build-RcloneMountArguments must pass authenticated --rc flags (--rc-user/--rc-pass) and never --rc-no-auth'
+    }
+    $expectedAddr = "127.0.0.1:$portT"
+    if ($argsWithRc -notcontains $expectedAddr) {
+        throw "Build-RcloneMountArguments missing expected RC address: $expectedAddr"
+    }
+    Write-Output '  [PASS] Mount argument builder correctly appends authenticated isolated RC configuration'
+} finally {
+    $env:LOCALAPPDATA = $origTelemetryLocalAppData
+    $env:APPDATA = $origTelemetryAppData
+    if (Test-Path -LiteralPath $rcPortSandbox) {
+        Remove-Item -LiteralPath $rcPortSandbox -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
-if ($argsWithRc -notcontains '--rc' -or $argsWithRc -notcontains '--rc-no-auth') {
-    throw 'Build-RcloneMountArguments missing --rc flags'
-}
-$expectedAddr = "127.0.0.1:$portT"
-if ($argsWithRc -notcontains $expectedAddr) {
-    throw "Build-RcloneMountArguments missing expected RC address: $expectedAddr"
-}
-Write-Output '  [PASS] Mount argument builder correctly appends isolated RC configuration'
 
 # ------------------------------------------------------------------------------
 # 5. Remote Directory Listing Bypass & Verification Logic

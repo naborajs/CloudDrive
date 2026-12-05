@@ -107,7 +107,7 @@ try {
     if ($mainSource -match 'AccountEmail -notin @\(' -or $mainSource -notmatch 'CLOUD DRIVES') {
         throw 'The main drive list must not hide saved accounts by matching hard-coded email examples.'
     }
-    if ($mainSource -notmatch 'Test-GoogleDriveBackendSession -AccountId \$account\.Id -Force' -or $mainSource -notmatch 'Test-TeraBoxBackendSession -AccountId \$account\.Id -Force') {
+    if ($mainSource -notmatch 'Test-GoogleDriveBackendSession -AccountId \$account\.Id -Force' -or $mainSource -notmatch 'Test-TeraBoxBackendSession -AccountId (?:\$account\.Id|\$tbAccId) -Force') {
         throw 'Account-scoped mount workers must validate each provider session independently.'
     }
     if ($mainSource -notmatch 'PendingManualMountAccountIds' -or $mainSource -notmatch 'Queued behind another mount') {

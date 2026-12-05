@@ -29,6 +29,8 @@ $testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("NSCloudDrive_Bridge_E2
 $mockPort = Get-FreeLoopbackPort
 $bridgePort = Get-FreeLoopbackPort
 $accountId = 'terabox_e2e_test'
+$secondBridgePort = Get-FreeLoopbackPort
+$secondAccountId = 'terabox_e2e_second'
 
 $mockRunspace = $null
 $mockPs = $null
@@ -67,6 +69,8 @@ try {
         NextFsId = [int64]1001
         Entries = [hashtable]::Synchronized($entriesTable)
         Uploads = [hashtable]::Synchronized(@{})
+        MainHits = 0
+        PrecreateQueries = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
         LastRequestError = $null
     })
 
@@ -138,13 +142,36 @@ try {
                 $qs = [System.Web.HttpUtility]::ParseQueryString($req.Url.Query)
 
                 if ($path -eq '/api/check/login') {
-                    Write-JsonResponse $resp 200 @{ errno = 0; username = 'e2e_mock_user'; uk = 123456; vip_type = 0 }
+                    $cookieHdr = [string]$req.Headers['Cookie']
+                    if ($cookieHdr -match 'mock_second_cookie') {
+                        Write-JsonResponse $resp 200 @{ errno = 0; username = 'e2e_second_user'; uk = 654321; vip_type = 1 }
+                    } else {
+                        Write-JsonResponse $resp 200 @{ errno = 0; username = 'e2e_mock_user'; uk = 123456; vip_type = 0 }
+                    }
                 } elseif ($path -eq '/api/quota') {
                     Write-JsonResponse $resp 200 @{ errno = 0; total = [int64]1099511627776; used = [int64]17 }
                 } elseif ($path -eq '/api/list') {
+                    $cookieHdr = [string]$req.Headers['Cookie']
                     $dir = [string]$qs['dir']
                     if ([string]::IsNullOrEmpty($dir)) { $dir = '/' }
-                    if ($dir -ne '/' -and (-not $Shared.Entries.ContainsKey($dir) -or $Shared.Entries[$dir].isdir -ne 1)) {
+                    if ($cookieHdr -match 'mock_second_cookie') {
+                        if ($dir -eq '/') {
+                            Write-JsonResponse $resp 200 @{
+                                errno = 0
+                                list = @(@{
+                                    fs_id = [int64]2000
+                                    path = '/second_only.txt'
+                                    server_filename = 'second_only.txt'
+                                    isdir = 0
+                                    size = [int64]12
+                                    server_mtime = [int64]1733000000
+                                    md5 = '11111111111111111111111111111111'
+                                })
+                            }
+                        } else {
+                            Write-JsonResponse $resp 200 @{ errno = -9; list = @() }
+                        }
+                    } elseif ($dir -ne '/' -and (-not $Shared.Entries.ContainsKey($dir) -or $Shared.Entries[$dir].isdir -ne 1)) {
                         Write-JsonResponse $resp 200 @{ errno = -9; list = @() }
                     } else {
                         $items = @()
@@ -209,12 +236,27 @@ try {
                             $resp.OutputStream.Write($allBytes, 0, $allBytes.Length)
                         }
                     }
+                } elseif ($path -eq '/main') {
+                    $Shared.MainHits = [int]$Shared.MainHits + 1
+                    $expectedHex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                    $html = "<html><script>window.__DATA__={""bdstoken"":""e2ebds9876543210fedcba9876543210"",""jsToken"":""function%20fn%28a%29%7Bwindow.jsToken%3Da%7D%28%22$expectedHex%22%29fn%28%22$expectedHex%22%29""};</script></html>"
+                    $htmlBytes = [System.Text.Encoding]::UTF8.GetBytes($html)
+                    $resp.StatusCode = 200
+                    $resp.ContentType = 'text/html; charset=utf-8'
+                    $resp.ContentLength64 = $htmlBytes.Length
+                    $resp.OutputStream.Write($htmlBytes, 0, $htmlBytes.Length)
                 } elseif ($path -eq '/api/precreate') {
+                    [void]$Shared.PrecreateQueries.Add($req.Url.Query)
                     $raw = [System.Text.Encoding]::UTF8.GetString((Read-RequestBytes $req))
                     $form = Parse-FormBody $raw
-                    $upId = [Guid]::NewGuid().ToString('N')
-                    $Shared.Uploads[$upId] = @{ path = $form['path']; chunks = @{} }
-                    Write-JsonResponse $resp 200 @{ errno = 0; return_type = 1; uploadid = $upId }
+                    $reqJsToken = [string]$qs['jsToken']
+                    if ($form['path'] -eq '/verify_blocked.txt' -or $reqJsToken -like 'function*') {
+                        Write-JsonResponse $resp 200 @{ errno = 4000023; errmsg = 'need verify' }
+                    } else {
+                        $upId = [Guid]::NewGuid().ToString('N')
+                        $Shared.Uploads[$upId] = @{ path = $form['path']; chunks = @{} }
+                        Write-JsonResponse $resp 200 @{ errno = 0; return_type = 1; uploadid = $upId }
+                    }
                 } elseif ($path -eq '/rest/2.0/pcs/file' -and $qs['method'] -eq 'locateupload') {
                     Write-JsonResponse $resp 200 @{ errno = 0; host = $Shared.BaseUrl; servers = @(@{ server = $Shared.BaseUrl }) }
                 } elseif ($path -eq '/rest/2.0/pcs/superfile2' -and $qs['method'] -eq 'upload') {
@@ -380,6 +422,13 @@ try {
             throw "rclone lsf missed readme.txt: $($lsOut -join ', ')"
         }
 
+        $aboutJsonText = (Invoke-TestRclone -Arguments @('about', 'terabox:', '--json')) -join "`n"
+        $aboutObj = $aboutJsonText | ConvertFrom-Json
+        if ([int64]$aboutObj.total -ne 1099511627776 -or [int64]$aboutObj.used -ne 17 -or [int64]$aboutObj.free -ne 1099511627759) {
+            throw "Unexpected rclone about quota output: $aboutJsonText"
+        }
+        Write-Output '  [PASS] rclone WebDAV about quota verified (exact Total/Used/Free)'
+
         $rangeOut = Invoke-TestRclone -Arguments @('cat', 'terabox:readme.txt', '--offset', '5', '--count', '4')
         if (($rangeOut -join '') -ne 'From') {
             throw "rclone range cat mismatch: expected 'From', got '$($rangeOut -join '')'"
@@ -431,6 +480,34 @@ try {
             if ($badStatus -ne 400) {
                 throw "Expected HTTP 400 for path traversal Destination, got $badStatus"
             }
+
+            # Verify /main web token extraction (bdstoken + web=1) and errno 4000023 -> HTTP 403 surface
+            if ([int]$shared.MainHits -lt 1) {
+                throw "Expected bridge upload to fetch /main tokens at least once, got MainHits=$($shared.MainHits)"
+            }
+            $preQueries = @($shared.PrecreateQueries.ToArray())
+            if (-not ($preQueries | Where-Object { $_ -match 'web=1' -and $_ -match 'bdstoken=e2ebds9876543210fedcba9876543210' })) {
+                throw "Expected /api/precreate query to include web=1 and bdstoken from /main, got: $($preQueries -join '; ')"
+            }
+            $beforeVerifyMainHits = [int]$shared.MainHits
+            $verifyPutReq = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Put, "http://127.0.0.1:$bridgePort/verify_blocked.txt")
+            $verifyPutReq.Headers.TryAddWithoutValidation('Authorization', 'Basic ' + [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("cpx:$($bridgeStatus.Password)"))) | Out-Null
+            $verifyPutReq.Content = [System.Net.Http.ByteArrayContent]::new([System.Text.Encoding]::UTF8.GetBytes('blocked-verify-test'))
+            $verifyPutResp = $httpClient.SendAsync($verifyPutReq).GetAwaiter().GetResult()
+            $verifyStatus = [int]$verifyPutResp.StatusCode
+            $verifyPutResp.Dispose()
+            $verifyPutReq.Dispose()
+            if ($verifyStatus -ne 403) {
+                throw "Expected HTTP 403 when TeraBox /api/precreate returns errno 4000023, got $verifyStatus"
+            }
+            if ([int]$shared.MainHits -le $beforeVerifyMainHits) {
+                throw "Expected bridge to force-refresh /main before failing errno 4000023 (before=$beforeVerifyMainHits, after=$($shared.MainHits))"
+            }
+            $verifyBridgeStatus = Get-TeraBoxBridgeStatus -AccountId $accountId -Port $bridgePort -BridgePassword $bridgeStatus.Password
+            if ([string]$verifyBridgeStatus.LastError -notmatch '4000023') {
+                throw "Expected bridge LastError to record errno 4000023 verification failure, got '$($verifyBridgeStatus.LastError)'"
+            }
+            Write-Output '  [PASS] Bridge /main token refresh (bdstoken + web=1) and errno 4000023 HTTP 403 handling verified'
         } finally {
             $httpClient.Dispose()
         }
@@ -444,19 +521,90 @@ try {
         }
     }
 
-    # Stop bridge cleanly and verify shutdown
+    # Multi-tenant verification: register a second TeraBox account inside the SAME bridge process
+    $secondSession = @{
+        Secret = 'ndus=mock_second_cookie'
+        BaseUrl = "http://127.0.0.1:$mockPort"
+        UserAgent = 'NSCloudDrive-E2E-Second/1.0'
+        JsToken = 'e2e_jstoken_2'
+    }
+    $secondBridgeStatus = Start-TeraBoxBridge -SessionOverride $secondSession -AccountId $secondAccountId -Port $secondBridgePort -WaitTimeoutSec 15
+    if (-not $secondBridgeStatus.Success) {
+        throw 'Start-TeraBoxBridge failed for second multi-tenant account.'
+    }
+    if ($secondBridgeStatus.ProcessId -ne $bridgeStatus.ProcessId) {
+        throw "Expected single shared multi-tenant bridge process PID $($bridgeStatus.ProcessId), got $($secondBridgeStatus.ProcessId)."
+    }
+    if ($secondBridgeStatus.Password -eq $bridgeStatus.Password) {
+        throw 'Multi-tenant accounts must not share bridge passwords.'
+    }
+
+    $daemonHealth = Get-TeraBoxBridgeDaemonHealthInfo -TimeoutSec 2
+    if (-not $daemonHealth -or $daemonHealth.mode -ne 'multi-tenant' -or [int]$daemonHealth.tenantCount -ne 2) {
+        throw "Unexpected multi-tenant daemon health snapshot: $($daemonHealth | ConvertTo-Json -Compress)"
+    }
+
+    $secondStatus = Get-TeraBoxBridgeStatus -AccountId $secondAccountId -Port $secondBridgePort -BridgePassword $secondBridgeStatus.Password
+    if (-not $secondStatus.Success -or $secondStatus.User -ne 'e2e_second_user' -or -not $secondStatus.IsPremium) {
+        throw "Unexpected second tenant status: $($secondStatus | ConvertTo-Json -Compress)"
+    }
+
+    # Verify cross-account Basic Auth rejection (account 1 password cannot access account 2)
+    if (Test-TeraBoxBridgeHealth -Port $secondBridgePort -BridgePassword $bridgeStatus.Password -TimeoutSec 1) {
+        throw 'Cross-account password must be rejected by second tenant listener.'
+    }
+
+    # Verify rclone sees isolated namespace on second tenant while first tenant stays live
+    $secondEnv = Get-TeraBoxBridgeRcloneEnvironment -BridgePassword $secondBridgeStatus.Password -Port $secondBridgePort -RcloneBinary $rcloneBinary -RemoteName 'terabox2'
+    $savedSecondEnv = @{}
+    foreach ($k in $secondEnv.Keys) {
+        $savedSecondEnv[$k] = [System.Environment]::GetEnvironmentVariable($k, 'Process')
+        [System.Environment]::SetEnvironmentVariable($k, $secondEnv[$k], 'Process')
+    }
+    try {
+        $lsSecond = Invoke-TestRclone -Arguments @('lsf', 'terabox2:')
+        if ($lsSecond -notcontains 'second_only.txt' -or $lsSecond -contains 'readme.txt') {
+            throw "Second tenant rclone listing leaked or missed expected entries: $($lsSecond -join ', ')"
+        }
+    } finally {
+        foreach ($k in $savedSecondEnv.Keys) {
+            [System.Environment]::SetEnvironmentVariable($k, $savedSecondEnv[$k], 'Process')
+        }
+    }
+    Write-Output "  [PASS] Multi-tenant single-process isolation verified (2 tenants on PID $($bridgeStatus.ProcessId))"
+
+    # Stop first tenant cleanly and verify second tenant stays healthy in the SAME process
     [void](Stop-TeraBoxBridge -AccountId $accountId -Port $bridgePort -BridgePassword $bridgeStatus.Password)
     Start-Sleep -Milliseconds 300
     if (Test-TeraBoxBridgeHealth -Port $bridgePort -BridgePassword $bridgeStatus.Password -TimeoutSec 1) {
-        throw 'Bridge remained healthy after Stop-TeraBoxBridge.'
+        throw 'First tenant remained healthy after Stop-TeraBoxBridge.'
     }
-    Write-Output '  [PASS] Clean bridge shutdown verified'
+    if (-not (Test-TeraBoxBridgeHealth -Port $secondBridgePort -BridgePassword $secondBridgeStatus.Password -TimeoutSec 2)) {
+        throw 'Second tenant stopped unexpectedly when stopping first tenant.'
+    }
+    $daemonAfterFirstStop = Get-TeraBoxBridgeDaemonHealthInfo -TimeoutSec 2
+    if (-not $daemonAfterFirstStop -or [int]$daemonAfterFirstStop.tenantCount -ne 1) {
+        throw "Expected tenantCount=1 after stopping first tenant, got: $($daemonAfterFirstStop | ConvertTo-Json -Compress)"
+    }
+
+    # Stop last tenant and verify shared daemon process exits cleanly
+    [void](Stop-TeraBoxBridge -AccountId $secondAccountId -Port $secondBridgePort -BridgePassword $secondBridgeStatus.Password)
+    Start-Sleep -Milliseconds 400
+    if (Test-TeraBoxBridgeHealth -Port $secondBridgePort -BridgePassword $secondBridgeStatus.Password -TimeoutSec 1) {
+        throw 'Second tenant remained healthy after Stop-TeraBoxBridge.'
+    }
+    $stillRunningDaemon = Get-Process -Id ([int]$bridgeStatus.ProcessId) -ErrorAction SilentlyContinue
+    if ($stillRunningDaemon) {
+        throw "Multi-tenant daemon PID $($bridgeStatus.ProcessId) remained running after last tenant stopped."
+    }
+    Write-Output '  [PASS] Per-tenant shutdown and last-tenant daemon auto-exit verified'
 
     if ($shared.LastRequestError) {
         throw "Mock server reported unexpected error: $($shared.LastRequestError)"
     }
 } finally {
     try { Stop-TeraBoxBridge -AccountId $accountId -Port $bridgePort | Out-Null } catch { }
+    try { Stop-TeraBoxBridge -AccountId $secondAccountId -Port $secondBridgePort | Out-Null } catch { }
     $mockStopEvent.Set()
     try { if ($mockListener) { $mockListener.Stop(); $mockListener.Close() } } catch { }
     try { if ($mockPs) { $mockPs.Dispose() } } catch { }

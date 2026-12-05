@@ -11,6 +11,58 @@ $script:RunningBridgeProcess = $null
 # single $script:RunningBridgeProcess handle is kept for backward compatibility.
 $script:RunningBridgeProcesses = @{}
 
+if (-not (Get-Command 'Format-SafeProcessArgument' -CommandType Function -ErrorAction SilentlyContinue)) {
+    function Format-SafeProcessArgument([string]$Argument) {
+        if ([string]::IsNullOrEmpty($Argument)) { return '""' }
+        if ($Argument -notmatch '[\s"\\]') { return $Argument }
+        $escaped = [regex]::Replace($Argument, '(\\+)(")', '$1$1\"')
+        $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+        $escaped = $escaped -replace '"', '\"'
+        return "`"$escaped`""
+    }
+}
+
+function Set-TeraBoxBridgeKeyFileAcl {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    $linuxVar = Get-Variable -Name 'IsLinux' -ValueOnly -ErrorAction SilentlyContinue
+    $onLinux = if ($null -ne $linuxVar) { [bool]$linuxVar } elseif ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix) { $true } else { $false }
+    if ($onLinux) {
+        try { & chmod 600 $Path 2>$null } catch { }
+        return
+    }
+
+    try {
+        $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $systemSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+        $fs = [System.Security.AccessControl.FileSecurity]::new()
+        $fs.SetAccessRuleProtection($true, $false)
+        foreach ($sid in @($userSid, $systemSid)) {
+            $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+                $sid,
+                [System.Security.AccessControl.FileSystemRights]::FullControl,
+                [System.Security.AccessControl.AccessControlType]::Allow
+            )
+            [void]$fs.AddAccessRule($rule)
+        }
+        try {
+            [System.IO.File]::SetAccessControl($Path, $fs)
+        } catch {
+            Set-Acl -LiteralPath $Path -AclObject $fs -ErrorAction Stop
+        }
+    } catch {
+        try {
+            $icaclsPath = Join-Path $env:SystemRoot 'System32\icacls.exe'
+            if (Test-Path -LiteralPath $icaclsPath -PathType Leaf) {
+                $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+                $systemSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+                & $icaclsPath $Path '/inheritance:r' '/grant:r' "*$($userSid.Value):(F)" "*$($systemSid.Value):(F)" 2>&1 | Out-Null
+            }
+        } catch { }
+    }
+}
+
 function Get-TeraBoxBridgePort([string]$AccountId = '') {
     if ([string]::IsNullOrWhiteSpace($AccountId) -or $AccountId -eq 'terabox') { return $script:DefaultBridgePort }
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -26,12 +78,22 @@ function Resolve-BuiltInTeraBoxBridgeBinary {
     [CmdletBinding()]
     param()
 
+    $sourceCs = Join-Path $PSScriptRoot '..\bridge\TeraBoxWebDavBridge.cs'
     $rootCandidate = Join-Path $PSScriptRoot '..\..\NSCloudDrive.TeraBoxBridge.exe'
     if (Test-Path -LiteralPath $rootCandidate -PathType Leaf) {
-        return ([System.IO.Path]::GetFullPath($rootCandidate))
+        $useRoot = $true
+        if (Test-Path -LiteralPath $sourceCs -PathType Leaf) {
+            $csItem = Get-Item -LiteralPath $sourceCs
+            $rootItem = Get-Item -LiteralPath $rootCandidate
+            if ($csItem.LastWriteTimeUtc -gt $rootItem.LastWriteTimeUtc) {
+                $useRoot = $false
+            }
+        }
+        if ($useRoot) {
+            return ([System.IO.Path]::GetFullPath($rootCandidate))
+        }
     }
 
-    $sourceCs = Join-Path $PSScriptRoot '..\bridge\TeraBoxWebDavBridge.cs'
     if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
         $localBridge = Join-Path $env:LOCALAPPDATA 'NSCloudDrive\tools\bridge\NSCloudDrive.TeraBoxBridge.exe'
         $needsBuild = -not (Test-Path -LiteralPath $localBridge -PathType Leaf)
@@ -120,7 +182,8 @@ function Resolve-BuiltInTeraBoxBridgeBinary {
 function Find-CpxBinary {
     [CmdletBinding()]
     param(
-        [string]$CustomPath = ''
+        [string]$CustomPath = '',
+        [switch]$PreferExternal
     )
 
     # 0. Explicit override (parameter first, then environment variable)
@@ -138,18 +201,20 @@ function Find-CpxBinary {
         return $null
     }
 
-    # 1. Pinned local app tools directory (external cpx.exe if explicitly installed)
+    # 1. Prefer built-in multi-tenant NS Cloud Drive TeraBox WebDAV bridge (compiled or auto-compiled via .NET 4.8)
+    if (-not $PreferExternal) {
+        $builtInBridge = Resolve-BuiltInTeraBoxBridgeBinary
+        if ($builtInBridge) {
+            return $builtInBridge
+        }
+    }
+
+    # 2. Pinned local app tools directory (external cpx.exe if explicitly installed)
     if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
         $localTool = Join-Path $env:LOCALAPPDATA 'NSCloudDrive\tools\cpx\cpx.exe'
         if (Test-Path -LiteralPath $localTool -PathType Leaf) {
             return $localTool
         }
-    }
-
-    # 2. Built-in NS Cloud Drive TeraBox WebDAV bridge (compiled or auto-compiled via .NET 4.8)
-    $builtInBridge = Resolve-BuiltInTeraBoxBridgeBinary
-    if ($builtInBridge) {
-        return $builtInBridge
     }
 
     # 3. Extracted downloads package
@@ -170,7 +235,208 @@ function Find-CpxBinary {
         return $cmd.Source
     }
 
+    # 6. Fallback to built-in bridge if -PreferExternal was requested but no external cpx.exe exists
+    if ($PreferExternal) {
+        $builtInBridge = Resolve-BuiltInTeraBoxBridgeBinary
+        if ($builtInBridge) {
+            return $builtInBridge
+        }
+    }
+
     return $null
+}
+
+function Test-IsBuiltInTeraBoxBridgeBinary {
+    [CmdletBinding()]
+    param(
+        [string]$BinaryPath = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($BinaryPath)) { return $false }
+    return ([System.IO.Path]::GetFileName($BinaryPath) -ieq 'NSCloudDrive.TeraBoxBridge.exe')
+}
+
+function Get-TeraBoxBridgeRootDirectory {
+    [CmdletBinding()]
+    param()
+
+    $baseDir = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Join-Path $env:LOCALAPPDATA 'NSCloudDrive\terabox-bridge'
+    } else {
+        Join-Path ([System.IO.Path]::GetTempPath()) 'NSCloudDrive\terabox-bridge'
+    }
+    if (-not (Test-Path -LiteralPath $baseDir)) {
+        [void](New-Item -ItemType Directory -Path $baseDir -Force)
+    }
+    return $baseDir
+}
+
+function Get-TeraBoxBridgeDaemonDirectory {
+    [CmdletBinding()]
+    param()
+
+    $daemonDir = Join-Path (Get-TeraBoxBridgeRootDirectory) '_daemon'
+    if (-not (Test-Path -LiteralPath $daemonDir)) {
+        [void](New-Item -ItemType Directory -Path $daemonDir -Force)
+    }
+    return $daemonDir
+}
+
+function Get-TeraBoxBridgeDaemonControlSecret {
+    [CmdletBinding()]
+    param(
+        [string]$DaemonDirectory = $null
+    )
+
+    try {
+        $dir = if ($DaemonDirectory) { $DaemonDirectory } else { Get-TeraBoxBridgeDaemonDirectory }
+        $keyFile = Join-Path $dir 'daemon.key'
+        if (Test-Path -LiteralPath $keyFile -PathType Leaf) {
+            $encBytes = [System.IO.File]::ReadAllBytes($keyFile)
+            $decBytes = [System.Security.Cryptography.ProtectedData]::Unprotect(
+                $encBytes,
+                $script:BridgeEntropy,
+                [System.Security.Cryptography.DataProtectionScope]::CurrentUser
+            )
+            return [System.Text.Encoding]::UTF8.GetString($decBytes)
+        }
+    } catch { }
+    return $null
+}
+
+function Set-TeraBoxBridgeDaemonControlSecret {
+    [CmdletBinding()]
+    param(
+        [string]$DaemonDirectory = $null
+    )
+
+    $dir = if ($DaemonDirectory) { $DaemonDirectory } else { Get-TeraBoxBridgeDaemonDirectory }
+    if (-not (Test-Path -LiteralPath $dir)) {
+        [void](New-Item -ItemType Directory -Path $dir -Force)
+    }
+
+    $daemonKeyPath = Join-Path $dir 'daemon.key'
+    $existing = Get-TeraBoxBridgeDaemonControlSecret -DaemonDirectory $dir
+    if (-not [string]::IsNullOrWhiteSpace($existing)) {
+        Set-TeraBoxBridgeKeyFileAcl -Path $daemonKeyPath
+        return $existing
+    }
+
+    $tokenBytes = [byte[]]::new(24)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($tokenBytes) } finally { $rng.Dispose() }
+    $secret = 'cpxd_' + [Convert]::ToBase64String($tokenBytes).Replace('+', '').Replace('/', '').Replace('=', '')
+
+    $secretBytes = [System.Text.Encoding]::UTF8.GetBytes($secret)
+    $encSecret = [System.Security.Cryptography.ProtectedData]::Protect(
+        $secretBytes,
+        $script:BridgeEntropy,
+        [System.Security.Cryptography.DataProtectionScope]::CurrentUser
+    )
+    [System.IO.File]::WriteAllBytes($daemonKeyPath, $encSecret)
+    Set-TeraBoxBridgeKeyFileAcl -Path $daemonKeyPath
+    return $secret
+}
+
+function Get-TeraBoxBridgeDaemonPort {
+    [CmdletBinding()]
+    param(
+        [string]$DaemonDirectory = $null
+    )
+
+    try {
+        $dir = if ($DaemonDirectory) { $DaemonDirectory } else { Get-TeraBoxBridgeDaemonDirectory }
+        $portFile = Join-Path $dir 'daemon.port'
+        if (Test-Path -LiteralPath $portFile -PathType Leaf) {
+            $raw = ([System.IO.File]::ReadAllText($portFile)).Trim()
+            $parsed = 0
+            if ([int]::TryParse($raw, [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 65535) {
+                return $parsed
+            }
+        }
+    } catch { }
+    return 0
+}
+
+function Select-TeraBoxBridgeControlPort {
+    [CmdletBinding()]
+    param(
+        [string]$DaemonDirectory = $null
+    )
+
+    $dir = if ($DaemonDirectory) { $DaemonDirectory } else { Get-TeraBoxBridgeDaemonDirectory }
+    $normDir = [System.IO.Path]::GetFullPath($dir).TrimEnd('\').ToLowerInvariant()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($normDir)) } finally { $sha.Dispose() }
+    $val = [BitConverter]::ToUInt32($digest, 0)
+    $preferredPort = 40000 + [int]($val % 9000)
+
+    try {
+        $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $preferredPort)
+        $probe.Start()
+        $probe.Stop()
+        return $preferredPort
+    } catch { }
+
+    $ephemeral = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $ephemeral.Start()
+    try {
+        return ([System.Net.IPEndPoint]$ephemeral.LocalEndpoint).Port
+    } finally {
+        $ephemeral.Stop()
+    }
+}
+
+function Invoke-TeraBoxBridgeDaemonRequest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][int]$ControlPort,
+        [Parameter(Mandatory = $true)][string]$ControlSecret,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string]$Method = 'GET',
+        [hashtable]$Body = $null,
+        [int]$TimeoutSec = 5
+    )
+
+    $headers = @{}
+    $auth = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("cpx:$ControlSecret"))
+    $headers['Authorization'] = "Basic $auth"
+    $uri = "http://127.0.0.1:$ControlPort$Path"
+    if ($null -ne $Body) {
+        $jsonBody = ConvertTo-Json -InputObject $Body -Depth 5 -Compress
+        return (Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $jsonBody -TimeoutSec $TimeoutSec -ErrorAction Stop)
+    }
+    return (Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -TimeoutSec $TimeoutSec -ErrorAction Stop)
+}
+
+function Get-TeraBoxBridgeDaemonHealthInfo {
+    [CmdletBinding()]
+    param(
+        [string]$DaemonDirectory = $null,
+        [int]$TimeoutSec = 2
+    )
+
+    try {
+        $dir = if ($DaemonDirectory) { $DaemonDirectory } else { Get-TeraBoxBridgeDaemonDirectory }
+        $ctrlPort = Get-TeraBoxBridgeDaemonPort -DaemonDirectory $dir
+        $ctrlSecret = Get-TeraBoxBridgeDaemonControlSecret -DaemonDirectory $dir
+        if ($ctrlPort -le 0 -or [string]::IsNullOrWhiteSpace($ctrlSecret)) {
+            return $null
+        }
+        $resp = Invoke-TeraBoxBridgeDaemonRequest -ControlPort $ctrlPort -ControlSecret $ctrlSecret -Path '/.cloudplayx/daemon/health' -Method 'GET' -TimeoutSec $TimeoutSec
+        if ($resp -and $resp.PSObject.Properties['ok'] -and [bool]$resp.ok) {
+            return $resp
+        }
+    } catch { }
+    return $null
+}
+
+function Get-TeraBoxBridgeDaemonMutexName([string]$DaemonDirectory) {
+    $norm = [System.IO.Path]::GetFullPath($DaemonDirectory).TrimEnd('\').ToLowerInvariant()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($norm)) } finally { $sha.Dispose() }
+    $hex = ([BitConverter]::ToString($digest)).Replace('-', '').Substring(0, 16)
+    return "Local\NSCloudDrive_TBBridgeDaemon_$hex"
 }
 
 function Get-TeraBoxBridgeHomeDirectory {
@@ -254,6 +520,7 @@ function Set-TeraBoxBridgeSecrets {
     )
     $keyFile = Join-Path $dir 'terabox.bridge.key'
     [System.IO.File]::WriteAllBytes($keyFile, $encSecret)
+    Set-TeraBoxBridgeKeyFileAcl -Path $keyFile
 
     # Format web-session payload conforming to CloudPlayX TeraBoxWebSession record
     $baseUrl = if ($Session.ContainsKey('BaseUrl') -and $Session.BaseUrl) { [string]$Session.BaseUrl } else { 'https://www.terabox.com' }
@@ -278,6 +545,7 @@ function Set-TeraBoxBridgeSecrets {
     )
     $sessionFile = Join-Path $dir 'terabox.websession.key'
     [System.IO.File]::WriteAllBytes($sessionFile, $encWs)
+    Set-TeraBoxBridgeKeyFileAcl -Path $sessionFile
 
     return $secret
 }
@@ -435,13 +703,20 @@ function Start-TeraBoxBridge {
         if ($script:RunningBridgeProcesses.ContainsKey($AccountId) -and $script:RunningBridgeProcesses[$AccountId] -and (-not $script:RunningBridgeProcesses[$AccountId].HasExited)) {
             $runningHandle = $script:RunningBridgeProcesses[$AccountId]
         }
+        $existingPid = if ($runningHandle) { $runningHandle.Id } else { $null }
+        if ($null -eq $existingPid -and (Test-IsBuiltInTeraBoxBridgeBinary -BinaryPath $cpx)) {
+            $daemonInfo = Get-TeraBoxBridgeDaemonHealthInfo -TimeoutSec 1
+            if ($daemonInfo -and $daemonInfo.PSObject.Properties['pid'] -and $daemonInfo.pid) {
+                $existingPid = [int]$daemonInfo.pid
+            }
+        }
         return [ordered]@{
             Success = $true
             Port = $Port
             Url = "http://127.0.0.1:$Port/"
             User = 'cpx'
             Password = $existingPw
-            ProcessId = if ($runningHandle) { $runningHandle.Id } else { $null }
+            ProcessId = $existingPid
         }
     }
 
@@ -453,15 +728,135 @@ function Start-TeraBoxBridge {
         # StrictMode property access on 'Success' threw
         # PropertyNotFoundException instead of returning the status dictionary.
         [void](Stop-TeraBoxBridge -Port $Port -AccountId $AccountId -BridgePassword $existingPw)
-        Start-Sleep -Milliseconds 250
+        Start-Sleep -Milliseconds 150
     } catch { }
 
     $secret = Set-TeraBoxBridgeSecrets -Session $session -HomeDirectory $homeDir
 
-    # Start cpx.exe background bridge process
+    if (Test-IsBuiltInTeraBoxBridgeBinary -BinaryPath $cpx) {
+        $daemonDir = Get-TeraBoxBridgeDaemonDirectory
+        $mutexName = Get-TeraBoxBridgeDaemonMutexName $daemonDir
+        $mutex = [System.Threading.Mutex]::new($false, $mutexName)
+        $acquired = $false
+        try {
+            try {
+                $acquired = $mutex.WaitOne([TimeSpan]::FromSeconds(15))
+            } catch [System.Threading.AbandonedMutexException] {
+                $acquired = $true
+            }
+            if (-not $acquired) {
+                throw 'Timed out waiting for TeraBox bridge daemon startup lock.'
+            }
+
+            $daemonPid = $null
+            $daemonProc = $null
+            $healthInfo = Get-TeraBoxBridgeDaemonHealthInfo -DaemonDirectory $daemonDir -TimeoutSec 2
+            if ($healthInfo) {
+                $ctrlPort = Get-TeraBoxBridgeDaemonPort -DaemonDirectory $daemonDir
+                $ctrlSecret = Get-TeraBoxBridgeDaemonControlSecret -DaemonDirectory $daemonDir
+                $upsertResp = Invoke-TeraBoxBridgeDaemonRequest -ControlPort $ctrlPort -ControlSecret $ctrlSecret -Path '/.cloudplayx/daemon/tenants/upsert' -Method 'POST' -Body @{
+                    accountId = $AccountId
+                    port = $Port
+                    homeDir = $homeDir
+                } -TimeoutSec 5
+                if (-not $upsertResp -or -not $upsertResp.PSObject.Properties['ok'] -or -not [bool]$upsertResp.ok) {
+                    throw "Failed to register TeraBox tenant '$AccountId' with shared bridge daemon."
+                }
+                if ($healthInfo.PSObject.Properties['pid'] -and $healthInfo.pid) {
+                    $daemonPid = [int]$healthInfo.pid
+                    try { $daemonProc = Get-Process -Id $daemonPid -ErrorAction SilentlyContinue } catch { }
+                }
+            } else {
+                # Clean up any hung multi-tenant daemon bound to this same control home
+                $expectedDaemonHome = [System.IO.Path]::GetFullPath($daemonDir).TrimEnd('\')
+                try {
+                    $staleDaemons = Get-CimInstance Win32_Process -Filter "Name = 'NSCloudDrive.TeraBoxBridge.exe'" -ErrorAction SilentlyContinue
+                    foreach ($sd in $staleDaemons) {
+                        if (-not $sd.CommandLine -or -not $sd.CommandLine.Contains('--multi-tenant')) { continue }
+                        $ctrlMatch = [regex]::Match($sd.CommandLine, '--control-home\s+"([^"]+)"|--control-home\s+([^\s"]+)')
+                        $sdHome = if ($ctrlMatch.Success) {
+                            $v = if ($ctrlMatch.Groups[1].Success -and $ctrlMatch.Groups[1].Value) { $ctrlMatch.Groups[1].Value } else { $ctrlMatch.Groups[2].Value }
+                            try { [System.IO.Path]::GetFullPath($v).TrimEnd('\') } catch { '' }
+                        } else { '' }
+                        if ([string]::Equals($sdHome, $expectedDaemonHome, [System.StringComparison]::OrdinalIgnoreCase)) {
+                            try { Stop-Process -Id $sd.ProcessId -Force -ErrorAction SilentlyContinue } catch { }
+                        }
+                    }
+                } catch { }
+
+                [void](Set-TeraBoxBridgeDaemonControlSecret -DaemonDirectory $daemonDir)
+                $ctrlPort = Select-TeraBoxBridgeControlPort -DaemonDirectory $daemonDir
+                [System.IO.File]::WriteAllText((Join-Path $daemonDir 'daemon.port'), [string]$ctrlPort, [System.Text.Encoding]::ASCII)
+
+                $psi = [System.Diagnostics.ProcessStartInfo]::new()
+                $psi.FileName = $cpx
+                $bridgeArgs = @(
+                    'terabox-bridge',
+                    '--multi-tenant',
+                    '--control-port', [string]$ctrlPort,
+                    '--control-home', $daemonDir,
+                    '--initial-port', [string]$Port,
+                    '--initial-home', $homeDir,
+                    '--initial-account', $AccountId
+                )
+                $psi.Arguments = ($bridgeArgs | ForEach-Object { Format-SafeProcessArgument $_ }) -join ' '
+                $psi.UseShellExecute = $false
+                $psi.CreateNoWindow = $true
+                $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+
+                $daemonProc = [System.Diagnostics.Process]::Start($psi)
+                $daemonPid = $daemonProc.Id
+            }
+
+            if ($daemonProc) {
+                $script:RunningBridgeProcess = $daemonProc
+                $script:RunningBridgeProcesses[$AccountId] = $daemonProc
+            }
+
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $ready = $false
+            while ($sw.Elapsed.TotalSeconds -lt $WaitTimeoutSec) {
+                if ($daemonProc -and $daemonProc.HasExited) {
+                    throw "TeraBox WebDAV bridge process exited prematurely with code $($daemonProc.ExitCode)."
+                }
+                if (Test-TeraBoxBridgeHealth -Port $Port -BridgePassword $secret -TimeoutSec 1) {
+                    $ready = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 150
+            }
+
+            if (-not $ready) {
+                if ($daemonProc -and -not $daemonProc.HasExited) {
+                    $postInfo = Get-TeraBoxBridgeDaemonHealthInfo -DaemonDirectory $daemonDir -TimeoutSec 1
+                    if (-not $postInfo -or ($postInfo.PSObject.Properties['tenantCount'] -and [int]$postInfo.tenantCount -eq 0)) {
+                        try { $daemonProc.Kill() } catch { }
+                    }
+                }
+                throw "Timed out waiting for TeraBox WebDAV bridge to become ready on port $Port."
+            }
+
+            return [ordered]@{
+                Success = $true
+                Port = $Port
+                Url = "http://127.0.0.1:$Port/"
+                User = 'cpx'
+                Password = $secret
+                ProcessId = $daemonPid
+            }
+        } finally {
+            if ($acquired) {
+                try { $mutex.ReleaseMutex() } catch { }
+            }
+            $mutex.Dispose()
+        }
+    }
+
+    # Fallback: single-tenant external cpx.exe background bridge process
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $cpx
-    $psi.Arguments = "terabox-bridge --port $Port --home `"$homeDir`""
+    $fallbackArgs = @('terabox-bridge', '--port', [string]$Port, '--home', $homeDir)
+    $psi.Arguments = ($fallbackArgs | ForEach-Object { Format-SafeProcessArgument $_ }) -join ' '
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
@@ -515,22 +910,75 @@ function Stop-TeraBoxBridge {
     # service bound to the same port.
     try {
         if ($BridgePassword) {
-        $headers = @{}
-        $auth = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("cpx:$BridgePassword"))
-        $headers['Authorization'] = "Basic $auth"
-        [void](Invoke-WebRequest -Uri "http://127.0.0.1:$Port/.cloudplayx/shutdown" -Method Post -Headers $headers -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue)
+            $headers = @{}
+            $auth = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("cpx:$BridgePassword"))
+            $headers['Authorization'] = "Basic $auth"
+            [void](Invoke-WebRequest -Uri "http://127.0.0.1:$Port/.cloudplayx/shutdown" -Method Post -Headers $headers -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue)
         }
     } catch { }
 
-    # Terminate only a bridge whose --home argument resolves exactly to this
-    # account's isolated home directory. The legacy home is a prefix of every
-    # per-account home, so a substring match would also terminate unrelated
-    # account bridges; match the quoted argument value itself instead.
+    $daemonDir = Get-TeraBoxBridgeDaemonDirectory
+    $daemonInfo = Get-TeraBoxBridgeDaemonHealthInfo -DaemonDirectory $daemonDir -TimeoutSec 1
+    if ($daemonInfo) {
+        # Ensure this specific tenant is removed from the multi-tenant daemon
+        # without terminating unrelated active account tenants.
+        try {
+            $ctrlPort = Get-TeraBoxBridgeDaemonPort -DaemonDirectory $daemonDir
+            $ctrlSecret = Get-TeraBoxBridgeDaemonControlSecret -DaemonDirectory $daemonDir
+            if ($ctrlPort -gt 0 -and $ctrlSecret) {
+                $remResp = Invoke-TeraBoxBridgeDaemonRequest -ControlPort $ctrlPort -ControlSecret $ctrlSecret -Path '/.cloudplayx/daemon/tenants/remove' -Method 'POST' -Body @{
+                    port = $Port
+                    accountId = $AccountId
+                } -TimeoutSec 2
+                if ($remResp -and $remResp.PSObject.Properties['remainingTenants'] -and [int]$remResp.remainingTenants -eq 0) {
+                    $daemonPid = if ($daemonInfo.PSObject.Properties['pid'] -and $daemonInfo.pid) { [int]$daemonInfo.pid } else { 0 }
+                    if ($daemonPid -gt 0) {
+                        $swExit = [System.Diagnostics.Stopwatch]::StartNew()
+                        while ($swExit.Elapsed.TotalMilliseconds -lt 1000) {
+                            $stillUp = Get-Process -Id $daemonPid -ErrorAction SilentlyContinue
+                            if (-not $stillUp) { break }
+                            Start-Sleep -Milliseconds 50
+                        }
+                    }
+                }
+            }
+        } catch { }
+    }
+
+    # Terminate only a single-tenant bridge whose --home argument resolves exactly
+    # to this account's isolated home directory. Multi-tenant daemons are only
+    # force-terminated when they have zero remaining tenants and fail to exit.
     try {
         $expectedHome = [System.IO.Path]::GetFullPath($homeDir).TrimEnd('\')
+        $expectedDaemonHome = [System.IO.Path]::GetFullPath($daemonDir).TrimEnd('\')
         $procs = Get-CimInstance Win32_Process -Filter "Name = 'cpx.exe' OR Name = 'NSCloudDrive.TeraBoxBridge.exe'" -ErrorAction SilentlyContinue
         foreach ($p in $procs) {
             if (-not $p.CommandLine -or -not $p.CommandLine.Contains('terabox-bridge')) { continue }
+            if ($p.CommandLine.Contains('--multi-tenant')) {
+                $ctrlMatch = [regex]::Match($p.CommandLine, '--control-home\s+"([^"]+)"|--control-home\s+([^\s"]+)')
+                $procCtrlHome = if ($ctrlMatch.Success) {
+                    $value = if ($ctrlMatch.Groups[1].Success -and $ctrlMatch.Groups[1].Value) { $ctrlMatch.Groups[1].Value } else { $ctrlMatch.Groups[2].Value }
+                    try { [System.IO.Path]::GetFullPath($value).TrimEnd('\') } catch { '' }
+                } else { '' }
+                if (-not [string]::Equals($procCtrlHome, $expectedDaemonHome, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                $liveInfo = Get-TeraBoxBridgeDaemonHealthInfo -DaemonDirectory $daemonDir -TimeoutSec 1
+                if ($liveInfo -and $liveInfo.PSObject.Properties['tenantCount'] -and [int]$liveInfo.tenantCount -gt 0) {
+                    # Keep shared multi-tenant daemon alive while other accounts remain mounted
+                    continue
+                }
+                # Wait briefly for graceful self-exit when 0 tenants remain before force-stopping
+                $waited = 0
+                while ($waited -lt 500) {
+                    if (-not (Get-Process -Id ([int]$p.ProcessId) -ErrorAction SilentlyContinue)) { break }
+                    Start-Sleep -Milliseconds 50
+                    $waited += 50
+                }
+                if (Get-Process -Id ([int]$p.ProcessId) -ErrorAction SilentlyContinue) {
+                    try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch { }
+                }
+                continue
+            }
+
             $homeArgMatch = [regex]::Match($p.CommandLine, '--home\s+"([^"]+)"|--home\s+([^\s"]+)')
             $procHome = if ($homeArgMatch.Success) {
                 $value = if ($homeArgMatch.Groups[1].Success -and $homeArgMatch.Groups[1].Value) { $homeArgMatch.Groups[1].Value } else { $homeArgMatch.Groups[2].Value }
@@ -545,6 +993,13 @@ function Stop-TeraBoxBridge {
             if ($script:RunningBridgeProcess -and $script:RunningBridgeProcess.Id -eq [int]$p.ProcessId) { $script:RunningBridgeProcess = $null }
         }
     } catch { }
+
+    if ($script:RunningBridgeProcesses.ContainsKey($AccountId)) {
+        $script:RunningBridgeProcesses.Remove($AccountId)
+    }
+    if ($script:RunningBridgeProcesses.Count -eq 0) {
+        $script:RunningBridgeProcess = $null
+    }
 
     return $true
 }

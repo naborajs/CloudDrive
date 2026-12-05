@@ -1,19 +1,19 @@
 # NS Cloud Drive — Project Technical State & Architectural Map
 
 - **Last Updated:** 2026-12-05
-- **Upcoming Release:** `v2.0.0` (Only published release remains [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/latest))
+- **Target / Current Release:** `v2.1.0` (Previous releases: [`v2.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.0.0), [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v1.0.0))
 - **Repository Root:** `C:\Users\Naboraj_sarkar\Documents\Codex\CloudDrive`
 - **Current Git Branch:** `main`
-- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `2.0.0.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
+- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `2.1.0.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
 - **Author / Developer:** NABORAJ SARKAR
 
 ---
 
-## 1. Executive Summary & Upcoming v2.0.0 Operational State
+## 1. Executive Summary & v2.1.0 Operational State
 
 NS Cloud Drive mounts remote cloud storage providers and remote servers as native Windows virtual drives (`G:`, `T:`, `V:`, `P:`, `M:`, `S:`) via WinFsp and rclone VFS, and as directory mounts (`~/CloudDrives/<account>`) via a headless `pwsh` CLI + FUSE 3 on Linux.
 
-### Upcoming v2.0.0 Operational Pillars:
+### v2.1.0 Operational Pillars:
 1. **6 Startup Provider Paths & Multi-Provider Ecosystem (`src/providers/ProviderContract.ps1`)**:
    - **Google Drive (`gdrive`)**: Native OAuth PKCE authorization, loopback listener, per-account DPAPI token encryption, API quota inspection.
    - **TeraBox (`terabox`)**: Direct web-session token authorization, built-in WebDAV bridge (`NSCloudDrive.TeraBoxBridge.exe`, with optional external `cpx.exe` override) on Windows or direct rclone TeraBox environment on Linux, bounded concurrency ceiling (2 workers max).
@@ -40,8 +40,13 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 6. **Windows Desktop vs. Linux CLI / Web UI Scope**:
    - **Windows Desktop**: Native C# launcher (`NSCloudDrive.exe`), PowerShell 5.1 WPF GUI (`src/NSCloudDrive.ps1`), WinFsp 2.0+ NTFS drives, DPAPI + user/SYSTEM NTFS ACLs, and built-in `NSCloudDrive.TeraBoxBridge.exe` TeraBox WebDAV bridge (`src/bridge/TeraBoxWebDavBridge.cs`).
    - **Linux & Cross-Platform CLI (`src/cli/nsclouddrive.ps1`, `scripts/nsclouddrive`)**: Headless `pwsh` CLI (`app`/`gui`, `login`, `status`, `accounts`, `mount`, `unmount`, `transfer`, `cloud-copy`, `queue`, `clear-queue`, `recover`, `ui`, `daemon`), FUSE 3 directory mounts (`~/CloudDrives/<account>`), XDG paths (`~/.config/nsclouddrive`, `~/.local/share/nsclouddrive`, `~/CloudCache`), POSIX `chmod 600`/`700`, direct rclone TeraBox remote, `systemd` user units, and optional Python Web UI (`src/web/app.py` on `127.0.0.1:8899`) + Chromium CDP login (`src/web/cdp_interceptor.py`).
-7. **Automated Verification Harness & Scope Limits**:
-   - `tests/Run-AllTests.ps1` registers **55** Windows PowerShell 5.1 regression scripts (run in `.github/workflows/ci.yml` alongside AST syntax and secret scans). Additional standalone Linux, Python (`tests/test_linux_web_dashboard.py`), and E2E scripts reside in `tests/`.
+7. **Low-RAM 24/7 Daemon & Shared Engine Architecture**:
+   - **Pure-C# 24/7 Daemon + On-Demand WPF UI (`src/launcher/Program.cs`, `src/NSCloudDrive.ps1`)**: `NSCloudDrive.exe --daemon` runs purely in .NET 4.8 C# (`0` `System.Management.Automation.dll` modules loaded), owning tray UI, port `5998` webhook alerts, dynamic `1.5s` active / `30-60s` idle watchdog polling, `--recover-mounts`, and bounded `--stop-mounts` (`EnsureOwnedMountsAndBridgeStopped`). The PowerShell 5.1 + WPF UI launches on demand (`--ui`, `--bootstrap-minimized`, `-DaemonControlled`) and exits cleanly to `0 MB` on close-to-tray via `Stop-NSUiBackgroundWorkersAndPool` and `DisposeRunspaceWithTimeout` when no `CloudTransferManager` batch job is active (or hides and auto-exits after active batches complete), with `OpenOrFocusUi` handling relaunches.
+   - **Single Persistent Authenticated `rclone rcd` (`src/services/VirtualDriveManager.ps1`, `src/services/CacheManager.ps1`)**: Consolidates all active mounts into one `rclone rcd` process using `--rc-user`/`--rc-pass`, DPAPI-encrypted `rcd-session.key` (`SetAccessRuleProtection` CurrentUser+SYSTEM ACL / `chmod 600`), in-memory `config/create`, `mount/mount`, `mount/unmount`, and `mount/listmounts`, Go heap env vars (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`), always-mounted responsiveness (`--dir-cache-time 72h`, `--attr-timeout 30s`, `--vfs-read-ahead 16M`, `--vfs-write-back 1s`, `--vfs-cache-poll-interval 20s`, `--ThreadCount=24`), watchdog helpers (`Test-VirtualDriveSharedDaemonHealth`, `Restore-VirtualDriveSharedDaemonMounts`), and global `CacheDir` per-remote namespace isolation with `Test-FileInUse` / dirty-upload safety.
+   - **Multi-Tenant TeraBox Bridge (`src/bridge/TeraBoxWebDavBridge.cs`, `src/services/TeraBoxBridgeManager.ps1`)**: One multi-tenant `NSCloudDrive.TeraBoxBridge.exe` serves all TeraBox accounts concurrently with DPAPI-protected control listener & ACLs, 30s TTL pruning for `_dirCache`/`_dlinkCache`, `>=120s` idle `EmptyWorkingSet`, preference over external `cpx.exe`, and scoped `-AccountId` calls in `CloudTransferManager.ps1` and `NSCloudDrive.ps1` (eliminating duplicate port `19191` `cpx.exe` processes).
+   - **Service & UI Idle Optimizations (`BackgroundOperationManager.ps1`, `AdaptiveBandwidthManager.ps1`, `AgentWebhookServer.ps1`)**: Bounded `RunspacePool`, `LastWriteTimeUtc` settings cache + `Unlimited` fast-exit, compiled C# `AgentWebhookListener`, dynamic `1.5s` / `30-60s` polling, `Get-CachedBrush`, skipping `Update-AllUIState` when hidden, Gen2 GC before `Invoke-MemoryTrim`, and `>=120s` idle working-set trimming.
+8. **Automated Verification Harness & Scope Limits**:
+   - `tests/Run-AllTests.ps1` runs **55** Windows PowerShell 5.1 regression scripts (**55 Passed, 0 Failed, exit 0**; verified alongside **6/6** clean empty-`APPDATA`/`LOCALAPPDATA` isolation suites including `tests/Test-DaemonUiLifecycle.ps1`, plus AST syntax and secret scans in `.github/workflows/ci.yml`). Additional standalone Linux, Python (`tests/test_linux_web_dashboard.py`), and E2E scripts reside in `tests/`.
    - Suites primarily use isolated sandboxes, mocks, or `:local:` rclone remotes; authenticated live uploads across Proton/MEGA/S3, physical reboots, and a multi-distro Linux install matrix are not certified by automated tests alone.
 
 ---
@@ -51,8 +56,8 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 ### 2.1 Git Status & Architecture Summary
 - **Branch:** `main`
 - **Registered Providers (`Get-RegisteredCloudProviders`):** `gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`.
-- **Published Release vs. Upcoming Build:** The only published GitHub Release is `v1.0.0` ([`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)); `v2.0.0` is upcoming on `main`.
-- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'2.0.0'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 2.0.0`), producing `dist/NSCloudDrive-v2.0.0-Windows-x64.zip` and `dist/NSCloudDrive-v2.0.0-Linux-x64.tar.gz` with `.sha256` checksums.
+- **Published Releases & Target Build:** Prior releases are `v1.0.0` and `v2.0.0`; `v2.1.0` adds the Pure-C# Low-RAM 24/7 Daemon architecture, single `rclone rcd`, multi-tenant `NSCloudDrive.TeraBoxBridge.exe`, Google Drive keep-alive, restart/shutdown cache cleanup, and TeraBox `1 TB` quota & upload sync.
+- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'2.1.0'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 2.1.0`), producing `dist/NSCloudDrive-v2.1.0-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.0-Linux-x64.tar.gz` with `.sha256` checksums.
 - **Automated Tests:** 55 scripts registered in `tests/Run-AllTests.ps1` (run by `.github/workflows/ci.yml` on Windows); additional standalone cross-platform, Python, and E2E scripts live in `tests/`.
 
 ### 2.2 System & Runtime Dependencies
@@ -145,16 +150,18 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 
 ---
 
-## 6. Upcoming v2.0.0 Hardening & Open Release Qualification Scope
+## 6. v2.1.0 Hardening & Open Release Qualification Scope
 
-For detailed post-`v1.0.0` engineering incident records and exact per-commit test scopes, see [INCIDENTS_AND_FIXES.md](engineering/INCIDENTS_AND_FIXES.md).
+For detailed post-`v1.0.0` / `v2.0.0` engineering incident records and exact per-commit test scopes, see [INCIDENTS_AND_FIXES.md](engineering/INCIDENTS_AND_FIXES.md).
 
-- **Completed Code Hardening on `main` for `v2.0.0`:**
+- **Completed Code Hardening on `main` for `v2.1.0`:**
+  - **Low-RAM 24/7 Architecture & Responsiveness Hardening (2026-12-05)**: Pure-C# .NET 4.8 daemon (`--daemon`, `0` `System.Management.Automation.dll` modules) + On-Demand WPF UI (`--ui -DaemonControlled` exiting cleanly to `0 MB` when no batch job is active), single persistent authenticated `rclone rcd` with DPAPI `rcd-session.key`, Go heap tuning (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`), `45s` `operations/about` keep-alive + async recursive `vfs/refresh` pre-warming for Google Drive, multi-tenant `NSCloudDrive.TeraBoxBridge.exe` with root RFC 4331 quota reporting (`1 TB` instead of `1 PB`) and `/main` token refresh / HTTP `403` `errno 4000023` verification surfacing, global `CacheDir` namespace isolation with startup/shutdown settled-clean VFS + empty legacy directory recovery (`Dirty: true` and `Test-FileInUse` preserved), pooled `BackgroundOperationManager`, `AdaptiveBandwidthManager` upload-only gating (`${Rate}:off` when uploading), compiled C# `AgentWebhookListener`, and `>=120s` idle `EmptyWorkingSet` trimming.
+  - **Verified Test & Live 4-Drive Evidence (`G:`, `I:`, `T:`, `V:`)**: `tests/Run-AllTests.ps1` **55 Passed, 0 Failed (exit 0)** and `tests/Test-DaemonUiLifecycle.ps1` **PASSED (exit 0)**; live 4-drive check measured `NSCloudDrive` **12.82 MB** WS, `NSCloudDrive.TeraBoxBridge` **36.31 MB** WS, `rclone` **68.59 MB** WS, `1 TB` quota on `I:` & `T:`, `G:\` **9 ms** / `G:\Certificates` **4 ms** / `I:\` **1 ms** / `T:\` **1 ms** / `V:\` **3 ms**, and preserved pending `Dirty: true` cache while sweeping empty legacy directories.
   - Transaction-safe preference patching (`Set-NSCloudDriveUiSettings`) and persisted per-account connection intent (`MountRequested` via `Set-CloudAccountMountRequested`).
   - All 6 provider paths wired into startup auto-mount (`Invoke-StartupAutoMount`) and auto-reconnect (`Invoke-AutoReconnectWatchdog`).
   - Write-mode VFS mounts (`--vfs-cache-mode writes`), policy-driven cache retention (`RemoveAfterVerifiedUpload` default, legacy `KeepCache` preservation, `CustomRetention`), SHA-256 verified staged source cleanup (`StagedCacheCleanupWorker`), and separate reporting/protection for detached dirty/unknown cache entries (`SkippedDetachedDirtyCount` / `SkippedDetachedDirtyBytes`).
   - Linux `pwsh` CLI (`src/cli/nsclouddrive.ps1`), FUSE 3 mount handling, XDG roots, `systemd` user units, and optional Python Web UI (`src/web/app.py`).
 - **Open Qualification / Release Items:**
-  - Publish GitHub release `v2.0.0` via `.\scripts\Package-Release.ps1 -Version 2.0.0` (until published, stable users remain on `v1.0.0` via [`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)).
+  - Package and publish GitHub release `v2.1.0` via `.\scripts\Package-Release.ps1 -Version 2.1.0` (available via [`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)).
   - Provider-backed live verification for Proton Drive, MEGA, and S3 when real accounts are configured.
   - Physical machine reboot verification and broader Linux desktop/distribution installation matrix testing.

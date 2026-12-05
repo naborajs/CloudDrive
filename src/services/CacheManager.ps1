@@ -72,6 +72,52 @@ function Test-CachePathContainsReparsePoint {
     return $false
 }
 
+function Add-CacheProtectedAccountRoots {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.HashSet[string]]$ProtectedRoots,
+        [Parameter(Mandatory = $true)][string]$CacheBase,
+        [string]$AccountId = '',
+        [string]$ProviderId = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($CacheBase)) { return }
+    $normBase = ConvertTo-CacheNormalizedPath $CacheBase
+    if (-not $normBase) { return }
+
+    $remoteKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not [string]::IsNullOrWhiteSpace($AccountId)) {
+        [void]$ProtectedRoots.Add((ConvertTo-CacheNormalizedPath (Join-Path $normBase $AccountId)))
+        [void]$remoteKeys.Add($AccountId)
+        if (-not [string]::IsNullOrWhiteSpace($ProviderId)) {
+            [void]$ProtectedRoots.Add((ConvertTo-CacheNormalizedPath (Join-Path $normBase "${ProviderId}_$AccountId")))
+            if ($AccountId.StartsWith("${ProviderId}_", [System.StringComparison]::OrdinalIgnoreCase)) {
+                [void]$remoteKeys.Add($AccountId)
+            } else {
+                [void]$remoteKeys.Add("${ProviderId}_$AccountId")
+            }
+        }
+    } elseif (-not [string]::IsNullOrWhiteSpace($ProviderId)) {
+        [void]$ProtectedRoots.Add((ConvertTo-CacheNormalizedPath (Join-Path $normBase $ProviderId)))
+        [void]$remoteKeys.Add($ProviderId)
+    }
+
+    $sharedVfsRoot = Join-Path $normBase 'vfs'
+    foreach ($rk in $remoteKeys) {
+        [void]$ProtectedRoots.Add((ConvertTo-CacheNormalizedPath (Join-Path $sharedVfsRoot $rk)))
+    }
+    if (Test-Path -LiteralPath $sharedVfsRoot -PathType Container) {
+        try {
+            foreach ($dir in @(Get-ChildItem -LiteralPath $sharedVfsRoot -Directory -Force -ErrorAction SilentlyContinue)) {
+                $baseName = $dir.Name -replace '\{[^\}]*\}$', ''
+                if ($remoteKeys.Contains($baseName)) {
+                    [void]$ProtectedRoots.Add((ConvertTo-CacheNormalizedPath $dir.FullName))
+                }
+            }
+        } catch { }
+    }
+}
+
 function Get-CacheVfsOwnershipSnapshot {
     [CmdletBinding()]
     param(
@@ -83,6 +129,7 @@ function Get-CacheVfsOwnershipSnapshot {
     $isUnix = ([Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix)
     $pathComparer = if ($isUnix) { [System.StringComparer]::Ordinal } else { [System.StringComparer]::OrdinalIgnoreCase }
     $activeRoots = [System.Collections.Generic.List[string]]::new()
+    $activeRootsWithPendingUploads = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
     $protectedRoots = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
     $activeFileNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $ownershipKnown = $false
@@ -109,13 +156,20 @@ function Get-CacheVfsOwnershipSnapshot {
                 $state = [string](Get-SafeProperty $stats 'State' 'Remote state unknown')
                 $liveRoot = [string](Get-SafeProperty $stats 'DiskCachePath' '')
                 if ($isActive -and $liveRoot) {
-                    $activeRoots.Add((ConvertTo-CacheNormalizedPath $liveRoot))
+                    $normLiveRoot = ConvertTo-CacheNormalizedPath $liveRoot
+                    $activeRoots.Add($normLiveRoot)
+                    $uploadsInProg = [int](Get-SafeProperty $stats 'UploadsInProgress' 0)
+                    $uploadsQueued = [int](Get-SafeProperty $stats 'UploadsQueued' 0)
+                    $transferringItems = @(Get-SafeProperty $stats 'Transferring' @())
+                    $queuedItems = @(Get-SafeProperty $stats 'QueuedItems' @())
+                    if ($uploadsInProg -gt 0 -or $uploadsQueued -gt 0 -or $transferringItems.Count -gt 0 -or $queuedItems.Count -gt 0) {
+                        [void]$activeRootsWithPendingUploads.Add($normLiveRoot)
+                    }
                 } elseif ($isActive) {
                     $accountBase = [string](Get-SafeProperty $account 'CacheDirectory' '')
                     if (-not $accountBase) { $accountBase = $CacheDirectory }
                     if ($accountId -and $accountBase) {
-                        [void]$protectedRoots.Add((ConvertTo-CacheNormalizedPath (Join-Path $accountBase $accountId)))
-                        if ($providerId) { [void]$protectedRoots.Add((ConvertTo-CacheNormalizedPath (Join-Path $accountBase "${providerId}_$accountId"))) }
+                        Add-CacheProtectedAccountRoots -ProtectedRoots $protectedRoots -CacheBase $accountBase -AccountId $accountId -ProviderId $providerId
                     } else { $ownershipKnown = $false }
                 } elseif ($state -eq 'Remote state unknown') {
                     $status = Get-VirtualDriveStatus -DriveLetter $driveLetter -AccountId $accountId -ProviderId $providerId
@@ -127,8 +181,7 @@ function Get-CacheVfsOwnershipSnapshot {
                         $accountBase = [string](Get-SafeProperty $account 'CacheDirectory' '')
                         if (-not $accountBase) { $accountBase = $CacheDirectory }
                         if ($accountId -and $accountBase) {
-                            [void]$protectedRoots.Add((ConvertTo-CacheNormalizedPath (Join-Path $accountBase $accountId)))
-                            if ($providerId) { [void]$protectedRoots.Add((ConvertTo-CacheNormalizedPath (Join-Path $accountBase "${providerId}_$accountId"))) }
+                            Add-CacheProtectedAccountRoots -ProtectedRoots $protectedRoots -CacheBase $accountBase -AccountId $accountId -ProviderId $providerId
                         } else { $ownershipKnown = $false }
                     }
                 }
@@ -148,7 +201,15 @@ function Get-CacheVfsOwnershipSnapshot {
                 $state = [string](Get-SafeProperty $stats 'State' 'Remote state unknown')
                 $liveRoot = [string](Get-SafeProperty $stats 'DiskCachePath' '')
                 if ($isActive -and $liveRoot) {
-                    $activeRoots.Add((ConvertTo-CacheNormalizedPath $liveRoot))
+                    $normLiveRoot = ConvertTo-CacheNormalizedPath $liveRoot
+                    $activeRoots.Add($normLiveRoot)
+                    $uploadsInProg = [int](Get-SafeProperty $stats 'UploadsInProgress' 0)
+                    $uploadsQueued = [int](Get-SafeProperty $stats 'UploadsQueued' 0)
+                    $transferringItems = @(Get-SafeProperty $stats 'Transferring' @())
+                    $queuedItems = @(Get-SafeProperty $stats 'QueuedItems' @())
+                    if ($uploadsInProg -gt 0 -or $uploadsQueued -gt 0 -or $transferringItems.Count -gt 0 -or $queuedItems.Count -gt 0) {
+                        [void]$activeRootsWithPendingUploads.Add($normLiveRoot)
+                    }
                 } elseif ($isActive) {
                     $ownershipKnown = $false
                 } elseif ($state -eq 'Remote state unknown') {
@@ -166,6 +227,7 @@ function Get-CacheVfsOwnershipSnapshot {
     return [pscustomobject]@{
         OwnershipKnown = $ownershipKnown
         ActiveRoots = @($activeRoots.ToArray())
+        ActiveRootsWithPendingUploads = $activeRootsWithPendingUploads
         ProtectedCacheRoots = $protectedRoots
         ActiveFileNames = $activeFileNames
     }
@@ -205,6 +267,8 @@ function Get-CacheVfsNamespaceInfo {
         IsVfsMeta = $false
         MetadataPath = ''
         AccountRoot = ''
+        RemoteKey = ''
+        IsSharedLayout = $false
     }
     $normalizedCache = ConvertTo-CacheNormalizedPath $CacheDirectory
     $normalizedPath = ConvertTo-CacheNormalizedPath $Path
@@ -218,14 +282,39 @@ function Get-CacheVfsNamespaceInfo {
     $relativePath = $normalizedPath.Substring($prefix.Length)
     $segments = @($relativePath -split '[\\/]' | Where-Object { $_ -ne '' })
     if ($segments.Count -lt 3) { return [pscustomobject]$result }
+
+    # Shared rclone rcd global --cache-dir layout:
+    #   <CacheDirectory>\vfs\<remoteName>{hash}\<relativePath>
+    #   <CacheDirectory>\vfsMeta\<remoteName>{hash}\<relativePath>
+    if ([string]::Equals([string]$segments[0], 'vfs', $comparison) -or
+        [string]::Equals([string]$segments[0], 'vfsMeta', $comparison)) {
+        $remoteFolder = [string]$segments[1]
+        $result.IsSharedLayout = $true
+        $result.RemoteKey = ($remoteFolder -replace '\{[^\}]*\}$', '')
+        $result.AccountRoot = ConvertTo-CacheNormalizedPath (Join-Path (Join-Path $normalizedCache 'vfs') $remoteFolder)
+        if ([string]::Equals([string]$segments[0], 'vfs', $comparison)) {
+            $result.IsVfs = $true
+            $metadataSegments = @($segments)
+            $metadataSegments[0] = 'vfsMeta'
+            $result.MetadataPath = ConvertTo-CacheNormalizedPath (Join-Path $normalizedCache ($metadataSegments -join [System.IO.Path]::DirectorySeparatorChar))
+        } else {
+            $result.IsVfsMeta = $true
+        }
+        return [pscustomobject]$result
+    }
+
+    # Legacy per-account --cache-dir layout:
+    #   <CacheDirectory>\<accountId>\vfs\<remote>{hash}\<relativePath>
     $result.AccountRoot = ConvertTo-CacheNormalizedPath (Join-Path $normalizedCache ([string]$segments[0]))
     if ([string]::Equals([string]$segments[1], 'vfs', $comparison)) {
         $result.IsVfs = $true
+        $result.RemoteKey = ([string]$segments[2] -replace '\{[^\}]*\}$', '')
         $metadataSegments = @($segments)
         $metadataSegments[1] = 'vfsMeta'
         $result.MetadataPath = ConvertTo-CacheNormalizedPath (Join-Path $normalizedCache ($metadataSegments -join [System.IO.Path]::DirectorySeparatorChar))
     } elseif ([string]::Equals([string]$segments[1], 'vfsMeta', $comparison)) {
         $result.IsVfsMeta = $true
+        $result.RemoteKey = ([string]$segments[2] -replace '\{[^\}]*\}$', '')
     }
 
     return [pscustomobject]$result
@@ -256,7 +345,8 @@ function Remove-SafeCacheFileEntry {
         [string[]]$ProtectedFileNames = @(),
         [int64]$ExpectedSizeBytes = -1L,
         [DateTime]$ExpectedLastWriteUtc = [DateTime]::MinValue,
-        [double]$MaxAgeMinutes = -1.0
+        [double]$MaxAgeMinutes = -1.0,
+        [switch]$AllowSettledActiveRoot
     )
 
     $normalizedCache = ConvertTo-CacheNormalizedPath $CacheDirectory
@@ -293,8 +383,12 @@ function Remove-SafeCacheFileEntry {
         $metadata = $null
         if ($isVfsEntry) {
             $ownership = Get-CacheCurrentVfsOwnershipSnapshot -CacheDirectory $normalizedCache -FallbackActiveCachePaths $ActiveCachePaths -FallbackOwnershipKnown:$ActiveCacheOwnershipKnown
+            $isActiveRoot = Test-CachePathWithinRoots -Path $normalizedFile -Roots @($ownership.ActiveRoots) -Comparison $pathComparison
+            $hasPendingUploads = ($ownership.PSObject.Properties['ActiveRootsWithPendingUploads'] -and
+                $ownership.ActiveRootsWithPendingUploads -and
+                (Test-CachePathWithinRoots -Path $normalizedFile -Roots @($ownership.ActiveRootsWithPendingUploads) -Comparison $pathComparison))
             if (-not $ownership.OwnershipKnown -or $ownership.ProtectedCacheRoots.Contains($managedRoot) -or
-                (Test-CachePathWithinRoots -Path $normalizedFile -Roots @($ownership.ActiveRoots) -Comparison $pathComparison)) {
+                ($isActiveRoot -and (-not $AllowSettledActiveRoot -or $hasPendingUploads))) {
                 return @{ Success = $false; BytesRemoved = 0L; Reason = 'The VFS cache is active or its mount ownership is unknown.' }
             }
             if (-not (Test-Path -LiteralPath $metaPath -PathType Leaf) -or (Test-CachePathContainsReparsePoint -Path $metaPath)) {
@@ -334,8 +428,12 @@ function Remove-SafeCacheFileEntry {
         }
         if ($isVfsEntry) {
             $finalOwnership = Get-CacheCurrentVfsOwnershipSnapshot -CacheDirectory $normalizedCache -FallbackActiveCachePaths $ActiveCachePaths -FallbackOwnershipKnown:$ActiveCacheOwnershipKnown
+            $finalIsActiveRoot = Test-CachePathWithinRoots -Path $normalizedFile -Roots @($finalOwnership.ActiveRoots) -Comparison $pathComparison
+            $finalHasPendingUploads = ($finalOwnership.PSObject.Properties['ActiveRootsWithPendingUploads'] -and
+                $finalOwnership.ActiveRootsWithPendingUploads -and
+                (Test-CachePathWithinRoots -Path $normalizedFile -Roots @($finalOwnership.ActiveRootsWithPendingUploads) -Comparison $pathComparison))
             if (-not $finalOwnership.OwnershipKnown -or $finalOwnership.ProtectedCacheRoots.Contains($managedRoot) -or
-                (Test-CachePathWithinRoots -Path $normalizedFile -Roots @($finalOwnership.ActiveRoots) -Comparison $pathComparison) -or
+                ($finalIsActiveRoot -and (-not $AllowSettledActiveRoot -or $finalHasPendingUploads)) -or
                 $metadata.Dirty -isnot [bool] -or [bool]$metadata.Dirty) {
                 return @{ Success = $false; BytesRemoved = 0L; Reason = 'VFS ownership or clean metadata changed during final validation.' }
             }
@@ -545,7 +643,7 @@ function Invoke-InactivityCacheEviction {
 
             if ($isVfsCacheFile) {
                 $normalizedFilePath = ConvertTo-CacheNormalizedPath -Path $f.FullName
-                $managedRoot = ConvertTo-CacheNormalizedPath -Path $managedDir
+                $managedRoot = if ($namespaceInfo.AccountRoot) { [string]$namespaceInfo.AccountRoot } else { ConvertTo-CacheNormalizedPath -Path $managedDir }
                 $protectedByUnknownMount = $protectedCacheRoots.Contains($managedRoot)
                 $ownedByActiveMount = $false
                 foreach ($activeRoot in $activeVfsRoots) {
@@ -759,12 +857,20 @@ function Get-ManagedCacheDirectories {
     )
 
     $managedDirectoryPattern = '^(?:gdrive|terabox|vps|proton|mega|s3)(?:_[A-Za-z0-9_-]{1,128})?$'
+    $sharedRemoteFolderPattern = '^(?:gdrive|terabox|vps|proton|mega|s3)(?:_[A-Za-z0-9_-]{1,128})?(?:\{[^\}]*\})?$'
+    $normalizedCacheDir = ConvertTo-CacheNormalizedPath $CacheDirectory
+    $sharedVfsNorm = if ($normalizedCacheDir) { ConvertTo-CacheNormalizedPath (Join-Path $normalizedCacheDir 'vfs') } else { '' }
     $targets = [System.Collections.Generic.List[string]]::new()
     if ($MountCacheDirectories.Count -gt 0) {
         foreach ($directory in $MountCacheDirectories) {
             if ([string]::IsNullOrWhiteSpace($directory)) { continue }
+            $normDir = ConvertTo-CacheNormalizedPath $directory
             $mountKey = [System.IO.Path]::GetFileName($directory.TrimEnd('\', '/'))
-            if ($mountKey -notmatch $managedDirectoryPattern) {
+            $parentLeaf = [System.IO.Path]::GetFileName(([System.IO.Path]::GetDirectoryName($normDir)))
+            $isAllowed = ($mountKey -match $managedDirectoryPattern) -or
+                ($sharedVfsNorm -and [string]::Equals($normDir, $sharedVfsNorm, [System.StringComparison]::OrdinalIgnoreCase)) -or
+                ([string]::Equals($parentLeaf, 'vfs', [System.StringComparison]::OrdinalIgnoreCase) -and $mountKey -match $sharedRemoteFolderPattern)
+            if (-not $isAllowed) {
                 throw 'Refusing cache operation for a directory outside an account cache namespace.'
             }
             if (-not (Test-Path -LiteralPath $directory -PathType Container)) { continue }
@@ -777,8 +883,9 @@ function Get-ManagedCacheDirectories {
         }
     } elseif (Test-Path -LiteralPath $CacheDirectory -PathType Container) {
         foreach ($directory in Get-ChildItem -LiteralPath $CacheDirectory -Directory -Force -ErrorAction Stop) {
-            if ($directory.Name -notmatch $managedDirectoryPattern) { continue }
             $singleDir = if ($directory -is [System.Array]) { $directory[0] } else { $directory }
+            $isSharedVfs = [string]::Equals($singleDir.Name, 'vfs', [System.StringComparison]::OrdinalIgnoreCase)
+            if (-not $isSharedVfs -and $singleDir.Name -notmatch $managedDirectoryPattern) { continue }
             if ([bool]($singleDir.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint))) {
                 throw "Refusing cache operation on a reparse-point account cache path: $($singleDir.FullName)"
             }
@@ -1082,6 +1189,12 @@ function Invoke-SafeCacheCleanup {
             foreach ($childDir in $childDirs) {
                 if (($childDir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
                 if ($currentDir -eq $managedDirectory -and $childDir.Name -in @('vfs', 'vfsMeta')) { continue }
+                $normChildDir = ConvertTo-CacheNormalizedPath $childDir.FullName
+                $isManagedVfsRoot = ([string]::Equals([System.IO.Path]::GetFileName($managedDirectory.TrimEnd('\', '/')), 'vfs', [System.StringComparison]::OrdinalIgnoreCase))
+                if ($isManagedVfsRoot -and (-not $activeOwnershipKnown -or $protectedCacheRoots.Contains($normChildDir) -or (Test-CachePathWithinRoots -Path $normChildDir -Roots $activeVfsRoots -Comparison $pathComparison))) {
+                    continue
+                }
+                if (Test-CachePathWithinRoots -Path $normChildDir -Roots $activeVfsRoots -Comparison $pathComparison) { continue }
                 $discoveredDirs.Add($childDir)
                 $pendingDirs.Enqueue($childDir.FullName)
             }
@@ -1121,14 +1234,597 @@ function Invoke-SafeCacheCleanup {
 }
 
 # ==============================================================================
-# STARTUP RECOVERY (ORPHANED CHUNKS & PARTIAL TRANSFERS)
+# STARTUP RECOVERY & SHUTDOWN CACHE CLEANUP
 # ==============================================================================
+
+function Resolve-CacheTargetBaseDirectory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetPath,
+        [Parameter(Mandatory = $true)][string]$DefaultCacheDirectory
+    )
+
+    $normTarget = ConvertTo-CacheNormalizedPath $TargetPath
+    $normDefault = ConvertTo-CacheNormalizedPath $DefaultCacheDirectory
+    $isUnix = ([Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix)
+    $comparison = if ($isUnix) { [System.StringComparison]::Ordinal } else { [System.StringComparison]::OrdinalIgnoreCase }
+
+    if ($normDefault -and (Test-CachePathWithinRoots -Path $normTarget -Roots @($normDefault) -Comparison $comparison)) {
+        return $normDefault
+    }
+
+    $leaf = [System.IO.Path]::GetFileName($normTarget)
+    $parent = [System.IO.Path]::GetDirectoryName($normTarget)
+    if (-not $parent) { return $normDefault }
+    $parentLeaf = [System.IO.Path]::GetFileName($parent)
+
+    if ([string]::Equals($leaf, 'vfs', $comparison) -or [string]::Equals($leaf, 'vfsMeta', $comparison)) {
+        return (ConvertTo-CacheNormalizedPath $parent)
+    }
+    if ([string]::Equals($parentLeaf, 'vfs', $comparison) -or [string]::Equals($parentLeaf, 'vfsMeta', $comparison)) {
+        $grandParent = [System.IO.Path]::GetDirectoryName($parent)
+        if ($grandParent) { return (ConvertTo-CacheNormalizedPath $grandParent) }
+    }
+    return (ConvertTo-CacheNormalizedPath $parent)
+}
+
+function Get-CachePairedVfsMetaPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$VfsPath,
+        [Parameter(Mandatory = $true)][string]$BaseCacheDirectory
+    )
+
+    $normBase = ConvertTo-CacheNormalizedPath $BaseCacheDirectory
+    $normVfs = ConvertTo-CacheNormalizedPath $VfsPath
+    if (-not $normBase -or -not $normVfs) { return '' }
+
+    $isUnix = ([Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix)
+    $comparison = if ($isUnix) { [System.StringComparison]::Ordinal } else { [System.StringComparison]::OrdinalIgnoreCase }
+    $prefix = $normBase.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $normVfs.StartsWith($prefix, $comparison)) { return '' }
+
+    $rel = $normVfs.Substring($prefix.Length)
+    $segments = @($rel -split '[\\/]' | Where-Object { $_ -ne '' })
+    if ($segments.Count -ge 1 -and [string]::Equals([string]$segments[0], 'vfs', $comparison)) {
+        $segments[0] = 'vfsMeta'
+        return (ConvertTo-CacheNormalizedPath (Join-Path $normBase ($segments -join [System.IO.Path]::DirectorySeparatorChar)))
+    }
+    if ($segments.Count -ge 2 -and [string]::Equals([string]$segments[1], 'vfs', $comparison)) {
+        $segments[1] = 'vfsMeta'
+        return (ConvertTo-CacheNormalizedPath (Join-Path $normBase ($segments -join [System.IO.Path]::DirectorySeparatorChar)))
+    }
+    return ''
+}
+
+function Get-CacheProtectedVfsMetaRoots {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][psobject]$OwnershipSnapshot,
+        [Parameter(Mandatory = $true)][string]$BaseCacheDirectory
+    )
+
+    $isUnix = ([Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix)
+    $pathComparer = if ($isUnix) { [System.StringComparer]::Ordinal } else { [System.StringComparer]::OrdinalIgnoreCase }
+    $metaRoots = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+
+    $allProtected = [System.Collections.Generic.List[string]]::new()
+    foreach ($r in @($OwnershipSnapshot.ActiveRoots)) {
+        if ($r) { $allProtected.Add([string]$r) }
+    }
+    if ($OwnershipSnapshot.ProtectedCacheRoots) {
+        foreach ($r in @($OwnershipSnapshot.ProtectedCacheRoots)) {
+            if ($r) { $allProtected.Add([string]$r) }
+        }
+    }
+
+    foreach ($vfsRoot in $allProtected) {
+        $pairedMeta = Get-CachePairedVfsMetaPath -VfsPath $vfsRoot -BaseCacheDirectory $BaseCacheDirectory
+        if ($pairedMeta) {
+            [void]$metaRoots.Add($pairedMeta)
+        } else {
+            # If the protected root is an account folder (<base>\<accountId>), protect its vfsMeta subfolder too.
+            $candidateMeta = ConvertTo-CacheNormalizedPath (Join-Path $vfsRoot 'vfsMeta')
+            [void]$metaRoots.Add($candidateMeta)
+        }
+    }
+
+    return ,$metaRoots
+}
+
+function Test-CacheActiveRootHasPendingUploads {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ActiveRootPath,
+        [Parameter(Mandatory = $true)][string]$BaseCacheDirectory,
+        [Parameter(Mandatory = $true)][psobject]$OwnershipSnapshot,
+        [Parameter(Mandatory = $true)][System.StringComparison]$PathComparison
+    )
+
+    if ($OwnershipSnapshot.PSObject.Properties['ActiveRootsWithPendingUploads'] -and
+        $OwnershipSnapshot.ActiveRootsWithPendingUploads -and
+        (Test-CachePathWithinRoots -Path $ActiveRootPath -Roots @($OwnershipSnapshot.ActiveRootsWithPendingUploads) -Comparison $PathComparison)) {
+        return $true
+    }
+
+    if (-not (Test-Path -LiteralPath $ActiveRootPath -PathType Container)) { return $false }
+    if (Test-CachePathContainsReparsePoint -Path $ActiveRootPath) { return $true }
+
+    try {
+        foreach ($file in @(Get-ChildItem -LiteralPath $ActiveRootPath -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+            if ($OwnershipSnapshot.ActiveFileNames -and $OwnershipSnapshot.ActiveFileNames.Contains($file.Name)) {
+                return $true
+            }
+            if (Test-FileInUse -FilePath $file.FullName) {
+                return $true
+            }
+            $ns = Get-CacheVfsNamespaceInfo -Path $file.FullName -CacheDirectory $BaseCacheDirectory
+            if ($ns.IsVfs) {
+                $metaPath = [string]$ns.MetadataPath
+                if ([string]::IsNullOrWhiteSpace($metaPath) -or
+                    -not (Test-CacheVfsMetadataClean -MetadataPath $metaPath) -or
+                    (Test-FileInUse -FilePath $metaPath)) {
+                    return $true
+                }
+            }
+        }
+    } catch {
+        return $true
+    }
+
+    return $false
+}
+
+function Remove-OrphanCleanVfsMetadataFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$MetadataFilePath,
+        [Parameter(Mandatory = $true)][string]$BaseCacheDirectory,
+        [Parameter(Mandatory = $true)][psobject]$OwnershipSnapshot,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.HashSet[string]]$ProtectedMetaRoots,
+        [Parameter(Mandatory = $true)][System.StringComparison]$PathComparison
+    )
+
+    if (-not $OwnershipSnapshot.OwnershipKnown) { return $false }
+
+    $normBase = ConvertTo-CacheNormalizedPath $BaseCacheDirectory
+    $normMeta = ConvertTo-CacheNormalizedPath $MetadataFilePath
+    if (-not $normBase -or -not $normMeta) { return $false }
+
+    $prefix = $normBase.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $normMeta.StartsWith($prefix, $PathComparison)) { return $false }
+    if (Test-CachePathContainsReparsePoint -Path $normMeta) { return $false }
+
+    $rel = $normMeta.Substring($prefix.Length)
+    $segments = @($rel -split '[\\/]' | Where-Object { $_ -ne '' })
+    $pairedVfsPath = ''
+    $vfsAccountRoot = ''
+
+    if ($segments.Count -ge 3 -and [string]::Equals([string]$segments[0], 'vfsMeta', $PathComparison)) {
+        $vfsSegments = @($segments)
+        $vfsSegments[0] = 'vfs'
+        $pairedVfsPath = ConvertTo-CacheNormalizedPath (Join-Path $normBase ($vfsSegments -join [System.IO.Path]::DirectorySeparatorChar))
+        $vfsAccountRoot = ConvertTo-CacheNormalizedPath (Join-Path (Join-Path $normBase 'vfs') ([string]$segments[1]))
+    } elseif ($segments.Count -ge 4 -and [string]::Equals([string]$segments[1], 'vfsMeta', $PathComparison)) {
+        $vfsSegments = @($segments)
+        $vfsSegments[1] = 'vfs'
+        $pairedVfsPath = ConvertTo-CacheNormalizedPath (Join-Path $normBase ($vfsSegments -join [System.IO.Path]::DirectorySeparatorChar))
+        $vfsAccountRoot = ConvertTo-CacheNormalizedPath (Join-Path $normBase ([string]$segments[0]))
+    } else {
+        return $false
+    }
+
+    if ((Test-CachePathWithinRoots -Path $normMeta -Roots @($ProtectedMetaRoots) -Comparison $PathComparison) -or
+        ($OwnershipSnapshot.ProtectedCacheRoots -and $OwnershipSnapshot.ProtectedCacheRoots.Contains($vfsAccountRoot)) -or
+        (Test-CachePathWithinRoots -Path $pairedVfsPath -Roots @($OwnershipSnapshot.ActiveRoots) -Comparison $PathComparison)) {
+        return $false
+    }
+
+    if (Test-Path -LiteralPath $pairedVfsPath) { return $false }
+    if (-not (Test-CacheVfsMetadataClean -MetadataPath $normMeta)) { return $false }
+    if (Test-FileInUse -FilePath $normMeta) { return $false }
+
+    $metaStream = $null
+    try {
+        $metaStream = Open-CacheFileExclusiveRead -Path $normMeta
+        $metaReader = [System.IO.StreamReader]::new($metaStream, [System.Text.Encoding]::UTF8, $true, 1024, $true)
+        try {
+            $metaObj = $metaReader.ReadToEnd() | ConvertFrom-Json -ErrorAction Stop
+        } finally {
+            $metaReader.Dispose()
+        }
+        if (-not $metaObj -or -not $metaObj.PSObject.Properties['Dirty'] -or $metaObj.Dirty -isnot [bool] -or [bool]$metaObj.Dirty) {
+            return $false
+        }
+        if ((Test-Path -LiteralPath $pairedVfsPath) -or (Test-CachePathContainsReparsePoint -Path $normMeta)) {
+            return $false
+        }
+        $metaSha256 = Get-CacheStreamSha256 -Stream $metaStream
+        Remove-CacheFileByExclusiveHandle -Path $normMeta -Stream $metaStream -ExpectedSha256 $metaSha256
+        return $true
+    } catch {
+        return $false
+    } finally {
+        if ($metaStream) { $metaStream.Dispose() }
+    }
+}
+
+function Test-CacheDirectoryProtectsActiveMount {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$DirectoryPath,
+        [Parameter(Mandatory = $true)][psobject]$OwnershipSnapshot,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.HashSet[string]]$ProtectedMetaRoots,
+        [Parameter(Mandatory = $true)][System.StringComparison]$PathComparison
+    )
+
+    $normDir = ConvertTo-CacheNormalizedPath $DirectoryPath
+    if (-not $normDir) { return $true }
+
+    $protectedRoots = [System.Collections.Generic.List[string]]::new()
+    foreach ($r in @($OwnershipSnapshot.ActiveRoots)) { if ($r) { $protectedRoots.Add([string]$r) } }
+    if ($OwnershipSnapshot.ProtectedCacheRoots) {
+        foreach ($r in @($OwnershipSnapshot.ProtectedCacheRoots)) { if ($r) { $protectedRoots.Add([string]$r) } }
+    }
+    foreach ($r in @($ProtectedMetaRoots)) { if ($r) { $protectedRoots.Add([string]$r) } }
+
+    if ($protectedRoots.Count -eq 0) { return $false }
+
+    if (Test-CachePathWithinRoots -Path $normDir -Roots @($protectedRoots.ToArray()) -Comparison $PathComparison) {
+        return $true
+    }
+    foreach ($protected in $protectedRoots) {
+        if (Test-CachePathWithinRoots -Path $protected -Roots @($normDir) -Comparison $PathComparison) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Invoke-EmptyCacheDirectoryPrune {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$DirectoryPath,
+        [Parameter(Mandatory = $true)][psobject]$OwnershipSnapshot,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.HashSet[string]]$ProtectedMetaRoots,
+        [Parameter(Mandatory = $true)][System.StringComparison]$PathComparison,
+        [switch]$AllowDeleteRoot,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Errors
+    )
+
+    if (-not (Test-Path -LiteralPath $DirectoryPath -PathType Container)) { return 0 }
+    if (Test-CachePathContainsReparsePoint -Path $DirectoryPath) { return 0 }
+    if (-not $OwnershipSnapshot.OwnershipKnown) { return 0 }
+
+    $removedCount = 0
+    $discoveredDirs = [System.Collections.Generic.List[System.IO.DirectoryInfo]]::new()
+    $pendingDirs = [System.Collections.Generic.Queue[string]]::new()
+    $pendingDirs.Enqueue($DirectoryPath)
+
+    while ($pendingDirs.Count -gt 0) {
+        $currentDir = $pendingDirs.Dequeue()
+        $childDirs = @()
+        try {
+            $childDirs = @(Get-ChildItem -LiteralPath $currentDir -Directory -Force -ErrorAction Stop)
+        } catch {
+            $Errors.Add("Could not inspect cache directory '$currentDir': $($_.Exception.Message)")
+            continue
+        }
+        foreach ($childDir in $childDirs) {
+            if (($childDir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if (Test-CacheDirectoryProtectsActiveMount -DirectoryPath $childDir.FullName -OwnershipSnapshot $OwnershipSnapshot -ProtectedMetaRoots $ProtectedMetaRoots -PathComparison $PathComparison) {
+                continue
+            }
+            $discoveredDirs.Add($childDir)
+            $pendingDirs.Enqueue($childDir.FullName)
+        }
+    }
+
+    foreach ($dir in ($discoveredDirs | Sort-Object -Property { $_.FullName.Length } -Descending)) {
+        if (Test-CachePathContainsReparsePoint -Path $dir.FullName) { continue }
+        if (Test-CacheDirectoryProtectsActiveMount -DirectoryPath $dir.FullName -OwnershipSnapshot $OwnershipSnapshot -ProtectedMetaRoots $ProtectedMetaRoots -PathComparison $PathComparison) { continue }
+        try {
+            $dirInfo = Get-Item -LiteralPath $dir.FullName -Force -ErrorAction Stop
+            if (($dirInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            if (@(Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction Stop).Count -eq 0) {
+                [System.IO.Directory]::Delete($dir.FullName, $false)
+                $removedCount++
+            }
+        } catch {
+            $Errors.Add("Could not remove empty cache directory '$($dir.FullName)': $($_.Exception.Message)")
+        }
+    }
+
+    if ($AllowDeleteRoot) {
+        if (-not (Test-CachePathContainsReparsePoint -Path $DirectoryPath) -and
+            -not (Test-CacheDirectoryProtectsActiveMount -DirectoryPath $DirectoryPath -OwnershipSnapshot $OwnershipSnapshot -ProtectedMetaRoots $ProtectedMetaRoots -PathComparison $PathComparison)) {
+            try {
+                $rootInfo = Get-Item -LiteralPath $DirectoryPath -Force -ErrorAction Stop
+                if (($rootInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                    @(Get-ChildItem -LiteralPath $DirectoryPath -Force -ErrorAction Stop).Count -eq 0) {
+                    [System.IO.Directory]::Delete($DirectoryPath, $false)
+                    $removedCount++
+                }
+            } catch {
+                $Errors.Add("Could not remove empty cache directory '$DirectoryPath': $($_.Exception.Message)")
+            }
+        }
+    }
+
+    return $removedCount
+}
+
+function Invoke-CacheVfsSweep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$CacheDirectory,
+        [string[]]$Targets = @(),
+        [string[]]$ActiveCachePaths = @(),
+        [switch]$ActiveCacheOwnershipKnown,
+        [switch]$AllowSettledActiveRoots,
+        [switch]$CleanSettledVfs,
+        [int]$SettledVfsMinAgeSeconds = 60,
+        [switch]$RemoveEmptyAccountRoots
+    )
+
+    $isUnix = ([Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix)
+    $pathComparison = if ($isUnix) { [System.StringComparison]::Ordinal } else { [System.StringComparison]::OrdinalIgnoreCase }
+    $pathComparer = if ($isUnix) { [System.StringComparer]::Ordinal } else { [System.StringComparer]::OrdinalIgnoreCase }
+
+    $cleanedFiles = 0
+    $cleanedBytes = 0L
+    $preservedDirtyFiles = 0
+    $removedEmptyDirs = 0
+    $errors = [System.Collections.Generic.List[string]]::new()
+
+    $uniqueTargets = [System.Collections.Generic.List[string]]::new()
+    $targetSeen = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+    foreach ($t in @($Targets)) {
+        if ([string]::IsNullOrWhiteSpace([string]$t)) { continue }
+        $normT = ConvertTo-CacheNormalizedPath ([string]$t)
+        if ($normT -and $targetSeen.Add($normT)) {
+            $uniqueTargets.Add($normT)
+        }
+    }
+
+    $ownershipByBase = [System.Collections.Generic.Dictionary[string, object]]::new($pathComparer)
+    $protectedMetaByBase = [System.Collections.Generic.Dictionary[string, object]]::new($pathComparer)
+    $dirtyActiveRootsByBase = [System.Collections.Generic.Dictionary[string, object]]::new($pathComparer)
+    $settledCutoffUtc = [DateTime]::UtcNow.AddSeconds(-[Math]::Max(0, $SettledVfsMinAgeSeconds))
+
+    foreach ($target in $uniqueTargets) {
+        if (-not (Test-Path -LiteralPath $target -PathType Container)) { continue }
+        if (Test-CachePathContainsReparsePoint -Path $target) { continue }
+
+        $baseCacheDir = Resolve-CacheTargetBaseDirectory -TargetPath $target -DefaultCacheDirectory $CacheDirectory
+        if (-not $ownershipByBase.ContainsKey($baseCacheDir)) {
+            $snap = Get-CacheVfsOwnershipSnapshot -CacheDirectory $baseCacheDir -ActiveCachePaths $ActiveCachePaths -ActiveCacheOwnershipKnown:$ActiveCacheOwnershipKnown
+            $ownershipByBase[$baseCacheDir] = $snap
+            $protectedMetaByBase[$baseCacheDir] = Get-CacheProtectedVfsMetaRoots -OwnershipSnapshot $snap -BaseCacheDirectory $baseCacheDir
+            $dirtySet = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+            if ($AllowSettledActiveRoots -and $snap.OwnershipKnown) {
+                foreach ($activeRoot in @($snap.ActiveRoots)) {
+                    if ($activeRoot -and (Test-CacheActiveRootHasPendingUploads -ActiveRootPath ([string]$activeRoot) -BaseCacheDirectory $baseCacheDir -OwnershipSnapshot $snap -PathComparison $pathComparison)) {
+                        [void]$dirtySet.Add((ConvertTo-CacheNormalizedPath ([string]$activeRoot)))
+                    }
+                }
+            }
+            $dirtyActiveRootsByBase[$baseCacheDir] = $dirtySet
+        }
+        $ownershipSnapshot = $ownershipByBase[$baseCacheDir]
+        $dirtyActiveRoots = $dirtyActiveRootsByBase[$baseCacheDir]
+
+        $files = @(Get-ChildItem -LiteralPath $target -Recurse -File -Force -ErrorAction SilentlyContinue)
+        foreach ($f in $files) {
+            if (Test-CachePathContainsReparsePoint -Path $f.FullName) { continue }
+            $ns = Get-CacheVfsNamespaceInfo -Path $f.FullName -CacheDirectory $baseCacheDir
+            if (-not $ns.IsVfs) { continue }
+
+            if (-not $ownershipSnapshot.OwnershipKnown) {
+                $preservedDirtyFiles++
+                continue
+            }
+
+            $managedRoot = [string]$ns.AccountRoot
+            if ($ownershipSnapshot.ProtectedCacheRoots -and $ownershipSnapshot.ProtectedCacheRoots.Contains($managedRoot)) {
+                $preservedDirtyFiles++
+                continue
+            }
+
+            if (($ownershipSnapshot.ActiveFileNames -and $ownershipSnapshot.ActiveFileNames.Contains($f.Name)) -or
+                (Test-FileInUse -FilePath $f.FullName)) {
+                $preservedDirtyFiles++
+                continue
+            }
+
+            $metaPath = [string]$ns.MetadataPath
+            if ([string]::IsNullOrWhiteSpace($metaPath) -or
+                -not (Test-CacheVfsMetadataClean -MetadataPath $metaPath) -or
+                (Test-FileInUse -FilePath $metaPath)) {
+                $preservedDirtyFiles++
+                continue
+            }
+
+            $isInsideActiveRoot = Test-CachePathWithinRoots -Path $f.FullName -Roots @($ownershipSnapshot.ActiveRoots) -Comparison $pathComparison
+            if ($isInsideActiveRoot) {
+                if (-not $AllowSettledActiveRoots) {
+                    $preservedDirtyFiles++
+                    continue
+                }
+                if (Test-CachePathWithinRoots -Path $f.FullName -Roots @($dirtyActiveRoots) -Comparison $pathComparison) {
+                    $preservedDirtyFiles++
+                    continue
+                }
+                if (-not $CleanSettledVfs -and $f.LastWriteTimeUtc -gt $settledCutoffUtc) {
+                    $preservedDirtyFiles++
+                    continue
+                }
+                $removal = Remove-SafeCacheFileEntry `
+                    -FilePath $f.FullName `
+                    -CacheDirectory $baseCacheDir `
+                    -ActiveCachePaths $ActiveCachePaths `
+                    -ActiveCacheOwnershipKnown:$ActiveCacheOwnershipKnown `
+                    -ProtectedFileNames @($ownershipSnapshot.ActiveFileNames) `
+                    -ExpectedSizeBytes ([int64]$f.Length) `
+                    -ExpectedLastWriteUtc $f.LastWriteTimeUtc `
+                    -AllowSettledActiveRoot
+            } else {
+                $removal = Remove-SafeCacheFileEntry `
+                    -FilePath $f.FullName `
+                    -CacheDirectory $baseCacheDir `
+                    -ActiveCachePaths $ActiveCachePaths `
+                    -ActiveCacheOwnershipKnown:$ActiveCacheOwnershipKnown `
+                    -ProtectedFileNames @($ownershipSnapshot.ActiveFileNames) `
+                    -ExpectedSizeBytes ([int64]$f.Length) `
+                    -ExpectedLastWriteUtc $f.LastWriteTimeUtc
+            }
+
+            if ($removal.Success) {
+                $cleanedFiles++
+                $cleanedBytes += [int64]$removal.BytesRemoved
+            } else {
+                $preservedDirtyFiles++
+            }
+        }
+    }
+
+    # Build the list of targets (including paired shared vfsMeta paths) for orphan clean metadata sweep & empty directory pruning
+    $pruneTargets = [System.Collections.Generic.List[string]]::new()
+    $pruneSeen = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+    foreach ($target in $uniqueTargets) {
+        if ($pruneSeen.Add($target)) { $pruneTargets.Add($target) }
+        $baseCacheDir = Resolve-CacheTargetBaseDirectory -TargetPath $target -DefaultCacheDirectory $CacheDirectory
+        $pairedMeta = Get-CachePairedVfsMetaPath -VfsPath $target -BaseCacheDirectory $baseCacheDir
+        if ($pairedMeta -and $pruneSeen.Add($pairedMeta)) {
+            $pruneTargets.Add($pairedMeta)
+        }
+    }
+    $sharedMetaFallback = ConvertTo-CacheNormalizedPath (Join-Path $CacheDirectory 'vfsMeta')
+    if ($sharedMetaFallback -and (Test-Path -LiteralPath $sharedMetaFallback -PathType Container) -and $pruneSeen.Add($sharedMetaFallback)) {
+        $pruneTargets.Add($sharedMetaFallback)
+    }
+
+    foreach ($pruneTarget in $pruneTargets) {
+        if (-not (Test-Path -LiteralPath $pruneTarget -PathType Container)) { continue }
+        if (Test-CachePathContainsReparsePoint -Path $pruneTarget) { continue }
+
+        $baseCacheDir = Resolve-CacheTargetBaseDirectory -TargetPath $pruneTarget -DefaultCacheDirectory $CacheDirectory
+        if (-not $ownershipByBase.ContainsKey($baseCacheDir)) {
+            $snap = Get-CacheVfsOwnershipSnapshot -CacheDirectory $baseCacheDir -ActiveCachePaths $ActiveCachePaths -ActiveCacheOwnershipKnown:$ActiveCacheOwnershipKnown
+            $ownershipByBase[$baseCacheDir] = $snap
+            $protectedMetaByBase[$baseCacheDir] = Get-CacheProtectedVfsMetaRoots -OwnershipSnapshot $snap -BaseCacheDirectory $baseCacheDir
+        }
+        $ownershipSnapshot = $ownershipByBase[$baseCacheDir]
+        $protectedMetaRoots = $protectedMetaByBase[$baseCacheDir]
+
+        # Clean orphaned clean vfsMeta sidecars in inactive, unprotected roots so empty vfsMeta folders can be pruned
+        if ($ownershipSnapshot.OwnershipKnown) {
+            foreach ($metaCandidate in @(Get-ChildItem -LiteralPath $pruneTarget -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+                $ns = Get-CacheVfsNamespaceInfo -Path $metaCandidate.FullName -CacheDirectory $baseCacheDir
+                if (-not $ns.IsVfsMeta) { continue }
+                [void](Remove-OrphanCleanVfsMetadataFile `
+                    -MetadataFilePath $metaCandidate.FullName `
+                    -BaseCacheDirectory $baseCacheDir `
+                    -OwnershipSnapshot $ownershipSnapshot `
+                    -ProtectedMetaRoots $protectedMetaRoots `
+                    -PathComparison $pathComparison)
+            }
+        }
+
+        $leaf = [System.IO.Path]::GetFileName($pruneTarget)
+        $isTopLevelSharedVfsOrMeta = ([string]::Equals($leaf, 'vfs', $pathComparison) -or [string]::Equals($leaf, 'vfsMeta', $pathComparison)) -and
+            [string]::Equals((ConvertTo-CacheNormalizedPath ([System.IO.Path]::GetDirectoryName($pruneTarget))), $baseCacheDir, $pathComparison)
+
+        $allowDeleteRoot = $false
+        if (-not $isTopLevelSharedVfsOrMeta) {
+            $parentDir = [System.IO.Path]::GetDirectoryName($pruneTarget)
+            $parentLeaf = if ($parentDir) { [System.IO.Path]::GetFileName($parentDir) } else { '' }
+            $isSharedRemoteSubdir = ([string]::Equals($parentLeaf, 'vfs', $pathComparison) -or [string]::Equals($parentLeaf, 'vfsMeta', $pathComparison))
+            if ($isSharedRemoteSubdir) {
+                $allowDeleteRoot = $true
+            } elseif ($RemoveEmptyAccountRoots) {
+                $allowDeleteRoot = $true
+            }
+        }
+
+        $removedHere = Invoke-EmptyCacheDirectoryPrune `
+            -DirectoryPath $pruneTarget `
+            -OwnershipSnapshot $ownershipSnapshot `
+            -ProtectedMetaRoots $protectedMetaRoots `
+            -PathComparison $pathComparison `
+            -AllowDeleteRoot:$allowDeleteRoot `
+            -Errors $errors
+        $removedEmptyDirs += [int]$removedHere
+    }
+
+    return [ordered]@{
+        CleanedFiles = $cleanedFiles
+        CleanedBytes = $cleanedBytes
+        PreservedDirtyFiles = $preservedDirtyFiles
+        RemovedEmptyDirs = $removedEmptyDirs
+        Errors = @($errors.ToArray())
+    }
+}
+
+function Get-ManagedCacheRecoveryTargets {
+    [CmdletBinding()]
+    param([string]$CacheDirectory = '')
+
+    if (-not $CacheDirectory) {
+        $settings = Get-NSCloudDriveSettings
+        $CacheDirectory = if ($settings.CacheDirectory) { $settings.CacheDirectory } else { Get-CacheDefaultDirectory }
+    }
+    if ([string]::IsNullOrWhiteSpace($CacheDirectory)) { return @() }
+
+    $isUnix = ([Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix)
+    $pathComparer = if ($isUnix) { [System.StringComparer]::Ordinal } else { [System.StringComparer]::OrdinalIgnoreCase }
+    $targets = [System.Collections.Generic.List[string]]::new()
+    $targetSet = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+
+    $sharedVfs = Join-Path $CacheDirectory 'vfs'
+    if ($targetSet.Add($sharedVfs)) { $targets.Add($sharedVfs) }
+
+    if (Get-Command 'Get-CloudAccounts' -ErrorAction SilentlyContinue) {
+        foreach ($account in @(Get-CloudAccounts)) {
+            $providerId = ([string](Get-SafeProperty $account 'ProviderId' '')).ToLowerInvariant()
+            $accountId = [string](Get-SafeProperty $account 'Id' '')
+            if ($providerId -notin @('gdrive', 'terabox', 'vps', 'proton', 'mega', 's3') -or $accountId -notmatch "^${providerId}_[A-Za-z0-9_-]{1,128}$") {
+                continue
+            }
+            $accountCacheBase = [string](Get-SafeProperty $account 'CacheDirectory' '')
+            if (-not $accountCacheBase) { $accountCacheBase = $CacheDirectory }
+            $accountSharedVfs = Join-Path $accountCacheBase 'vfs'
+            if ($targetSet.Add($accountSharedVfs)) { $targets.Add($accountSharedVfs) }
+            $accountCachePath = Join-Path $accountCacheBase $accountId
+            if ($targetSet.Add($accountCachePath)) { $targets.Add($accountCachePath) }
+        }
+    }
+
+    foreach ($legacyMountKey in @('gdrive', 'terabox')) {
+        $legacyCachePath = Join-Path $CacheDirectory $legacyMountKey
+        if ($targetSet.Add($legacyCachePath)) { $targets.Add($legacyCachePath) }
+    }
+
+    if (Test-Path -LiteralPath $CacheDirectory -PathType Container) {
+        foreach ($existingDir in @(Get-ChildItem -LiteralPath $CacheDirectory -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($existingDir.Name -match '^(?:gdrive|terabox|vps|proton|mega|s3)(?:_[A-Za-z0-9_-]{1,128})?$') {
+                if ($targetSet.Add($existingDir.FullName)) { $targets.Add($existingDir.FullName) }
+            }
+        }
+    }
+
+    return @($targets.ToArray())
+}
 
 function Invoke-StartupCacheRecovery {
     [CmdletBinding()]
     param(
         [string]$CacheDirectory = '',
-        [string[]]$MountCacheDirectories = @()
+        [string[]]$MountCacheDirectories = @(),
+        [string[]]$ActiveCachePaths = @(),
+        [switch]$ActiveCacheOwnershipKnown,
+        [switch]$CleanSettledVfs,
+        [int]$SettledVfsMinAgeSeconds = 60
     )
 
     if (-not $CacheDirectory) {
@@ -1219,11 +1915,55 @@ function Invoke-StartupCacheRecovery {
         }
     }
 
+    $vfsSweep = Invoke-CacheVfsSweep `
+        -CacheDirectory $CacheDirectory `
+        -Targets $recoveryTargets `
+        -ActiveCachePaths $ActiveCachePaths `
+        -ActiveCacheOwnershipKnown:$ActiveCacheOwnershipKnown `
+        -AllowSettledActiveRoots `
+        -CleanSettledVfs:$CleanSettledVfs `
+        -SettledVfsMinAgeSeconds $SettledVfsMinAgeSeconds `
+        -RemoveEmptyAccountRoots
+
+    $recoveredFiles += [int]$vfsSweep.CleanedFiles
+    $recoveredBytes += [int64]$vfsSweep.CleanedBytes
+    foreach ($sweepErr in @($vfsSweep.Errors)) {
+        $errors.Add([string]$sweepErr)
+    }
+
     return [ordered]@{
         RecoveredFiles = $recoveredFiles
         RecoveredBytes = $recoveredBytes
+        CleanedVfsFiles = [int]$vfsSweep.CleanedFiles
+        CleanedVfsBytes = [int64]$vfsSweep.CleanedBytes
+        PreservedDirtyFiles = [int]$vfsSweep.PreservedDirtyFiles
+        RemovedEmptyDirs = [int]$vfsSweep.RemovedEmptyDirs
         Errors = @($errors.ToArray())
     }
+}
+
+function Invoke-ShutdownCacheCleanup {
+    [CmdletBinding()]
+    param(
+        [string]$CacheDirectory = '',
+        [string[]]$MountCacheDirectories = @(),
+        [string[]]$ActiveCachePaths = @(),
+        [switch]$ActiveCacheOwnershipKnown
+    )
+
+    if (-not $CacheDirectory) {
+        $settings = Get-NSCloudDriveSettings
+        $CacheDirectory = if ($settings.CacheDirectory) { $settings.CacheDirectory } else { Get-CacheDefaultDirectory }
+    }
+
+    $managedTargets = @(Get-ManagedCacheDirectories -CacheDirectory $CacheDirectory -MountCacheDirectories $MountCacheDirectories)
+
+    return (Invoke-CacheVfsSweep `
+        -CacheDirectory $CacheDirectory `
+        -Targets $managedTargets `
+        -ActiveCachePaths $ActiveCachePaths `
+        -ActiveCacheOwnershipKnown:$ActiveCacheOwnershipKnown `
+        -RemoveEmptyAccountRoots)
 }
 
 # ==============================================================================
@@ -1273,10 +2013,10 @@ function Get-DetailedCacheFileList {
     foreach ($mDir in $managedDirs) {
         if (-not (Test-Path -LiteralPath $mDir -PathType Container)) { continue }
         $dirName = [System.IO.Path]::GetFileName($mDir.TrimEnd('\', '/'))
-        $accountLabel = if ($accountMap.ContainsKey($dirName)) { $accountMap[$dirName] } else { $dirName }
+        $isSharedVfsDir = [string]::Equals($dirName, 'vfs', [System.StringComparison]::OrdinalIgnoreCase)
 
         # Scan files inside vfs directory (actual cached data chunks / files)
-        $vfsDir = Join-Path $mDir 'vfs'
+        $vfsDir = if ($isSharedVfsDir) { $mDir } else { Join-Path $mDir 'vfs' }
         $scanTarget = if (Test-Path -LiteralPath $vfsDir -PathType Container) { $vfsDir } else { $mDir }
 
         $files = Get-ChildItem -LiteralPath $scanTarget -Recurse -File -Force -ErrorAction SilentlyContinue
@@ -1287,6 +2027,9 @@ function Get-DetailedCacheFileList {
             # Skip the account-root sidecars, not remote filenames containing that text.
             if ($namespaceInfo.IsVfsMeta) { continue }
 
+            $entryAccountId = if ($isSharedVfsDir -and $namespaceInfo.RemoteKey) { [string]$namespaceInfo.RemoteKey } else { $dirName }
+            $accountLabel = if ($accountMap.ContainsKey($entryAccountId)) { $accountMap[$entryAccountId] } else { $entryAccountId }
+
             $len = [int64]$f.Length
             $isInUse = Test-FileInUse -FilePath $f.FullName
             $isVfsEntry = [bool]$namespaceInfo.IsVfs
@@ -1294,7 +2037,7 @@ function Get-DetailedCacheFileList {
             $isKnownCleanVfsEntry = $false
             if ($isVfsEntry) {
                 $isOwnedByActiveMount = Test-CachePathWithinRoots -Path $f.FullName -Roots @($ownershipSnapshot.ActiveRoots) -Comparison $pathComparison
-                $managedRoot = ConvertTo-CacheNormalizedPath $mDir
+                $managedRoot = if ($namespaceInfo.AccountRoot) { [string]$namespaceInfo.AccountRoot } else { ConvertTo-CacheNormalizedPath $mDir }
                 if ($ownershipSnapshot.ProtectedCacheRoots.Contains($managedRoot)) { $isOwnedByActiveMount = $true }
                 if ($ownershipSnapshot.OwnershipKnown -and -not $isOwnedByActiveMount) {
                     $metaPath = [string]$namespaceInfo.MetadataPath
@@ -1323,7 +2066,7 @@ function Get-DetailedCacheFileList {
 
             $fileList.Add([PSCustomObject]@{
                 Account = $accountLabel
-                AccountId = $dirName
+                AccountId = $entryAccountId
                 FileName = $f.Name
                 RelativePath = $cloudPath
                 FullPath = $f.FullName

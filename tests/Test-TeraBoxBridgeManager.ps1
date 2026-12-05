@@ -52,15 +52,20 @@ try {
     [void](New-Item -ItemType Directory -Path (Split-Path -Parent $sandboxLocalCpx) -Force)
     [System.IO.File]::WriteAllBytes($sandboxLocalCpx, [byte[]]@())
 
-    $cpxLocal = Find-CpxBinary
+    $cpxPreferred = Find-CpxBinary
+    if (-not $cpxPreferred -or [System.IO.Path]::GetFileName($cpxPreferred) -ine 'NSCloudDrive.TeraBoxBridge.exe') {
+        throw "Find-CpxBinary must prefer built-in NSCloudDrive.TeraBoxBridge.exe over external cpx.exe, got: '$cpxPreferred'"
+    }
+
+    $cpxLocal = Find-CpxBinary -PreferExternal
     if ($cpxLocal -ne $sandboxLocalCpx -or -not (Test-Path -LiteralPath $cpxLocal -PathType Leaf)) {
-        throw "Find-CpxBinary failed to resolve sandboxed local tools cpx.exe: '$cpxLocal'"
+        throw "Find-CpxBinary -PreferExternal failed to resolve sandboxed local tools cpx.exe: '$cpxLocal'"
     }
 
     if ((Get-Item -LiteralPath $fixtureCpx).Length -ne 0 -or (Get-Item -LiteralPath $sandboxLocalCpx).Length -ne 0) {
         throw 'Fixture binaries must remain untouched placeholders and never be executed.'
     }
-    Write-Output "  [PASS] Real Find-CpxBinary verified with explicit override fixtures: $cpxCustom"
+    Write-Output "  [PASS] Real Find-CpxBinary prefers built-in bridge and honors explicit/PreferExternal overrides: $cpxPreferred"
 
     # 1b. Verify built-in bridge discovery/auto-compile when external cpx.exe is absent
     Remove-Item -LiteralPath $sandboxLocalCpx -Force
@@ -130,7 +135,25 @@ try {
     if (-not $decWsJson.Contains('mock_unit_test_session_cookie') -or -not $decWsJson.Contains('mock_jstoken_123')) {
         throw 'Decrypted web session JSON missing expected fields'
     }
-    Write-Output '  [PASS] DPAPI secret generation and CloudPlayX entropy interoperability verified'
+
+    # Verify restrictive ACLs (inherited ACEs stripped; CurrentUser + SYSTEM only) on key files
+    $daemonDir = Join-Path $testRoot 'daemon-acl-test'
+    [void](Set-TeraBoxBridgeDaemonControlSecret -DaemonDirectory $daemonDir)
+    $daemonKeyFile = Join-Path $daemonDir 'daemon.key'
+    $userSidVal = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    foreach ($kf in @($daemonKeyFile, $bridgeKeyFile, $sessionKeyFile)) {
+        if (-not (Test-Path -LiteralPath $kf -PathType Leaf)) { throw "Expected key file missing: $kf" }
+        $acl = Get-Acl -LiteralPath $kf
+        if (-not $acl.AreAccessRulesProtected) {
+            throw "Key file must strip inherited ACEs: $kf"
+        }
+        $allowedSids = @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value })
+        if (@($allowedSids | Where-Object { $_ -notin @($userSidVal, 'S-1-5-18') }).Count -gt 0 -or
+            @($acl.Access | Where-Object { $_.IsInherited }).Count -gt 0) {
+            throw "Key file ACL allows unexpected identity or inherited rule ($kf): $($allowedSids -join ', ')"
+        }
+    }
+    Write-Output '  [PASS] DPAPI secret generation, restrictive ACLs, and CloudPlayX entropy interoperability verified'
 
     # 4. Test rclone environment variable construction
     $rcloneBinary = if (-not [string]::IsNullOrWhiteSpace($origLocalAppData)) {

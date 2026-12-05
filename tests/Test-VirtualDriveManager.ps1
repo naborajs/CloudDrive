@@ -265,26 +265,41 @@ if ($mountArgs[0] -ne 'mount' -or
     $mountArgs[1] -ne 'gdrive:' -or
     $mountArgs[2] -ne 'T:\' -or
     $mountArgs -contains '--read-only' -or
+    $mountArgs -contains '--rc-no-auth' -or
     $mountArgs -notcontains '--vfs-cache-mode' -or
     $mountArgs -notcontains 'writes' -or
     $mountArgs -notcontains '5m' -or
+    $mountArgs -notcontains '--vfs-cache-poll-interval' -or
+    $mountArgs -notcontains '20s' -or
     $mountArgs -notcontains '--network-mode' -or
     $mountArgs -notcontains '--ask-password=false' -or
     $mountArgs -notcontains '--dir-cache-time' -or
+    $mountArgs -notcontains '72h' -or
     $mountArgs -notcontains '--attr-timeout' -or
+    $mountArgs -notcontains '30s' -or
+    $mountArgs -notcontains '--vfs-read-ahead' -or
+    $mountArgs -notcontains '16M' -or
+    $mountArgs -notcontains '--vfs-write-back' -or
+    $mountArgs -notcontains '1s' -or
     $mountArgs -notcontains '--links') {
     throw "Mount arguments failed verification (should be read-write by default): $($mountArgs -join ' ')"
+}
+if (-not $onLinux -and $mountArgs -notcontains '--ThreadCount=24') {
+    throw "Expected --ThreadCount=24 in Windows mount arguments: $($mountArgs -join ' ')"
 }
 
 $roMountArgs = Build-RcloneMountArguments -RemoteName 'gdrive' -DriveLetter 'T' -CacheDirectory $env:TEMP -ConfigPath '' -ReadOnly -FixedDisk -RcPort 5599 -LogFile 'C:\Temp\rclone-gdrive.log'
 if ($roMountArgs -notcontains '--read-only' -or
     $roMountArgs -contains '--network-mode' -or
+    $roMountArgs -contains '--rc-no-auth' -or
     $roMountArgs -notcontains '--rc' -or
+    $roMountArgs -notcontains '--rc-user' -or
+    $roMountArgs -notcontains '--rc-pass' -or
     $roMountArgs -notcontains '127.0.0.1:5599' -or
     $roMountArgs -notcontains 'C:\Temp\rclone-gdrive.log') {
     throw "Read-only / FixedDisk / RC mount arguments failed verification: $($roMountArgs -join ' ')"
 }
-Write-Output '  [PASS] Mount arguments builder (read-write default, read-only, fixed-disk, RC) verified'
+Write-Output '  [PASS] Mount arguments builder (read-write default, read-only, fixed-disk, authenticated RC, ThreadCount=24) verified'
 
 # 5. Test VirtualDriveStatus, Find-ActiveMountProcess, Get-VirtualDriveRcPort, and ownership matching with mocked snapshot
 $savedSnapshotFunc = Save-TestFunctionState 'Get-VirtualDriveMountProcessSnapshot'
@@ -665,5 +680,398 @@ if ([NSCloudDrive.VirtualDriveKeepAliveHelper]::PingRc(0)) {
     throw 'Expected VirtualDriveKeepAliveHelper.PingRc(0) to return false'
 }
 Write-Output '  [PASS] VirtualDriveHelper and VirtualDriveKeepAliveHelper CLR helpers verified'
+
+# 15. Test shared rclone rcd argument builder, remote naming, env-to-config spec, and DPAPI session state
+$rcdArgs = Build-RcloneSharedDaemonArguments -Port 5579 -User 'nscd_u1' -Pass 'secret_pass_123' -CacheDirectory $env:TEMP -LogFile 'C:\Temp\rcd.log'
+if ($rcdArgs[0] -ne 'rcd' -or
+    $rcdArgs -contains '--rc' -or
+    $rcdArgs -contains '--rc-no-auth' -or
+    $rcdArgs -notcontains '--rc-addr' -or
+    $rcdArgs -notcontains '127.0.0.1:5579' -or
+    $rcdArgs -notcontains '--rc-user' -or
+    $rcdArgs -notcontains '--rc-pass' -or
+    $rcdArgs -notcontains '--config') {
+    throw "Build-RcloneSharedDaemonArguments verification failed: $($rcdArgs -join ' ')"
+}
+if ((Resolve-VirtualDriveRemoteName -RemoteName 'gdrive' -ProviderId 'gdrive' -AccountId 'gdrive_acc1') -ne 'gdrive_acc1' -or
+    (Resolve-VirtualDriveRemoteName -RemoteName 'terabox' -ProviderId 'terabox' -AccountId 'acct42') -ne 'terabox_acct42' -or
+    (Resolve-VirtualDriveRemoteName -RemoteName 'vps' -ProviderId 'vps' -AccountId 'vps_host1') -ne 'vps_host1') {
+    throw 'Resolve-VirtualDriveRemoteName did not produce expected isolated remote names.'
+}
+$spec = ConvertFrom-RcloneEnvironmentToConfigSpec -RemoteName 'gdrive' -ProviderId 'gdrive' -UniqueRemoteName 'gdrive_acc1' -EnvironmentVariables @{
+    RCLONE_CONFIG_GDRIVE_TYPE = 'drive'
+    RCLONE_CONFIG_GDRIVE_SCOPE = 'drive'
+    RCLONE_CONFIG_GDRIVE_TOKEN = '{"access_token":"tok1"}'
+    CUSTOM_FLAG = 'keep_me'
+}
+if ($spec.Type -ne 'drive' -or $spec.Parameters['scope'] -ne 'drive' -or $spec.Parameters['token'] -ne '{"access_token":"tok1"}' -or
+    $spec.Parameters['chunk_size'] -ne '32M' -or $spec.NonConfigEnv['CUSTOM_FLAG'] -ne 'keep_me') {
+    throw 'ConvertFrom-RcloneEnvironmentToConfigSpec failed to parse remote parameters.'
+}
+
+$rcdSessionSandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('vdm_rcd_session_' + [Guid]::NewGuid().ToString('N'))
+[void][System.IO.Directory]::CreateDirectory($rcdSessionSandbox)
+$stateOverridePath = Join-Path $rcdSessionSandbox 'rcd-session.key'
+$prevSharedSess = $script:SharedRcdSession
+try {
+    Set-SharedRcdSessionStatePathOverride -Path $stateOverridePath
+    $saved = Save-SharedRcdSessionState -Session @{
+        Pid = $PID
+        Port = 5579
+        User = 'nscd_u1'
+        Pass = 'super_secret_ephemeral_pass'
+        CacheDirectory = $rcdSessionSandbox
+        LogPath = (Join-Path $rcdSessionSandbox 'rclone-rcd.log')
+        StartedAtUtc = [DateTime]::UtcNow.ToString('o')
+        Mounts = @{
+            gdrive_acc1 = @{
+                MountKey = 'gdrive_acc1'; UniqueRemoteName = 'gdrive_acc1'; RemoteName = 'gdrive'
+                ProviderId = 'gdrive'; AccountId = 'gdrive_acc1'; DriveLetter = 'G'; DriveRoot = 'G:\'
+                MountPoint = 'G:'; VolumeLabel = 'Google Drive'; ReadOnly = $false; CacheDirectory = $rcdSessionSandbox
+                CacheMaxGigabytes = 20; InitialBwLimit = ''; VfsCacheMaxAge = '5m'; Fs = 'gdrive_acc1:'
+                DiskCachePath = ''; DiskCacheMetaPath = ''; MountedAtUtc = [DateTime]::UtcNow.ToString('o')
+            }
+        }
+    }
+    if (-not (Test-Path -LiteralPath $stateOverridePath -PathType Leaf)) {
+        throw 'Save-SharedRcdSessionState did not create protected session state file.'
+    }
+    if (-not $onLinux) {
+        $rawBytes = [System.IO.File]::ReadAllText($stateOverridePath, [System.Text.Encoding]::UTF8)
+        if ($rawBytes -match 'super_secret_ephemeral_pass') {
+            throw 'Protected rcd-session.key must not contain plaintext RC password on Windows.'
+        }
+        $rcdAcl = Get-Acl -LiteralPath $stateOverridePath
+        if (-not $rcdAcl.AreAccessRulesProtected) {
+            throw 'rcd-session.key must strip inherited ACEs (AreAccessRulesProtected = true).'
+        }
+        $userSidVal = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $allowedSids = @($rcdAcl.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value })
+        if (@($allowedSids | Where-Object { $_ -notin @($userSidVal, 'S-1-5-18') }).Count -gt 0 -or
+            @($rcdAcl.Access | Where-Object { $_.IsInherited }).Count -gt 0) {
+            throw "rcd-session.key ACL must allow only CurrentUser and SYSTEM without inherited rules (found: $($allowedSids -join ', '))"
+        }
+    }
+    $script:SharedRcdSession = $null
+    $reloaded = Get-SharedRcdSessionState -IncludeStopped
+    if (-not $reloaded -or $reloaded['User'] -ne 'nscd_u1' -or $reloaded['Pass'] -ne 'super_secret_ephemeral_pass' -or
+        -not $reloaded['Mounts'].ContainsKey('gdrive_acc1')) {
+        throw 'Get-SharedRcdSessionState failed to roundtrip protected session state.'
+    }
+    Clear-SharedRcdSessionState
+    if (Test-Path -LiteralPath $stateOverridePath -PathType Leaf) {
+        throw 'Clear-SharedRcdSessionState did not remove protected session state file.'
+    }
+} finally {
+    $script:SharedRcdSession = $prevSharedSess
+    Set-SharedRcdSessionStatePathOverride -Path ''
+    Remove-Item -LiteralPath $rcdSessionSandbox -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Output '  [PASS] Shared rclone rcd args, remote naming, config spec, and DPAPI session state verified'
+
+# 16. Live single rclone rcd multi-mount, auth enforcement, scoped unmount, and watchdog recovery integration test
+$liveRclone = Find-RcloneBinary
+if (-not $onLinux -and $liveRclone -and (Test-WinFspInstalled)) {
+    $liveSandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('vdm_live_rcd_' + [Guid]::NewGuid().ToString('N'))
+    $liveDataRoot = Join-Path $liveSandbox 'data'
+    $liveCacheDir = Join-Path $liveSandbox 'cache'
+    $srcDir1 = Join-Path $liveSandbox 'src1'
+    $srcDir2 = Join-Path $liveSandbox 'src2'
+    foreach ($d in @($liveDataRoot, $liveCacheDir, $srcDir1, $srcDir2)) {
+        [void][System.IO.Directory]::CreateDirectory($d)
+    }
+    [System.IO.File]::WriteAllText((Join-Path $srcDir1 'one.txt'), 'mount-one-data')
+    [System.IO.File]::WriteAllText((Join-Path $srcDir2 'two.txt'), 'mount-two-data')
+
+    $letter1 = Get-NextAvailableDriveLetter 'Q'
+    $letter2 = ''
+    foreach ($cand in @('R', 'S', 'U', 'V', 'W', 'X', 'Y', 'Z')) {
+        if ($cand -ne $letter1 -and (Test-DriveLetterAvailable $cand)) { $letter2 = $cand; break }
+    }
+    if (-not $letter2) { throw 'Could not allocate two free drive letters for live rcd test.' }
+
+    $savedDataRootFuncLive = Save-TestFunctionState 'Get-NSCloudDriveDataRoot'
+    $savedConfigRootFuncLive = Save-TestFunctionState 'Get-NSCloudDriveConfigRoot'
+    $savedSettingsFuncLive = Save-TestFunctionState 'Get-NSCloudDriveSettings'
+    $global:TestLiveRcdDataRoot = $liveDataRoot
+    $global:TestLiveRcdConfigRoot = Join-Path $liveSandbox 'config'
+    $global:TestLiveRcdCacheDir = $liveCacheDir
+    $prevSharedSessLive = $script:SharedRcdSession
+    $prevSpecsLive = $script:SharedRcdMountSpecs.Clone()
+    $prevActiveProcsLive = $script:ActiveMountProcesses.Clone()
+    $prevDriveMapLive = $script:ProviderDriveMapping.Clone()
+    $oldLiveRcloneEnv = $env:RCLONE_EXE_PATH
+    $script:SharedRcdSession = $null
+    $script:SharedRcdMountSpecs = @{}
+    $script:ActiveMountProcesses = @{}
+    $script:ProviderDriveMapping = @{}
+
+    try {
+        $env:RCLONE_EXE_PATH = $liveRclone
+        Set-Item -Path Function:\Get-NSCloudDriveDataRoot -Value { return [string]$global:TestLiveRcdDataRoot }
+        Set-Item -Path Function:\Get-NSCloudDriveConfigRoot -Value { return [string]$global:TestLiveRcdConfigRoot }
+        Set-Item -Path Function:\Get-NSCloudDriveSettings -Value {
+            return @{ CacheDirectory = [string]$global:TestLiveRcdCacheDir; CacheMaxGigabytes = 10; PostTransferCachePolicy = 'RemoveAfterVerifiedUpload'; Accounts = @() }
+        }
+        Set-SharedRcdSessionStatePathOverride -Path (Join-Path $liveDataRoot 'runtime\rcd-session.key')
+
+        $m1 = Start-VirtualDriveMount -RemoteName 'gdrive' -ProviderId 'gdrive' -AccountId 'gdrive_live1' -DriveLetter $letter1 `
+            -VolumeLabel 'Live One' -CacheDirectory $liveCacheDir -TimeoutSeconds 30 `
+            -EnvironmentVariables @{ RCLONE_CONFIG_GDRIVE_TYPE = 'alias'; RCLONE_CONFIG_GDRIVE_REMOTE = $srcDir1 }
+        $m2 = Start-VirtualDriveMount -RemoteName 'terabox' -ProviderId 'terabox' -AccountId 'terabox_live2' -DriveLetter $letter2 `
+            -VolumeLabel 'Live Two' -CacheDirectory $liveCacheDir -TimeoutSeconds 30 `
+            -EnvironmentVariables @{ RCLONE_CONFIG_TERABOX_TYPE = 'alias'; RCLONE_CONFIG_TERABOX_REMOTE = $srcDir2 }
+
+        if ([int]$m1.ProcessId -ne [int]$m2.ProcessId -or [int]$m1.RcPort -ne [int]$m2.RcPort) {
+            throw "Expected both mounts to share ONE rclone rcd PID/port, got PID1=$($m1.ProcessId)/PID2=$($m2.ProcessId)"
+        }
+        if ((Get-Content -LiteralPath "${letter1}:\one.txt" -Raw).Trim() -ne 'mount-one-data' -or
+            (Get-Content -LiteralPath "${letter2}:\two.txt" -Raw).Trim() -ne 'mount-two-data') {
+            throw 'Mounted drives did not serve expected isolated files.'
+        }
+
+        # Verify unauthenticated RC call is rejected (401)
+        $unauthRejected = $false
+        try {
+            $null = Invoke-RestMethod -Uri "http://127.0.0.1:$($m1.RcPort)/core/version" -Method Post -ContentType 'application/json' -Body '{}' -TimeoutSec 2 -ErrorAction Stop
+        } catch { $unauthRejected = $true }
+        if (-not $unauthRejected) {
+            throw 'Shared rclone rcd RC endpoint allowed an unauthenticated request!'
+        }
+
+        # Verify per-remote vfs/stats, global CacheDir isolation, and responsiveness options
+        $vs1 = Get-VirtualDriveVfsStats -DriveLetter $letter1 -AccountId 'gdrive_live1' -ProviderId 'gdrive'
+        $vs2 = Get-VirtualDriveVfsStats -DriveLetter $letter2 -AccountId 'terabox_live2' -ProviderId 'terabox'
+        if (-not $vs1.IsActive -or -not $vs2.IsActive -or $vs1.DiskCachePath -eq $vs2.DiskCachePath) {
+            throw 'Per-remote vfs/stats did not resolve distinct active DiskCachePath roots.'
+        }
+        if ($vs1.DiskCachePath -notmatch 'src1' -or $vs2.DiskCachePath -notmatch 'src2') {
+            throw "Expected isolated VFS cache folders under global CacheDir, got '$($vs1.DiskCachePath)' and '$($vs2.DiskCachePath)'"
+        }
+        $liveSess = Get-SharedRcdSessionState
+        $rawVfs1 = Invoke-VirtualDriveRcRequest -Port ([int]$m1.RcPort) -Method 'vfs/stats' -Body @{ fs = 'gdrive_live1:' } -User ([string]$liveSess['User']) -Pass ([string]$liveSess['Pass']) -TimeoutSec 2
+        if ([int]$rawVfs1.opt.CacheMode -ne 2 -or
+            [int64]$rawVfs1.opt.DirCacheTime -ne 259200000000000 -or
+            [int64]$rawVfs1.opt.ReadAhead -ne 16777216 -or
+            [int64]$rawVfs1.opt.WriteBack -ne 1000000000 -or
+            [int64]$rawVfs1.opt.CachePollInterval -ne 20000000000) {
+            throw "Live rclone rcd vfs/stats.opt did not match required responsiveness tuning: $($rawVfs1.opt | ConvertTo-Json -Compress)"
+        }
+
+        # Verify scoped stop unmounts ONLY mount 1 and leaves mount 2 + rcd alive
+        $stop1 = Stop-VirtualDriveMount -AccountId 'gdrive_live1' -ProviderId 'gdrive' -DriveLetter $letter1
+        if (-not $stop1.Success -or -not $stop1.Verified) {
+            throw "Scoped unmount of mount 1 failed: $($stop1.Message)"
+        }
+        if (-not (Test-SharedRcdProcessAlive -ProcessId ([int]$m2.ProcessId)) -or
+            (Get-Content -LiteralPath "${letter2}:\two.txt" -Raw).Trim() -ne 'mount-two-data') {
+            throw 'Scoped unmount of mount 1 disrupted mount 2 or killed shared rclone rcd!'
+        }
+
+        # Verify watchdog recovery after unexpected rclone rcd termination
+        Stop-Process -Id ([int]$m2.ProcessId) -Force -ErrorAction Stop
+        Start-Sleep -Milliseconds 600
+        $healthAfterCrash = Test-VirtualDriveSharedDaemonHealth
+        if ($healthAfterCrash.Healthy -or -not ($healthAfterCrash.MissingMounts -contains 'terabox_live2')) {
+            throw 'Test-VirtualDriveSharedDaemonHealth failed to detect unexpected rcd exit.'
+        }
+        $recovered = Restore-VirtualDriveSharedDaemonMounts -TimeoutSeconds 30
+        if (-not $recovered.Success -or $recovered.RecoveredCount -ne 1 -or
+            (Get-Content -LiteralPath "${letter2}:\two.txt" -Raw).Trim() -ne 'mount-two-data') {
+            throw 'Restore-VirtualDriveSharedDaemonMounts failed to recreate and remount drive 2.'
+        }
+
+        $stopAll = Stop-VirtualDriveMount
+        if (-not $stopAll.Success -or -not $stopAll.Verified) {
+            throw "Unscoped Stop-VirtualDriveMount failed: $($stopAll.Message)"
+        }
+        Write-Output "  [PASS] Live single rclone rcd multi-mount, Basic Auth, scoped unmount, and watchdog recovery verified (PID $($m1.ProcessId) -> recovered PID $($recovered.DaemonProcessId))"
+    } finally {
+        try { Stop-VirtualDriveMount | Out-Null } catch { }
+        $env:RCLONE_EXE_PATH = $oldLiveRcloneEnv
+        Set-SharedRcdSessionStatePathOverride -Path ''
+        Restore-TestFunctionState 'Get-NSCloudDriveDataRoot' $savedDataRootFuncLive
+        Restore-TestFunctionState 'Get-NSCloudDriveConfigRoot' $savedConfigRootFuncLive
+        Restore-TestFunctionState 'Get-NSCloudDriveSettings' $savedSettingsFuncLive
+        Remove-Variable -Name TestLiveRcdDataRoot, TestLiveRcdConfigRoot, TestLiveRcdCacheDir -Scope Global -ErrorAction SilentlyContinue
+        $script:SharedRcdSession = $prevSharedSessLive
+        $script:SharedRcdMountSpecs = $prevSpecsLive
+        $script:ActiveMountProcesses = $prevActiveProcsLive
+        $script:ProviderDriveMapping = $prevDriveMapLive
+        Remove-Item -LiteralPath $liveSandbox -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# 17. Test unscoped & scoped Stop-VirtualDriveMount stops TeraBox bridge tenants (even when AccountId lacks 'terabox')
+if (-not $onLinux) {
+    $tbStopSandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('vdm_tb_stop_' + [Guid]::NewGuid().ToString('N'))
+    [void][System.IO.Directory]::CreateDirectory($tbStopSandbox)
+    $tbStatePath = Join-Path $tbStopSandbox 'rcd-session.key'
+    $savedTbCim = Save-TestFunctionState 'Get-CimInstance'
+    $savedTbBridgeStop = Save-TestFunctionState 'Stop-TeraBoxBridge'
+    $savedTbClearDrive = Save-TestFunctionState 'Clear-StaleDriveLetterMapping'
+    $savedTbAccounts = Save-TestFunctionState 'Get-CloudAccounts'
+    $savedTbAccount = Save-TestFunctionState 'Get-CloudAccount'
+    $prevTbSess = $script:SharedRcdSession
+    $global:TestTbStoppedBridges = [System.Collections.Generic.List[string]]::new()
+    try {
+        Set-SharedRcdSessionStatePathOverride -Path $tbStatePath
+        Set-Item -Path Function:\Get-CimInstance -Value { param([string]$ClassName, [string]$Filter) return @() }
+        Set-Item -Path Function:\Clear-StaleDriveLetterMapping -Value { param([string]$DriveLetter = '', [string]$VolumeLabel = '') }
+        Set-Item -Path Function:\Get-CloudAccounts -Value { return @(@{ Id = 'custom_acct_99'; ProviderId = 'terabox'; DriveLetter = 'T' }) }
+        Set-Item -Path Function:\Get-CloudAccount -Value { param([string]$AccountId = '') if ($AccountId -eq 'custom_acct_99') { return @{ Id = 'custom_acct_99'; ProviderId = 'terabox'; DriveLetter = 'T' } }; return $null }
+        Set-Item -Path Function:\Stop-TeraBoxBridge -Value {
+            param([string]$AccountId = '')
+            $global:TestTbStoppedBridges.Add([string]$AccountId)
+            return $true
+        }
+
+        [void](Save-SharedRcdSessionState -Session @{
+            Pid = 999999; Port = 5579; User = 'u'; Pass = 'p'; CacheDirectory = $tbStopSandbox; LogPath = (Join-Path $tbStopSandbox 'rcd.log'); StartedAtUtc = [DateTime]::UtcNow.ToString('o')
+            Mounts = @{
+                custom_acct_99 = @{
+                    MountKey = 'custom_acct_99'; UniqueRemoteName = 'terabox_custom_acct_99'; RemoteName = 'terabox'
+                    ProviderId = 'terabox'; AccountId = 'custom_acct_99'; DriveLetter = 'T'; DriveRoot = 'T:\'
+                    MountPoint = 'T:'; VolumeLabel = 'TeraBox'; ReadOnly = $false; CacheDirectory = $tbStopSandbox
+                    CacheMaxGigabytes = 10; InitialBwLimit = ''; VfsCacheMaxAge = '5m'; Fs = 'terabox_custom_acct_99:'
+                    DiskCachePath = ''; DiskCacheMetaPath = ''; MountedAtUtc = [DateTime]::UtcNow.ToString('o')
+                }
+            }
+        })
+
+        # Unscoped Stop-VirtualDriveMount (simulates --stop-mounts when rcd exited or was cleared)
+        [void](Stop-VirtualDriveMount)
+        if (-not $global:TestTbStoppedBridges.Contains('custom_acct_99')) {
+            throw "Unscoped Stop-VirtualDriveMount failed to stop TeraBox bridge for non-literal AccountId 'custom_acct_99'."
+        }
+
+        # Scoped Stop-VirtualDriveMount with only -AccountId 'custom_acct_99' (without -ProviderId)
+        $global:TestTbStoppedBridges.Clear()
+        [void](Stop-VirtualDriveMount -AccountId 'custom_acct_99')
+        if (-not $global:TestTbStoppedBridges.Contains('custom_acct_99')) {
+            throw "Scoped Stop-VirtualDriveMount -AccountId 'custom_acct_99' failed to stop TeraBox bridge."
+        }
+        Write-Output '  [PASS] Unscoped and scoped Stop-VirtualDriveMount stop TeraBox bridge tenants for arbitrary AccountIds'
+    } finally {
+        $script:SharedRcdSession = $prevTbSess
+        Set-SharedRcdSessionStatePathOverride -Path ''
+        Restore-TestFunctionState 'Get-CimInstance' $savedTbCim
+        Restore-TestFunctionState 'Stop-TeraBoxBridge' $savedTbBridgeStop
+        Restore-TestFunctionState 'Clear-StaleDriveLetterMapping' $savedTbClearDrive
+        Restore-TestFunctionState 'Get-CloudAccounts' $savedTbAccounts
+        Restore-TestFunctionState 'Get-CloudAccount' $savedTbAccount
+        Remove-Variable -Name TestTbStoppedBridges -Scope Global -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tbStopSandbox -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# 15. Verify VirtualDriveHelper.PrewarmRoot sends async recursive vfs/refresh for Google Drive mounts only
+$prewarmCode = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace NSCloudDrive.Tests {
+    public sealed class MockRcPrewarmServer : IDisposable {
+        private readonly HttpListener _listener;
+        private readonly Thread _thread;
+        private readonly object _lock = new object();
+        private volatile bool _stopped;
+        public readonly List<string> Requests = new List<string>();
+        public int Port { get; private set; }
+
+        public MockRcPrewarmServer() {
+            var tcp = new TcpListener(IPAddress.Loopback, 0);
+            tcp.Start();
+            Port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+            tcp.Stop();
+
+            _listener = new HttpListener();
+            _listener.Prefixes.Add("http://127.0.0.1:" + Port + "/");
+            _listener.Start();
+            _thread = new Thread(AcceptLoop) { IsBackground = true };
+            _thread.Start();
+        }
+
+        private void AcceptLoop() {
+            while (!_stopped && _listener.IsListening) {
+                HttpListenerContext ctx = null;
+                try { ctx = _listener.GetContext(); } catch { break; }
+                try {
+                    string body = "";
+                    using (var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8)) {
+                        body = sr.ReadToEnd();
+                    }
+                    lock (_lock) {
+                        Requests.Add(ctx.Request.Url.AbsolutePath + "|" + body);
+                        Monitor.PulseAll(_lock);
+                    }
+                    byte[] ok = Encoding.UTF8.GetBytes("{}");
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentType = "application/json";
+                    ctx.Response.ContentLength64 = ok.Length;
+                    ctx.Response.OutputStream.Write(ok, 0, ok.Length);
+                    ctx.Response.Close();
+                } catch { }
+            }
+        }
+
+        public bool WaitForCount(int targetCount, int timeoutMs) {
+            var deadline = Environment.TickCount + timeoutMs;
+            lock (_lock) {
+                while (Requests.Count < targetCount) {
+                    int remaining = deadline - Environment.TickCount;
+                    if (remaining <= 0) return false;
+                    Monitor.Wait(_lock, remaining);
+                }
+                return true;
+            }
+        }
+
+        public string[] Snapshot() {
+            lock (_lock) { return Requests.ToArray(); }
+        }
+
+        public void Dispose() {
+            _stopped = true;
+            try { _listener.Stop(); _listener.Close(); } catch { }
+        }
+    }
+}
+'@
+Add-Type -TypeDefinition $prewarmCode -Language CSharp -ErrorAction Stop
+$prewarmServer = [NSCloudDrive.Tests.MockRcPrewarmServer]::new()
+try {
+    [NSCloudDrive.VirtualDriveHelper]::PrewarmRoot($prewarmServer.Port, 'rcuser', 'rcpass', 'gdrive_acc1:')
+    if (-not $prewarmServer.WaitForCount(2, 4000)) {
+        throw "Timed out waiting for gdrive PrewarmRoot RC calls. Observed: $($prewarmServer.Snapshot() -join '; ')"
+    }
+    $gdSnapshot = @($prewarmServer.Snapshot())
+    if (-not ($gdSnapshot | Where-Object { $_ -like '/vfs/stats|*' })) {
+        throw "Expected /vfs/stats during gdrive PrewarmRoot, got: $($gdSnapshot -join '; ')"
+    }
+    $refreshHit = @($gdSnapshot | Where-Object { $_ -like '/vfs/refresh|*' })
+    if ($refreshHit.Count -ne 1 -or $refreshHit[0] -notmatch '"recursive":"true"' -or $refreshHit[0] -notmatch '"_async":"true"') {
+        throw "Expected async recursive /vfs/refresh during gdrive PrewarmRoot, got: $($gdSnapshot -join '; ')"
+    }
+
+    [NSCloudDrive.VirtualDriveHelper]::PrewarmRoot($prewarmServer.Port, 'rcuser', 'rcpass', 'terabox_acc1:')
+    if (-not $prewarmServer.WaitForCount(3, 4000)) {
+        throw "Timed out waiting for terabox PrewarmRoot /vfs/stats call. Observed: $($prewarmServer.Snapshot() -join '; ')"
+    }
+    [void]$prewarmServer.WaitForCount(4, 250)
+    $allSnapshot = @($prewarmServer.Snapshot())
+    $tbRefreshCount = @($allSnapshot | Where-Object { $_ -like '/vfs/refresh|*' -and $_ -match 'terabox_acc1' }).Count
+    if ($tbRefreshCount -ne 0) {
+        throw "Did not expect /vfs/refresh for terabox mount in PrewarmRoot, got: $($allSnapshot -join '; ')"
+    }
+    Write-Output '  [PASS] VirtualDriveHelper.PrewarmRoot warms Google Drive folder tree recursively without blocking TeraBox'
+} finally {
+    $prewarmServer.Dispose()
+}
 
 Write-Output 'All VirtualDriveManager tests passed.'
