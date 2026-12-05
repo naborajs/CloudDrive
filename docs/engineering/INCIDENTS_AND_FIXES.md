@@ -1375,3 +1375,23 @@ Desktop preference saves rewrote the account list captured at application startu
 - `tests/Run-AllTests.ps1`: **55 Passed, 0 Failed (exit 0)**.
 - Clean empty-`APPDATA`/`LOCALAPPDATA` isolation suites (**6/6 passed, exit 0**): `Test-StartupBehavior.ps1`, `Test-VirtualDriveManager.ps1`, `Test-TeraBoxBridgeE2E.ps1`, `Test-CacheManagement.ps1`, `Test-SecurityAudit.ps1`, and `tests/Test-DaemonUiLifecycle.ps1`.
 - Live 4-drive benchmark (`G:`, `I:`, `T:`, `V:`): `Get-ChildItem` latency `G:\` 2.5 ms, `I:\` 1.0 ms, `T:\` 0.7 ms, `V:\` 1.9 ms; 1 `--daemon` (`0` `System.Management.Automation.dll` modules), 1 `rclone rcd`, 1 `NSCloudDrive.TeraBoxBridge.exe`, 0 `cpx.exe`, 0 UI; idle RAM after `>=120s` trim **21.62 MB PrivWS / 35.12 MB WS / 142.12 MB Commit** (down from **42.42 MB PrivWS / 211.55 MB WS / 481.44 MB Commit** — **-83.4% Working Set, -70.5% Private Commit**).
+
+## Directory Opening Lag, Stuck `250Ki` Bandwidth Cap, and TeraBox `empty dlink` `502` Failure (`ISSUE-49`, 2026-12-05)
+
+**Observed symptoms:**
+1. Opening files in Google Drive (`G:\CommissionBill.pdf`, 15 KB) crawled at ~888 B/s and Explorer folder opens stalled across mounted drives.
+2. Opening images in TeraBox (`T:` / `I:`) spun indefinitely and failed with `TeraBox filemetas returned empty dlink.: 502 Bad Gateway` in `rclone-rcd.log`.
+
+**Root causes:**
+1. **`rclone rcd` global `--tpslimit 10` (`src/services/VirtualDriveManager.ps1`)**: `Build-RcloneSharedDaemonArguments` applied `--tpslimit 10` globally across the shared `rclone rcd` process, throttling all 4 drives (including local `127.0.0.1` TeraBox WebDAV `PROPFIND`/`GET` calls and VPS SFTP) to 10 requests/second with burst 1.
+2. **Stuck `250Ki` symmetric `core/bwlimit` (`src/services/AdaptiveBandwidthManager.ps1`, `VirtualDriveManager.ps1`, `NSCloudDrive.ps1`)**: With `BandwidthPolicy = "Adaptive"`, any ICMP latency jitter returned `'250k'` even when zero uploads were running (`ObservedUploadSpeedBytesPerSec == 0`); `rclone` `core/bwlimit` applied `250Ki` symmetrically to **both** downloads (`Rx`) and uploads (`Tx`), and `--ui` exit left `250Ki` stuck on `rclone rcd`.
+3. **TeraBox `/api/filemetas` empty `info` on `fsids=` (`src/bridge/TeraBoxWebDavBridge.cs`)**: On `dm.1024terabox.com`, `/api/filemetas?...&dlink=1&fsids=[<id>]` returned `{"errno":0,"info":[]}`, whereas `target=["<path>"]` returned the valid `dlink`. `DirCacheTtl` was also 2s, increasing repeat `PROPFIND` round-trips.
+
+**Fixes:**
+1. Updated `GetDownloadLinkAsync` / `StreamDownloadAsync` in `src/bridge/TeraBoxWebDavBridge.cs` to query `filemetas` by `target=["<entry.Path>"]` first with `try/catch` fallback to `fsids=[<entry.FsId>]`, and raised `DirCacheTtl` to `15s`.
+2. Removed global `--tpslimit 10` from `Build-RcloneSharedDaemonArguments` in `src/services/VirtualDriveManager.ps1`, configured Google Drive `pacer_min_sleep=10ms`, `chunk_size=32M`, `upload_cutoff=32M` in `config/create`, and normalized single-value limits in `Set-VirtualDriveBandwidthLimit` / `Start-VirtualDriveMount` to upload-only `${Rate}:off` so reads (`Rx`) are never throttled.
+3. Updated `Calculate-AdaptiveBandwidthTarget` in `src/services/AdaptiveBandwidthManager.ps1` to throttle only when `ObservedUploadSpeedBytesPerSec > 100000.0` (never on idle reads/jitter), and reset adaptive limits to `'off'` inside `Stop-NSUiBackgroundWorkersAndPool` (`src/NSCloudDrive.ps1`) on UI exit.
+
+**Verification:**
+- `tests/Run-AllTests.ps1`: **55 Passed, 0 Failed (exit 0)** (after rebuilding `NSCloudDrive.exe` and `NSCloudDrive.TeraBoxBridge.exe`).
+- Live verification across all 4 mounted drives (`G:`, `I:`, `T:`, `V:`): `bwlimit=off` (`Rx=-1`, `Tx=-1`), `TPSLimit=0`, `Get-ChildItem` latency `G:\` **14.4 ms**, `I:\` **1.2 ms**, `T:\` **0.9 ms**, `V:\` **2.2 ms**; `G:\CommissionBill.pdf` (`15,167` bytes) read in **1.04 s** cold / **0.82 s** warm; TeraBox `IMG-20240603-WA0001.jpg` (`472,117` bytes) read in **1.44 s** with zero `502` errors; `--ui` exited cleanly to `0 MB`.
