@@ -22,26 +22,112 @@ $script:AdaptiveBandwidthState = [hashtable]::Synchronized(@{
     StepDownCount = 0
 })
 
-$script:KnownLatencySensitiveProcesses = @(
-    'steam', 'valorant', 'riotclientservices', 'leagueclient',
-    'cs2', 'dota2', 'fortniteclient-win64-shipping', 'discord',
-    'zoom', 'teams', 'obs64'
+$script:AdaptiveBandwidthSettingsCache = @{
+    Path = ''
+    Exists = $false
+    LastWriteTimeUtc = [DateTime]::MinValue
+    Length = -1L
+    CachedAtUtc = [DateTime]::MinValue
+    Settings = $null
+}
+
+function Reset-AdaptiveBandwidthSettingsCache {
+    [CmdletBinding()]
+    param()
+
+    $script:AdaptiveBandwidthSettingsCache.Path = ''
+    $script:AdaptiveBandwidthSettingsCache.Exists = $false
+    $script:AdaptiveBandwidthSettingsCache.LastWriteTimeUtc = [DateTime]::MinValue
+    $script:AdaptiveBandwidthSettingsCache.Length = -1L
+    $script:AdaptiveBandwidthSettingsCache.CachedAtUtc = [DateTime]::MinValue
+    $script:AdaptiveBandwidthSettingsCache.Settings = $null
+}
+
+function Get-CachedAdaptiveBandwidthSettings {
+    [CmdletBinding()]
+    param()
+
+    $settingsPath = Get-NSCloudDriveSettingsPath
+    $cache = $script:AdaptiveBandwidthSettingsCache
+    $now = [DateTime]::UtcNow
+
+    $fileInfo = [System.IO.FileInfo]::new($settingsPath)
+    $exists = $fileInfo.Exists
+
+    if ($exists) {
+        $mtimeUtc = $fileInfo.LastWriteTimeUtc
+        $length = $fileInfo.Length
+        if ($null -ne $cache.Settings -and
+            $cache.Exists -and
+            $cache.Path -eq $settingsPath -and
+            $cache.LastWriteTimeUtc -eq $mtimeUtc -and
+            $cache.Length -eq $length) {
+            return $cache.Settings
+        }
+
+        $loaded = Get-NSCloudDriveSettings
+        $cache.Path = $settingsPath
+        $cache.Exists = $true
+        $cache.LastWriteTimeUtc = $mtimeUtc
+        $cache.Length = $length
+        $cache.CachedAtUtc = $now
+        $cache.Settings = $loaded
+        return $loaded
+    }
+
+    # Missing file: cache defaults briefly (5s) so repeated Unlimited polls avoid rebuilding hashtables
+    # while still reacting quickly if a test mocks Get-NSCloudDriveSettings or creates settings.json.
+    if ($null -ne $cache.Settings -and
+        -not $cache.Exists -and
+        $cache.Path -eq $settingsPath -and
+        ($now - $cache.CachedAtUtc).TotalSeconds -lt 5) {
+        return $cache.Settings
+    }
+
+    $loaded = Get-NSCloudDriveSettings
+    $cache.Path = $settingsPath
+    $cache.Exists = $false
+    $cache.LastWriteTimeUtc = [DateTime]::MinValue
+    $cache.Length = -1L
+    $cache.CachedAtUtc = $now
+    $cache.Settings = $loaded
+    return $loaded
+}
+
+$script:KnownLatencySensitiveProcessSet = [System.Collections.Generic.HashSet[string]]::new(
+    [string[]]@(
+        'steam', 'valorant', 'riotclientservices', 'leagueclient',
+        'cs2', 'dota2', 'fortniteclient-win64-shipping', 'discord',
+        'zoom', 'teams', 'obs64'
+    ),
+    [System.StringComparer]::OrdinalIgnoreCase
 )
 
 function Test-GamingWorkloadActive {
     [CmdletBinding()]
     param()
 
+    $procs = $null
     try {
-        $activeProcs = @(Get-Process -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -ErrorAction SilentlyContinue)
-        if (-not $activeProcs -or $activeProcs.Count -eq 0) { return $false }
-
-        foreach ($p in $script:KnownLatencySensitiveProcesses) {
-            if ($activeProcs -contains $p) {
-                return $true
+        $procs = [System.Diagnostics.Process]::GetProcesses()
+        foreach ($proc in $procs) {
+            if ($null -eq $proc) { continue }
+            try {
+                if ($script:KnownLatencySensitiveProcessSet.Contains([string]$proc.ProcessName)) {
+                    return $true
+                }
+            } catch { }
+        }
+    } catch {
+    } finally {
+        if ($null -ne $procs) {
+            foreach ($proc in $procs) {
+                if ($null -ne $proc) {
+                    try { $proc.Dispose() } catch { }
+                }
             }
         }
-    } catch { }
+    }
     return $false
 }
 
@@ -147,25 +233,42 @@ function Invoke-AdaptiveBandwidthCheck {
         [hashtable]$Settings = $null
     )
 
-    if (-not $Settings) { $Settings = Get-NSCloudDriveSettings }
+    if (-not $Settings) { $Settings = Get-CachedAdaptiveBandwidthSettings }
     $policy = if ($Settings.BandwidthPolicy) { [string]$Settings.BandwidthPolicy } else { 'Unlimited' }
+
+    $nowUtc = [DateTime]::UtcNow
+    if ($policy -eq 'Unlimited') {
+        if ($script:AdaptiveBandwidthState.CurrentAppliedRate -ne 'off') {
+            Set-AllVirtualDrivesBandwidthLimit -Rate 'off' | Out-Null
+            $script:AdaptiveBandwidthState.CurrentAppliedRate = 'off'
+        }
+        $script:AdaptiveBandwidthState.LastCheckUtc = $nowUtc
+        $script:AdaptiveBandwidthState.IsCongested = $false
+        $script:AdaptiveBandwidthState.IsGamingDetected = $false
+        $script:AdaptiveBandwidthState.ObservedUploadSpeed = 0.0
+
+        return [ordered]@{
+            Policy = $policy
+            AppliedRate = 'off'
+            LatencyMs = 25.0
+            BaselineLatencyMs = [Math]::Round([double]$script:AdaptiveBandwidthState.BaselineLatencyMs, 1)
+            IsCongested = $false
+            GamingActive = $false
+            ObservedUploadSpeedBytesPerSec = 0.0
+            LastEvaluatedUtc = $nowUtc
+        }
+    }
 
     $targetRate = 'off'
     $gamingActive = $false
     $latencyMs = 25.0
     $isCongested = $false
 
-    if ($policy -eq 'Unlimited') {
-        $targetRate = 'off'
-    } elseif ($policy -eq 'MinimalBackground') {
+    if ($policy -eq 'MinimalBackground') {
         $targetRate = '256k'
         $gamingActive = $false
         $isCongested = $false
-    } elseif ($policy -eq 'Limited') {
-        $targetRate = Get-EffectiveBandwidthLimitRate -Settings $Settings
-        $gamingActive = $false
-        $isCongested = $false
-    } elseif ($policy -eq 'Custom') {
+    } elseif ($policy -eq 'Limited' -or $policy -eq 'Custom') {
         $targetRate = Get-EffectiveBandwidthLimitRate -Settings $Settings
         $gamingActive = $false
         $isCongested = $false
@@ -173,7 +276,7 @@ function Invoke-AdaptiveBandwidthCheck {
         # Policy is Adaptive
         $latencyMs = Measure-NetworkLatencyProbe
         $baseLatency = [double]$script:AdaptiveBandwidthState.BaselineLatencyMs
-        if ($Settings.DetectGamingTraffic) {
+        if ($Settings.ContainsKey('DetectGamingTraffic') -and $Settings.DetectGamingTraffic) {
             $gamingActive = Test-GamingWorkloadActive
         }
 
@@ -193,7 +296,7 @@ function Invoke-AdaptiveBandwidthCheck {
         } catch { }
 
         $script:AdaptiveBandwidthState.ObservedUploadSpeed = $totalSpeed
-        $sensitivity = if ($Settings.AdaptiveSensitivity) { [string]$Settings.AdaptiveSensitivity } else { 'Balanced' }
+        $sensitivity = if ($Settings.ContainsKey('AdaptiveSensitivity') -and $Settings.AdaptiveSensitivity) { [string]$Settings.AdaptiveSensitivity } else { 'Balanced' }
 
         $targetRate = Calculate-AdaptiveBandwidthTarget `
             -ObservedUploadSpeedBytesPerSec $totalSpeed `
