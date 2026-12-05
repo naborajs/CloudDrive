@@ -817,7 +817,6 @@ function Build-RcloneSharedDaemonArguments {
         '--ask-password=false',
         '--buffer-size', '16M',
         '--transfers', '4',
-        '--tpslimit', '10',
         '--log-level', 'ERROR'
     )
 
@@ -2164,6 +2163,12 @@ function Start-VirtualDriveMount(
         } catch { }
     }
 
+    if ($configSpec.Type -eq 'drive') {
+        if (-not $configSpec.Parameters.ContainsKey('pacer_min_sleep')) { $configSpec.Parameters['pacer_min_sleep'] = '10ms' }
+        if (-not $configSpec.Parameters.ContainsKey('chunk_size')) { $configSpec.Parameters['chunk_size'] = '32M' }
+        if (-not $configSpec.Parameters.ContainsKey('upload_cutoff')) { $configSpec.Parameters['upload_cutoff'] = '32M' }
+    }
+
     $createPayload = @{
         name = $uniqueRemoteName
         type = [string]$configSpec.Type
@@ -2181,8 +2186,9 @@ function Start-VirtualDriveMount(
     }
 
     if (-not [string]::IsNullOrEmpty($InitialBwLimit) -and $InitialBwLimit -ne 'off') {
+        $effectiveInitialBwLimit = if ($InitialBwLimit.Contains(':')) { $InitialBwLimit } else { "${InitialBwLimit}:off" }
         try {
-            $null = Invoke-VirtualDriveRcRequest -Port $rcPort -Method 'core/bwlimit' -Body @{ rate = $InitialBwLimit } -User $rcUser -Pass $rcPass -TimeoutSec 2
+            $null = Invoke-VirtualDriveRcRequest -Port $rcPort -Method 'core/bwlimit' -Body @{ rate = $effectiveInitialBwLimit } -User $rcUser -Pass $rcPass -TimeoutSec 2
         } catch { }
     }
 
@@ -3269,8 +3275,17 @@ function Set-VirtualDriveBandwidthLimit {
     $rcPort = [int]$rcCtx['RcPort']
     if ($rcPort -le 0) { return $false }
 
+    $effectiveRate = if ([string]::IsNullOrWhiteSpace($Rate) -or $Rate -eq 'off') {
+        'off'
+    } elseif ($Rate.Contains(':')) {
+        $Rate
+    } else {
+        # Never throttle file reads/downloads (Rx) or local WebDAV traffic when limiting upload rate (Tx)
+        "${Rate}:off"
+    }
+
     try {
-        $null = Invoke-VirtualDriveRcRequest -Port $rcPort -Method 'core/bwlimit' -Body @{ rate = $Rate } -User ([string]$rcCtx['RcUser']) -Pass ([string]$rcCtx['RcPass']) -TimeoutSec 2
+        $null = Invoke-VirtualDriveRcRequest -Port $rcPort -Method 'core/bwlimit' -Body @{ rate = $effectiveRate } -User ([string]$rcCtx['RcUser']) -Pass ([string]$rcCtx['RcPass']) -TimeoutSec 2
         return $true
     } catch {
         return $false
