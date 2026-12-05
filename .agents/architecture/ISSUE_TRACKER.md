@@ -78,3 +78,6 @@ This register tracks all reported defects, investigations, verified fixes, and o
 - December 3, 2026 — Detached Google Drive write cache. Clean Cache reports protected historical writes and preserves rclone-managed directories. Exact cloud verification is required before reclaiming dirty historical copies.
 
 - Desktop account restore — apply preference changes to current settings, persist connection intent and restore saved accounts through the provider contract. Verify current credentials and filesystem availability for each account.
+
+- **ISSUE-49** (2026-12-05, `COMPLETED`): Fixed global `--tpslimit 10` cross-drive throttling, upload-only `${Rate}:off` / `AdaptiveBandwidthManager` idle-read `250Ki` cap, and TeraBox `/api/filemetas` `target=` primary lookup + `15s` dir-cache TTL.
+- **ISSUE-50** (2026-12-05, `COMPLETED`): Fixed TeraBox root WebDAV `1.00 PB` quota fallback (live `1 TB` reported on `I:` & `T:`), added Google Drive `45s` `operations/about` keep-alive + async recursive `vfs/refresh` pre-warming, added restart/shutdown settled-clean VFS & empty legacy cache cleanup with strict `Dirty: true`/in-use protection, and surfaced TeraBox `errno 4000023 ("need verify")` via `/main` token refresh + HTTP `403`.
