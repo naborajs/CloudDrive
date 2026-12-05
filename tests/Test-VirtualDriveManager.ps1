@@ -965,4 +965,113 @@ if (-not $onLinux) {
     }
 }
 
+# 15. Verify VirtualDriveHelper.PrewarmRoot sends async recursive vfs/refresh for Google Drive mounts only
+$prewarmCode = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace NSCloudDrive.Tests {
+    public sealed class MockRcPrewarmServer : IDisposable {
+        private readonly HttpListener _listener;
+        private readonly Thread _thread;
+        private readonly object _lock = new object();
+        private volatile bool _stopped;
+        public readonly List<string> Requests = new List<string>();
+        public int Port { get; private set; }
+
+        public MockRcPrewarmServer() {
+            var tcp = new TcpListener(IPAddress.Loopback, 0);
+            tcp.Start();
+            Port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+            tcp.Stop();
+
+            _listener = new HttpListener();
+            _listener.Prefixes.Add("http://127.0.0.1:" + Port + "/");
+            _listener.Start();
+            _thread = new Thread(AcceptLoop) { IsBackground = true };
+            _thread.Start();
+        }
+
+        private void AcceptLoop() {
+            while (!_stopped && _listener.IsListening) {
+                HttpListenerContext ctx = null;
+                try { ctx = _listener.GetContext(); } catch { break; }
+                try {
+                    string body = "";
+                    using (var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8)) {
+                        body = sr.ReadToEnd();
+                    }
+                    lock (_lock) {
+                        Requests.Add(ctx.Request.Url.AbsolutePath + "|" + body);
+                        Monitor.PulseAll(_lock);
+                    }
+                    byte[] ok = Encoding.UTF8.GetBytes("{}");
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentType = "application/json";
+                    ctx.Response.ContentLength64 = ok.Length;
+                    ctx.Response.OutputStream.Write(ok, 0, ok.Length);
+                    ctx.Response.Close();
+                } catch { }
+            }
+        }
+
+        public bool WaitForCount(int targetCount, int timeoutMs) {
+            var deadline = Environment.TickCount + timeoutMs;
+            lock (_lock) {
+                while (Requests.Count < targetCount) {
+                    int remaining = deadline - Environment.TickCount;
+                    if (remaining <= 0) return false;
+                    Monitor.Wait(_lock, remaining);
+                }
+                return true;
+            }
+        }
+
+        public string[] Snapshot() {
+            lock (_lock) { return Requests.ToArray(); }
+        }
+
+        public void Dispose() {
+            _stopped = true;
+            try { _listener.Stop(); _listener.Close(); } catch { }
+        }
+    }
+}
+'@
+Add-Type -TypeDefinition $prewarmCode -Language CSharp -ErrorAction Stop
+$prewarmServer = [NSCloudDrive.Tests.MockRcPrewarmServer]::new()
+try {
+    [NSCloudDrive.VirtualDriveHelper]::PrewarmRoot($prewarmServer.Port, 'rcuser', 'rcpass', 'gdrive_acc1:')
+    if (-not $prewarmServer.WaitForCount(2, 4000)) {
+        throw "Timed out waiting for gdrive PrewarmRoot RC calls. Observed: $($prewarmServer.Snapshot() -join '; ')"
+    }
+    $gdSnapshot = @($prewarmServer.Snapshot())
+    if (-not ($gdSnapshot | Where-Object { $_ -like '/vfs/stats|*' })) {
+        throw "Expected /vfs/stats during gdrive PrewarmRoot, got: $($gdSnapshot -join '; ')"
+    }
+    $refreshHit = @($gdSnapshot | Where-Object { $_ -like '/vfs/refresh|*' })
+    if ($refreshHit.Count -ne 1 -or $refreshHit[0] -notmatch '"recursive":"true"' -or $refreshHit[0] -notmatch '"_async":"true"') {
+        throw "Expected async recursive /vfs/refresh during gdrive PrewarmRoot, got: $($gdSnapshot -join '; ')"
+    }
+
+    [NSCloudDrive.VirtualDriveHelper]::PrewarmRoot($prewarmServer.Port, 'rcuser', 'rcpass', 'terabox_acc1:')
+    if (-not $prewarmServer.WaitForCount(3, 4000)) {
+        throw "Timed out waiting for terabox PrewarmRoot /vfs/stats call. Observed: $($prewarmServer.Snapshot() -join '; ')"
+    }
+    [void]$prewarmServer.WaitForCount(4, 250)
+    $allSnapshot = @($prewarmServer.Snapshot())
+    $tbRefreshCount = @($allSnapshot | Where-Object { $_ -like '/vfs/refresh|*' -and $_ -match 'terabox_acc1' }).Count
+    if ($tbRefreshCount -ne 0) {
+        throw "Did not expect /vfs/refresh for terabox mount in PrewarmRoot, got: $($allSnapshot -join '; ')"
+    }
+    Write-Output '  [PASS] VirtualDriveHelper.PrewarmRoot warms Google Drive folder tree recursively without blocking TeraBox'
+} finally {
+    $prewarmServer.Dispose()
+}
+
 Write-Output 'All VirtualDriveManager tests passed.'
