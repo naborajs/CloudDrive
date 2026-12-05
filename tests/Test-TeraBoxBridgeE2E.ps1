@@ -238,7 +238,8 @@ try {
                     }
                 } elseif ($path -eq '/main') {
                     $Shared.MainHits = [int]$Shared.MainHits + 1
-                    $html = '<html><script>window.__DATA__={"bdstoken":"e2ebds9876543210fedcba9876543210","jsToken":"refreshed_e2e_jstoken"};</script></html>'
+                    $expectedHex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                    $html = "<html><script>window.__DATA__={""bdstoken"":""e2ebds9876543210fedcba9876543210"",""jsToken"":""function%20fn%28a%29%7Bwindow.jsToken%3Da%7D%28%22$expectedHex%22%29fn%28%22$expectedHex%22%29""};</script></html>"
                     $htmlBytes = [System.Text.Encoding]::UTF8.GetBytes($html)
                     $resp.StatusCode = 200
                     $resp.ContentType = 'text/html; charset=utf-8'
@@ -248,7 +249,8 @@ try {
                     [void]$Shared.PrecreateQueries.Add($req.Url.Query)
                     $raw = [System.Text.Encoding]::UTF8.GetString((Read-RequestBytes $req))
                     $form = Parse-FormBody $raw
-                    if ($form['path'] -eq '/verify_blocked.txt') {
+                    $reqJsToken = [string]$qs['jsToken']
+                    if ($form['path'] -eq '/verify_blocked.txt' -or $reqJsToken -like 'function*') {
                         Write-JsonResponse $resp 200 @{ errno = 4000023; errmsg = 'need verify' }
                     } else {
                         $upId = [Guid]::NewGuid().ToString('N')
