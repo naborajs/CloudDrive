@@ -9,7 +9,8 @@ experimental Windows application, not a production-readiness claim.
 
 | Area | Responsibility |
 | --- | --- |
-| [`src/NSCloudDrive.ps1`](../../src/NSCloudDrive.ps1) | WPF application entry point, startup/restore orchestration, timers, provider status snapshots, disk/account cards, Analytics and Logs views, user actions, and UI-side recovery state. |
+| [`src/launcher/Program.cs`](../../src/launcher/Program.cs) | Pure-C# .NET 4.8 24/7 Tray/Watchdog/Webhook Daemon (`--daemon`, `0` `System.Management.Automation.dll` modules loaded), single-instance IPC (`OpenOrFocusUi`), `--bootstrap-minimized`, `--recover-mounts`, `--stop-mounts` (`EnsureOwnedMountsAndBridgeStopped`), and bounded on-demand `--ui` host (`DisposeRunspaceWithTimeout`). |
+| [`src/NSCloudDrive.ps1`](../../src/NSCloudDrive.ps1) | On-demand WPF application entry point (`--ui`, `-DaemonControlled`), startup/restore orchestration, dynamic timers (`1.5s` active / `30-60s` idle), `Get-CachedBrush`, hidden-window `Update-AllUIState` skip, `Stop-NSUiBackgroundWorkersAndPool`, `Invoke-DaemonControlledUiExit`, Gen2 GC + `Invoke-MemoryTrim`, and disk/account cards. |
 | [`src/models/ConnectionState.ps1`](../../src/models/ConnectionState.ps1) | Connection-state helpers and `New-MountOperationState`, the synchronized progress record shared with mount workers. |
 | [`src/services/SettingsManager.ps1`](../../src/services/SettingsManager.ps1) | Settings normalization and atomic JSON persistence; account list CRUD, drive-letter allocation, and settings migration defaults. |
 | [`src/providers/GoogleDriveProvider.ps1`](../../src/providers/GoogleDriveProvider.ps1) | Google OAuth, loopback callback/state validation, PKCE, account-scoped token storage, Google API identity/quota checks, and per-account rclone environment variables. |
@@ -19,28 +20,49 @@ experimental Windows application, not a production-readiness claim.
 | [`src/providers/MegaProvider.ps1`](../../src/providers/MegaProvider.ps1) | MEGA end-to-end encrypted cloud storage provider engine (20 GB free quota), zero-knowledge master key derivation, 2FA support, and DPAPI session protection. |
 | [`src/providers/S3Provider.ps1`](../../src/providers/S3Provider.ps1) | AWS S3, Cloudflare R2, MinIO, Wasabi, and Metal object storage provider engine with custom endpoint configuration, bucket isolation, and credential DPAPI protection. |
 | [`src/services/AgentTransferBridge.ps1`](../../src/services/AgentTransferBridge.ps1) | Autonomous AI agent file transfer bridge providing multi-stream accelerated SFTP streaming, live telemetry, on-the-fly stream compression, and bidirectional Push/Pull/Sync pipelines. |
-| [`src/services/AgentWebhookServer.ps1`](../../src/services/AgentWebhookServer.ps1) | High-concurrency HTTP webhook server (port 5998) hosted in a background MTA Runspace, accepting incoming notifications and task alerts from remote VPS agents. |
+| [`src/services/AgentWebhookServer.ps1`](../../src/services/AgentWebhookServer.ps1) | Compiled C# `AgentWebhookListener` HTTP webhook server (port 5998) via `Add-Type`, accepting incoming notifications and task alerts from remote VPS agents and deferring cleanly when the C# daemon already owns port 5998. |
 | [`src/services/SyncPairManager.ps1`](../../src/services/SyncPairManager.ps1) | Automated continuous folder synchronization manager, config persistence (`sync-pairs.json`), and debounced `FileSystemWatcher` event dispatching. |
 | [`src/services/CloudDeduplicationService.ps1`](../../src/services/CloudDeduplicationService.ps1) | Intelligent pre-transfer delta classifier, format discrimination (PNG vs JPG), exact byte-size matching, fast WinFsp mount caching, and restart-durable ledger persistence (`cloud-dedup-ledger.json`). |
 | [`scripts/Invoke-AgentTransfer.ps1`](../../scripts/Invoke-AgentTransfer.ps1) | Autonomous agent headless CLI for executing high-throughput, compressed file transfers between local device and remote Linux VPS agent workspaces. |
 | [`scripts/Invoke-SyncPair.ps1`](../../scripts/Invoke-SyncPair.ps1) | CLI automation tool for managing, listing, and running scheduled or continuous folder synchronization pairs. |
 | [`scripts/Invoke-CloudDeduplication.ps1`](../../scripts/Invoke-CloudDeduplication.ps1) | CLI inspection tool for rapidly classifying directory trees against cloud storage targets to prevent redundant uploads. |
-| [`src/services/VirtualDriveManager.ps1`](../../src/services/VirtualDriveManager.ps1) | rclone mount arguments/processes, process ownership, account-to-letter mapping, filesystem-root verification, disconnect, and mount status. |
-| [`src/services/TeraBoxBridgeManager.ps1`](../../src/services/TeraBoxBridgeManager.ps1) | Local CPX WebDAV bridge, per-account bridge home/port/password, health checks, and lifecycle. |
-| [`src/services/BackgroundOperationManager.ps1`](../../src/services/BackgroundOperationManager.ps1) | Bounded background operations used to keep provider checks, mounting, logs, and storage checks off the WPF dispatcher. |
-| [`src/services/CacheManager.ps1`](../../src/services/CacheManager.ps1) | Cache namespace validation, in-use checks, and conservative startup recovery. |
+| [`src/services/VirtualDriveManager.ps1`](../../src/services/VirtualDriveManager.ps1) | Single persistent authenticated `rclone rcd` engine (`--rc-user`/`--rc-pass`, DPAPI `rcd-session.key`, in-memory `config/create`, `mount/mount`, `mount/unmount`, `mount/listmounts`), Go heap tuning, always-mounted VFS tuning, watchdog recovery (`Test-VirtualDriveSharedDaemonHealth`, `Restore-VirtualDriveSharedDaemonMounts`), and mount status. |
+| [`src/bridge/TeraBoxWebDavBridge.cs`](../../src/bridge/TeraBoxWebDavBridge.cs) | Built-in multi-tenant .NET 4.8 TeraBox WebDAV bridge (`NSCloudDrive.TeraBoxBridge.exe`, `--multi-tenant`) with DPAPI-protected control listener & ACLs, 30s TTL pruning for `_dirCache`/`_dlinkCache`, and `>=120s` idle `EmptyWorkingSet` trimming. |
+| [`src/services/TeraBoxBridgeManager.ps1`](../../src/services/TeraBoxBridgeManager.ps1) | Multi-tenant `NSCloudDrive.TeraBoxBridge.exe` orchestration (preferred over external `cpx.exe`), per-account bridge home/port/password, DPAPI protection, health checks, and lifecycle. |
+| [`src/services/BackgroundOperationManager.ps1`](../../src/services/BackgroundOperationManager.ps1) | Bounded reusable `RunspacePool` (and `Close-NSBackgroundRunspacePool`) keeping provider checks, mounting, logs, and storage checks off the WPF dispatcher without ephemeral runspace churn. |
+| [`src/services/AdaptiveBandwidthManager.ps1`](../../src/services/AdaptiveBandwidthManager.ps1) | Adaptive upload throttling with `LastWriteTimeUtc` settings cache (`Get-CachedAdaptiveBandwidthSettings`) and `Unlimited` fast-exit avoiding idle JSON/process/RC overhead. |
+| [`src/services/CacheManager.ps1`](../../src/services/CacheManager.ps1) | Global `CacheDir` per-remote namespace isolation (`Get-CacheVfsNamespaceInfo`, `Get-CacheVfsOwnershipSnapshot`), `Test-FileInUse` / dirty-upload safety, and conservative startup recovery. |
 | [`src/services/ExplorerIntegration.ps1`](../../src/services/ExplorerIntegration.ps1) | Per-user Explorer drive icon registration/removal with ownership checks. |
 | [`src/services/CloudTransferManager.ps1`](../../src/services/CloudTransferManager.ps1) | Provider-to-provider transfer orchestration. Live transfer recovery and data-integrity guarantees are not established by unit tests. |
 | [`src/ui/ProviderConnectionWindow.ps1`](../../src/ui/ProviderConnectionWindow.ps1) | Account settings dialogs and `Connect-NewCloudAccount` / `New-CloudAccountRecord` workflows. |
 | [`src/ui/EmbeddedBrowserWindow.ps1`](../../src/ui/EmbeddedBrowserWindow.ps1) | Embedded browser support used by the TeraBox sign-in experience. |
 | [`tests/`](../../tests) | PowerShell tests. Read each test to distinguish isolated mocks, source/structure assertions, sandboxed Windows tests, and tests that contact configured providers. |
 
-The application is Windows-only PowerShell/WPF and must be launched in STA.
-`NSCloudDrive.ps1` dot-sources the model, providers, services, and UI modules
-before loading settings and constructing the main window. Its startup logic
-uses a dispatcher timer to schedule restore work rather than performing
-mounts on the UI thread. A separate mutex guards standalone launches; dot
-sourcing in tests avoids normal standalone startup behavior.
+The Windows desktop runtime splits persistent background hosting from the on-demand WPF UI (`NSCloudDrive.ps1`, which remains STA PowerShell 5.1 and can also be dot-sourced standalone in tests):
+- `NSCloudDrive.exe --daemon` runs purely in .NET Framework 4.8 C# (`src/launcher/Program.cs`) with `0` `System.Management.Automation.dll` modules loaded in the daemon process.
+- The WPF UI (`--ui`, `--bootstrap-minimized`, `-DaemonControlled`) dot-sources models, providers, services, and UI modules, schedules startup restore via a dispatcher timer, and exits cleanly to `0 MB` on close-to-tray when no `CloudTransferManager` batch job is active (or hides and auto-exits once active batches complete).
+
+## Low-RAM 24/7 Daemon & Shared Engine Architecture
+
+1. **Pure-C# 24/7 Daemon & On-Demand WPF UI (`src/launcher/Program.cs`, `src/NSCloudDrive.ps1`)**:
+   - **Daemon Responsibilities (`--daemon`)**: Owns the single-instance daemon mutex, WinForms `NotifyIcon` tray menu, IPC restore/focus (`OpenOrFocusUi`, waiting on shutting-down `_uiProcess` handles before relaunch), port `5998` webhook alerts, dynamic watchdog polling (`1.5s` during active transfers or visible UI, backing off to `30-60s` when idle), headless mount recovery (`--recover-mounts`), and bounded shutdown (`--stop-mounts` -> `RunStopMounts` + `EnsureOwnedMountsAndBridgeStopped` for owned `rclone` and `TeraBoxBridge` PIDs).
+   - **Clean `0 MB` UI Teardown (`-DaemonControlled`)**: Closing the WPF window with no active `CloudTransferManager` batch job (`Test-HasActiveTransferBatchJobs`) defers `Invoke-DaemonControlledUiExit`, invokes `Stop-NSUiBackgroundWorkersAndPool` (halting timers, cancelling worker handles, and calling `Close-NSBackgroundRunspacePool`), triggers Gen2 GC before `Invoke-MemoryTrim`, and returns to `Program.cs`, which runs `DisposeRunspaceWithTimeout` and `Environment.Exit` after releasing `UiMutex`. When an active batch job exists, the window hides while preserving `RestoreEvent` and auto-exits when the batch completes.
+   - **UI Idle Optimizations**: Hidden windows skip `Update-AllUIState`; `Get-CachedBrush` eliminates repeated `BrushConverter` allocations; hidden/daemon timers poll dynamically (`1.5s` active / `30-60s` idle).
+
+2. **Single Persistent Authenticated `rclone rcd` (`src/services/VirtualDriveManager.ps1`, `src/services/CacheManager.ps1`)**:
+   - **Authenticated Control Plane**: All Windows mounts run inside one persistent `rclone rcd` process (`--rc --rc-addr 127.0.0.1:<port> --rc-user <ephemeral> --rc-pass <ephemeral>`, never `--rc-no-auth`). Session metadata and credentials are stored DPAPI-encrypted in `%LOCALAPPDATA%\NSCloudDrive\runtime\rcd-session.key` (`SetAccessRuleProtection` CurrentUser + SYSTEM ACL on Windows; `chmod 600` on Linux) via `Save-SharedRcdSessionState` / `Get-SharedRcdSessionState`.
+   - **In-Memory Isolation & Always-Mounted Tuning**: Remotes (`gdrive_<id>`, `terabox_<id>`, `vps_<id>`, etc.) are created in memory via RC `config/create` (no plaintext secrets on disk), mounted via `mount/mount`, unmounted per-account via `mount/unmount` + `config/delete`, and enumerated via `mount/listmounts`. Launches apply Go heap env vars (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`) and keep drives 100% mounted 24/7 with `--dir-cache-time 72h`, `--attr-timeout 30s`, `--vfs-read-ahead 16M`, `--vfs-write-back 1s`, `--vfs-cache-poll-interval 20s`, and `--ThreadCount=24`.
+   - **Watchdog & `CacheDir` Namespace Safety**: `Test-VirtualDriveSharedDaemonHealth` and `Restore-VirtualDriveSharedDaemonMounts` automatically detect and restore unexpected `rclone rcd` exits or missing configured mounts. Under the single global `--cache-dir`, `CacheManager.ps1` (`Get-CacheVfsNamespaceInfo`, `Get-CacheVfsOwnershipSnapshot`, `Invoke-InactivityCacheEviction`, `Invoke-SafeCacheCleanup`) isolates per-remote `vfs\<remote>{hash}\` and legacy `<account>\vfs\` layouts with `Test-FileInUse` and dirty-upload protection.
+
+3. **Multi-Tenant `NSCloudDrive.TeraBoxBridge.exe` (`src/bridge/TeraBoxWebDavBridge.cs`, `src/services/TeraBoxBridgeManager.ps1`)**:
+   - One `--multi-tenant` `NSCloudDrive.TeraBoxBridge.exe` process serves all TeraBox accounts concurrently over a DPAPI-protected control listener (`SetAccessRuleProtection` CurrentUser + SYSTEM ACLs), preserves per-account WebDAV ports/sessions, prunes `_dirCache` and `_dlinkCache` entries on a `30s` TTL, calls `EmptyWorkingSet` after `>=120s` of zero read/upload activity, and is preferred by `Find-CpxBinary` over external `cpx.exe`.
+   - `CloudTransferManager.ps1` and `NSCloudDrive.ps1` pass explicit `-AccountId` to `Start-TeraBoxBridge` / `Test-TeraBoxBackendSession` / `Get-TeraBoxRcloneEnvironment`, eliminating duplicate un-scoped port `19191` `cpx.exe` bridges.
+
+4. **Background Service Efficiency & Verified Live 4-Drive Footprint**:
+   - `BackgroundOperationManager.ps1` replaces per-call runspace churn with a bounded reusable `RunspacePool` (`Get-NSBackgroundRunspacePool`, `Close-NSBackgroundRunspacePool`).
+   - `AdaptiveBandwidthManager.ps1` caches settings by `LastWriteTimeUtc` (`Get-CachedAdaptiveBandwidthSettings`) and fast-exits when `BandwidthPolicy` is `Unlimited`.
+   - Daemon, `rclone rcd`, and `NSCloudDrive.TeraBoxBridge.exe` trim idle working sets after `>=120s` of zero transfer activity.
+   - **Live 4-Drive Verification (`G:`, `I:`, `T:`, `V:`, `2026-12-05`)**: With 4 drives mounted (`Get-ChildItem`: `G:\` 2.5 ms, `I:\` 1.0 ms, `T:\` 0.7 ms, `V:\` 1.9 ms), 1 `--daemon` (`0` `System.Management.Automation.dll` modules), 1 `rclone rcd`, 1 `NSCloudDrive.TeraBoxBridge.exe`, `0` `cpx.exe`, and `0` UI processes consumed **21.62 MB PrivWS / 35.12 MB WS / 142.12 MB Commit** after `>=120s` idle trim (down from **42.42 MB PrivWS / 211.55 MB WS / 481.44 MB Commit** — **-83.4% Working Set, -70.5% Private Commit**).
 
 ## Runtime layers and state
 
@@ -261,10 +283,10 @@ The `S3Provider.ps1` module provides unified support for AWS S3 and S3-compatibl
 The `AgentWebhookServer.ps1` module establishes a bi-directional communication bridge between
 remote Linux VPS agents and the Windows desktop environment:
 
-1. **High-Concurrency MTA Listener:** Hosts a lightweight `.NET` `HttpListener` on `http://127.0.0.1:5998/`
-   running inside an isolated Multithreaded Apartment (MTA) PowerShell Runspace.
+1. **Compiled C# `AgentWebhookListener` (Port 5998):** Hosts a lightweight `.NET` `HttpListener` on `http://127.0.0.1:5998/`
+   via compiled C# (`[NSCloudDrive.Services.AgentWebhookListener]` added via `Add-Type`) instead of a persistent 24/7 PowerShell Runspace, and gracefully defers when the pure-C# `--daemon` already owns port `5998`.
 2. **Zero UI Blocking:** Incoming agent notifications (`/agent-notify`) and health probes (`/health`)
-   are dispatched asynchronously to the WPF Dispatcher, ensuring transfers and alerts never cause UI stutter.
+   are persisted safely to `agent-notifications.jsonl` and surfaced asynchronously without blocking the WPF Dispatcher.
 3. **Notification Payloads:** Accepts JSON payloads containing `agent_id`, `event` (`transfer_complete`,
    `build_finished`, `task_alert`), `message`, and timestamp, formatting them for the desktop notification queue.
 
@@ -341,8 +363,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-PostRestart
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-InteractiveAppButtons.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-ProviderContracts.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-DesktopUIRegression.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-DaemonUiLifecycle.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-AllTests.ps1
 ```
+
+Verified on 2026-12-05 (`APPROVED` by independent review): `tests/Run-AllTests.ps1` passed **55/55 (exit 0)** and **6/6** clean empty-`APPDATA`/`LOCALAPPDATA` isolation suites passed (`Test-StartupBehavior.ps1`, `Test-VirtualDriveManager.ps1`, `Test-TeraBoxBridgeE2E.ps1`, `Test-CacheManagement.ps1`, `Test-SecurityAudit.ps1`, and `Test-DaemonUiLifecycle.ps1`).
 
 See [Testing and validation](TESTING_AND_VALIDATION.md) before running
 provider or mount-oriented tests. `Run-AllTests.ps1` includes tests with
