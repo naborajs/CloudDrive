@@ -365,6 +365,44 @@ try {
     }
 }
 
+# 4c. Shared rclone rcd global --cache-dir + legacy per-account cross-layout reconciliation
+$mixedSandbox = Join-Path $env:TEMP "NSCloudDrive_VfsMixedLayout_$([System.Guid]::NewGuid().ToString('N'))"
+try {
+    $legacyAccVfs = Join-Path $mixedSandbox 'gdrive_mixed1\vfs\gdrive{legacy01}\docs'
+    $legacyAccMeta = Join-Path $mixedSandbox 'gdrive_mixed1\vfsMeta\gdrive{legacy01}\docs'
+    $sharedAccVfs = Join-Path $mixedSandbox 'vfs\gdrive_mixed1{rcd02}'
+    $sharedAccMeta = Join-Path $mixedSandbox 'vfsMeta\gdrive_mixed1{rcd02}'
+    foreach ($dir in @($legacyAccVfs, $legacyAccMeta, $sharedAccVfs, $sharedAccMeta)) {
+        [void][System.IO.Directory]::CreateDirectory($dir)
+    }
+    [System.IO.File]::WriteAllText((Join-Path $legacyAccVfs 'legacy-note.txt'), 'legacy-dirty-bytes')
+    [System.IO.File]::WriteAllText((Join-Path $legacyAccMeta 'legacy-note.txt'), '{"Dirty":true}')
+    [System.IO.File]::WriteAllText((Join-Path $sharedAccVfs 'live-note.txt'), 'live-dirty-bytes')
+    [System.IO.File]::WriteAllText((Join-Path $sharedAccMeta 'live-note.txt'), '{"Dirty":true}')
+
+    $mixedPending = @(Get-VirtualDrivePendingUploads -CacheDirectory $mixedSandbox -ActiveCachePaths @($sharedAccVfs))
+    $liveItem = @($mixedPending | Where-Object { $_.RelativePath -eq 'live-note.txt' })
+    $legacyItem = @($mixedPending | Where-Object { $_.RelativePath -eq 'docs/legacy-note.txt' })
+    if ($liveItem.Count -ne 1 -or $liveItem[0].AccountId -ne 'gdrive_mixed1' -or $liveItem[0].ProviderId -ne 'gdrive' -or $liveItem[0].IsOutsideActiveCache) {
+        throw 'Shared rcd global CacheDir dirty upload was not mapped to gdrive_mixed1 inside active cache.'
+    }
+    if ($legacyItem.Count -ne 1 -or -not $legacyItem[0].IsOutsideActiveCache) {
+        throw 'Legacy per-account orphan dirty upload was not flagged outside active shared rcd root.'
+    }
+
+    $mixedSync = @(Sync-VirtualDriveOrphanedVfsCache -CacheDirectory $mixedSandbox -AccountId 'gdrive_mixed1' -RemoteName 'gdrive_mixed1' `
+        -TargetVfsPath $sharedAccVfs -TargetVfsMetaPath $sharedAccMeta -CopyIntoActiveCache)
+    if ($mixedSync.Count -ne 1 -or $mixedSync[0].MigratedFiles -ne 1 -or
+        -not (Test-Path -LiteralPath (Join-Path $sharedAccVfs 'docs\legacy-note.txt') -PathType Leaf)) {
+        throw 'Cross-layout orphan VFS reconciliation did not safely copy legacy staged file into shared rcd root.'
+    }
+    Write-Host "  [PASS] Cross-layout (legacy + shared rclone rcd CacheDir) reconciliation and pending upload mapping verified"
+} finally {
+    if (Test-Path -LiteralPath $mixedSandbox) {
+        Remove-Item -LiteralPath $mixedSandbox -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # 5. Optional live environment read. Keep the normal regression suite isolated.
 if ($env:NSCLOUDDRIVE_ALLOW_LIVE_CACHE_TEST -eq '1' -and (Test-Path -LiteralPath 'D:\CloudCache')) {
     $livePending = @(Get-VirtualDrivePendingUploads -CacheDirectory 'D:\CloudCache')
