@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -538,7 +539,11 @@ namespace NSCloudDrive.Bridge
         private readonly ConcurrentDictionary<long, CachedDlink> _dlinkCache = new ConcurrentDictionary<long, CachedDlink>();
         private readonly object _baseUrlLock = new object();
         private readonly object _statusLock = new object();
+        private readonly object _webTokenLock = new object();
         private string _baseUrl;
+        private string _dynamicJsToken = string.Empty;
+        private string _bdstoken = string.Empty;
+        private DateTime _webTokensFetchedUtc = DateTime.MinValue;
         private DateTime _statusCachedUtc = DateTime.MinValue;
         private Dictionary<string, object> _cachedStatusInfo;
 
@@ -626,11 +631,87 @@ namespace NSCloudDrive.Bridge
             }
         }
 
+        private string EffectiveJsToken
+        {
+            get
+            {
+                lock (_webTokenLock)
+                {
+                    if (!string.IsNullOrEmpty(_dynamicJsToken)) return _dynamicJsToken;
+                }
+                return _jsToken;
+            }
+        }
+
+        private string CurrentBdstoken
+        {
+            get
+            {
+                lock (_webTokenLock) { return _bdstoken ?? string.Empty; }
+            }
+        }
+
         private string AppendJsToken(string url)
         {
-            if (string.IsNullOrEmpty(_jsToken)) return url;
+            string tok = EffectiveJsToken;
+            if (string.IsNullOrEmpty(tok)) return url;
             string sep = url.IndexOf('?') >= 0 ? "&" : "?";
-            return url + sep + "jsToken=" + Uri.EscapeDataString(_jsToken);
+            return url + sep + "jsToken=" + Uri.EscapeDataString(tok);
+        }
+
+        private async Task RefreshWebTokensFromMainAsync(bool force, CancellationToken ct)
+        {
+            lock (_webTokenLock)
+            {
+                if (!force && _webTokensFetchedUtc != DateTime.MinValue &&
+                    (DateTime.UtcNow - _webTokensFetchedUtc) < TimeSpan.FromMinutes(10))
+                {
+                    return;
+                }
+            }
+
+            try
+            {
+                string baseUrl = CurrentBaseUrl;
+                using (var req = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/main"))
+                {
+                    req.Headers.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+                    req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+                    req.Headers.TryAddWithoutValidation("Referer", baseUrl + "/");
+                    if (!string.IsNullOrEmpty(_cookieHeader))
+                    {
+                        req.Headers.TryAddWithoutValidation("Cookie", _cookieHeader);
+                    }
+
+                    using (HttpResponseMessage resp = await _http.SendAsync(req, ct).ConfigureAwait(false))
+                    {
+                        if (!resp.IsSuccessStatusCode) return;
+                        string html = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if (string.IsNullOrEmpty(html)) return;
+
+                        var bdsMatch = Regex.Match(html, "\"bdstoken\"\\s*:\\s*\"([^\"]+)\"");
+                        var jsMatch = Regex.Match(html, "fn%28%22([^\"%]+)%22%29|\"jsToken\"\\s*:\\s*\"([^\"]+)\"");
+                        lock (_webTokenLock)
+                        {
+                            if (bdsMatch.Success && !string.IsNullOrWhiteSpace(bdsMatch.Groups[1].Value))
+                            {
+                                _bdstoken = bdsMatch.Groups[1].Value.Trim();
+                            }
+                            string parsedJs = jsMatch.Success
+                                ? (!string.IsNullOrEmpty(jsMatch.Groups[1].Value) ? jsMatch.Groups[1].Value : jsMatch.Groups[2].Value)
+                                : string.Empty;
+                            if (!string.IsNullOrWhiteSpace(parsedJs))
+                            {
+                                _dynamicJsToken = parsedJs.Trim();
+                            }
+                            _webTokensFetchedUtc = DateTime.UtcNow;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
         }
 
         private async Task<Dictionary<string, object>> SendApiJsonAsync(
@@ -1347,24 +1428,46 @@ namespace NSCloudDrive.Bridge
                 var serializer = new JavaScriptSerializer();
                 string blockListJson = serializer.Serialize(blockHashes.ToArray());
 
-                string precreateQuery = "/api/precreate?app_id=" + AppId + "&channel=dubox&clienttype=0";
-                var precreateResp = await SendApiJsonAsync(
-                    HttpMethod.Post,
-                    precreateQuery,
-                    () => new FormUrlEncodedContent(new[]
+                await RefreshWebTokensFromMainAsync(false, ct).ConfigureAwait(false);
+                Dictionary<string, object> precreateResp = null;
+                int preErrno = -1;
+                for (int preAttempt = 0; preAttempt < 2; preAttempt++)
+                {
+                    if (preAttempt > 0)
                     {
-                        new KeyValuePair<string, string>("path", normalizedPath),
-                        new KeyValuePair<string, string>("size", totalBytes.ToString(CultureInfo.InvariantCulture)),
-                        new KeyValuePair<string, string>("isdir", "0"),
-                        new KeyValuePair<string, string>("autoinit", "1"),
-                        new KeyValuePair<string, string>("rtype", "3"),
-                        new KeyValuePair<string, string>("block_list", blockListJson),
-                        new KeyValuePair<string, string>("content-md5", contentMd5),
-                        new KeyValuePair<string, string>("slice-md5", sliceMd5)
-                    }),
-                    ct).ConfigureAwait(false);
+                        await RefreshWebTokensFromMainAsync(true, ct).ConfigureAwait(false);
+                    }
+                    string bds = CurrentBdstoken;
+                    string precreateQuery = "/api/precreate?app_id=" + AppId + "&web=1&channel=dubox&clienttype=0" +
+                        (!string.IsNullOrEmpty(bds) ? "&bdstoken=" + Uri.EscapeDataString(bds) : string.Empty);
+                    precreateResp = await SendApiJsonAsync(
+                        HttpMethod.Post,
+                        precreateQuery,
+                        () => new FormUrlEncodedContent(new[]
+                        {
+                            new KeyValuePair<string, string>("path", normalizedPath),
+                            new KeyValuePair<string, string>("size", totalBytes.ToString(CultureInfo.InvariantCulture)),
+                            new KeyValuePair<string, string>("isdir", "0"),
+                            new KeyValuePair<string, string>("autoinit", "1"),
+                            new KeyValuePair<string, string>("rtype", "3"),
+                            new KeyValuePair<string, string>("block_list", blockListJson),
+                            new KeyValuePair<string, string>("content-md5", contentMd5),
+                            new KeyValuePair<string, string>("slice-md5", sliceMd5)
+                        }),
+                        ct).ConfigureAwait(false);
 
-                int preErrno = GetInt(precreateResp, "errno", -1);
+                    preErrno = GetInt(precreateResp, "errno", -1);
+                    if (preErrno == 0) break;
+                    if (preErrno == 4000023 && preAttempt == 0) continue;
+                    break;
+                }
+
+                if (preErrno == 4000023)
+                {
+                    string verifyMsg = "TeraBox verification required (errno 4000023): please open TeraBox in your browser or re-sign in to TeraBox.";
+                    Metrics.RecordError(verifyMsg);
+                    throw new HttpExceptionWithStatus(403, verifyMsg);
+                }
                 if (preErrno != 0)
                 {
                     throw new HttpExceptionWithStatus(502, "TeraBox precreate failed with errno " + preErrno);
@@ -1433,7 +1536,9 @@ namespace NSCloudDrive.Bridge
                     }
                 }
 
-                string createQuery = "/api/create?app_id=" + AppId + "&channel=dubox&clienttype=0";
+                string createBds = CurrentBdstoken;
+                string createQuery = "/api/create?app_id=" + AppId + "&web=1&channel=dubox&clienttype=0" +
+                    (!string.IsNullOrEmpty(createBds) ? "&bdstoken=" + Uri.EscapeDataString(createBds) : string.Empty);
                 var createResp = await SendApiJsonAsync(
                     HttpMethod.Post,
                     createQuery,
@@ -2138,7 +2243,17 @@ namespace NSCloudDrive.Bridge
                 items.AddRange(children);
             }
 
-            byte[] xmlBytes = BuildMultistatusXml(items);
+            long quotaTotal = 0;
+            long quotaUsed = 0;
+            if (string.Equals(normPath, "/", StringComparison.Ordinal) ||
+                string.Equals(target.Path, "/", StringComparison.Ordinal))
+            {
+                Dictionary<string, object> snapshot = await _client.GetStatusSnapshotAsync(_cts.Token).ConfigureAwait(false);
+                quotaTotal = ReadSnapshotLong(snapshot, "quotaTotal");
+                quotaUsed = ReadSnapshotLong(snapshot, "quotaUsed");
+            }
+
+            byte[] xmlBytes = BuildMultistatusXml(items, quotaTotal, quotaUsed);
             resp.StatusCode = 207;
             resp.ContentType = "application/xml; charset=utf-8";
             resp.ContentLength64 = xmlBytes.Length;
@@ -2240,7 +2355,21 @@ namespace NSCloudDrive.Bridge
             }
         }
 
-        private static byte[] BuildMultistatusXml(List<TeraBoxEntry> items)
+        private static long ReadSnapshotLong(Dictionary<string, object> snapshot, string key)
+        {
+            object val;
+            if (snapshot != null && snapshot.TryGetValue(key, out val) && val != null)
+            {
+                long parsed;
+                if (long.TryParse(Convert.ToString(val, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                {
+                    return parsed;
+                }
+            }
+            return 0L;
+        }
+
+        private static byte[] BuildMultistatusXml(List<TeraBoxEntry> items, long quotaTotal, long quotaUsed)
         {
             var settings = new XmlWriterSettings
             {
@@ -2278,6 +2407,13 @@ namespace NSCloudDrive.Bridge
                             xw.WriteElementString("D", "getetag", "DAV:", BuildEtag(item));
                         }
                         xw.WriteElementString("D", "getlastmodified", "DAV:", UnixSecondsToRfc1123(item.ServerMtime));
+                        if (string.Equals(item.Path, "/", StringComparison.Ordinal) && quotaTotal > 0)
+                        {
+                            long safeUsed = Math.Max(0L, quotaUsed);
+                            long quotaAvailable = Math.Max(0L, quotaTotal - safeUsed);
+                            xw.WriteElementString("D", "quota-available-bytes", "DAV:", quotaAvailable.ToString(CultureInfo.InvariantCulture));
+                            xw.WriteElementString("D", "quota-used-bytes", "DAV:", safeUsed.ToString(CultureInfo.InvariantCulture));
+                        }
 
                         xw.WriteEndElement(); // prop
                         xw.WriteElementString("D", "status", "DAV:", "HTTP/1.1 200 OK");
