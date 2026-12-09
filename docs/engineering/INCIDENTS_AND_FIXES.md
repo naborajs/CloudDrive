@@ -1415,3 +1415,24 @@ Desktop preference saves rewrote the account list captured at application startu
 - `tests/Run-AllTests.ps1`: **55 Passed, 0 Failed (exit 0)** (including new unit/E2E assertions in `Test-TeraBoxBridgeE2E.ps1`, `Test-CacheManagement.ps1`, and `Test-VirtualDriveManager.ps1`).
 - `tests/Test-DaemonUiLifecycle.ps1`: **PASSED (exit 0)**.
 - Live 4-drive verification (`G:`, `I:`, `T:`, `V:`): `NSCloudDrive` **12.82 MB** WS, `NSCloudDrive.TeraBoxBridge` **36.31 MB** WS, `rclone` **68.59 MB** WS; `I:` & `T:` quota **`1 TB` (`1099511627776` bytes)** (`0.995 TB` / `0.993 TB` free); `G:\` **9 ms**, `G:\Certificates` **4 ms**, `G:\CommissionBill.pdf` (`15,167` B) **1031 ms**, `I:\` **1 ms**, `T:\` **1 ms**, `V:\` **3 ms**; `D:\CloudCache` swept empty legacy folders while preserving `Dirty: true` before flush; after the `jsToken` regex fix, `ns-clouddrive-demo-sample.txt` (87 B), `ns-clouddrive-retest-193450.txt` (53 B), and a 26 B cross-folder move (`_move_probe_src` -> `_move_probe_dst/tiny_test_moved.txt`) all uploaded and updated live on `dm.1024terabox.com` (`/api/list`, `errno: 0`).
+
+## Excess GitHub Actions Usage & Unthrottled CI Trigger Storm (`ISSUE-51`, 2026-12-09)
+
+**Observed symptoms:**
+1. GitHub Billing (`Usage by repository`) showed `CloudDrive` as the top consumer at **`$2.51`** gross usage in December 2026 (`63` CI runs on `windows-latest` totaling `227.13` wall-clock minutes in Dec 3-5, with `47` failures and `16` passes).
+2. Every run emitted `actions/checkout@v4` Node.js 20 deprecation warnings, re-downloaded `rclone-v1.73.5-windows-amd64.zip` from `downloads.rclone.org` without caching, lacked `timeout-minutes` / `concurrency` / `paths-ignore`, and omitted `.github/PULL_REQUEST_TEMPLATE.md` and Linux Web Dashboard (`tests/test_linux_web_dashboard.py`) CI coverage.
+
+**Root causes:**
+1. `.agents/skills/ns-clouddrive-release-and-cleanup/SKILL.md` and `.agents/architecture/WORKFLOWS_AND_HANDOFFS.md` mandated pushing **one file per commit directly to `main`**, triggering 4-13 simultaneous `windows-latest` (2x billing multiplier) runs in seconds — including on docs-only (`README.md`, `docs/**`), preview media (`assets/**`), and skill-only commits — while 37 of the Dec 4 runs failed prior to `41cb392` (`rclone` stderr/config isolation and 10s retry backoff floor).
+2. `.github/workflows/ci.yml` had no `concurrency: cancel-in-progress: true`, no `paths-ignore`, no `ubuntu-latest` preflight gate, and no `rclone` archive cache.
+
+**Fixes:**
+1. Redesigned `.github/workflows/ci.yml` with `permissions: contents: read`, `concurrency: cancel-in-progress: true`, `paths-ignore` for Markdown/docs/previews/screenshots/skills/issue-templates/LICENSE, `workflow_dispatch`, and two staged jobs:
+   - `preflight-and-linux` (`ubuntu-latest`, 5m timeout, 1x rate, `actions/checkout@v6`): PowerShell AST parse (`[/\\]` cross-platform path filter), `src/NSCloudDrive.ps1` 7-bit ASCII byte check, secret scan, and `python3 -m unittest tests/test_linux_web_dashboard.py -v`.
+   - `windows-tests` (`needs: preflight-and-linux`, `windows-latest`, 25m timeout, `actions/checkout@v6`, `actions/cache@v5` for SHA256-verified `rclone` v1.73.5 archive): runs `.\tests\Run-AllTests.ps1`.
+2. Added `.github/PULL_REQUEST_TEMPLATE.md` enforcing local tests, `Set-StrictMode -Version Latest`, 7-bit ASCII compliance, secret hygiene, and batched commits.
+3. Updated `.agents/skills/ns-clouddrive-release-and-cleanup/SKILL.md`, `.github/skills/ns-clouddrive-debugging/SKILL.md`, and `.agents/architecture/WORKFLOWS_AND_HANDOFFS.md` to batch logical commits and push once per verified batch/PR instead of one-file-per-commit pushes to `main`. (`paths-ignore` intentionally skips docs-only `**.md` pushes to save Windows CI minutes; `README.md` logo links remain verified on code/test runs, and branch protection should not mark skipped CI jobs as required if docs-only PRs are merged.)
+
+**Verification:**
+- Local preflight checks passed: `178` PowerShell files AST-parsed (`0` errors), `src/NSCloudDrive.ps1` `0` non-ASCII bytes, tracked-file secret scan clean, and `tests/test_linux_web_dashboard.py` (`11/11` tests OK in `0.584s`).
+- `.\tests\Run-AllTests.ps1` verified locally (`55 Passed, 0 Failed`, exit `0`).

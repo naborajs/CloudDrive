@@ -153,8 +153,9 @@ different facts.
 - State unresolved root causes, unverified concurrent-account behavior, and
   exact real-world limitations. Passing tests do not establish production
   readiness.
-- Follow the repository's one-changed-file-per-commit rule when committing.
-  Never rewrite published history or force-push.
+- Group changes into logical commits (or a PR branch), verify locally first, and
+  push once per verified batch rather than pushing individual files one-by-one
+  directly to `main`. Never rewrite published history or force-push.
 
 ## TeraBox connection sequence (verified against current source)
 

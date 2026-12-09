@@ -171,9 +171,9 @@ Whenever bumping the release version, update all of these consistently before ru
    - Apply minimal, `Set-StrictMode -Version Latest` compliant changes (`0` raw multi-byte characters in `src/NSCloudDrive.ps1`).
    - Run targeted tests plus the full `.\tests\Run-AllTests.ps1` suite, including clean simulated `APPDATA`/`LOCALAPPDATA` checks when environment/rclone config assumptions apply.
    - Obtain `APPROVED` verdict from the independent `reviewer` agent.
-3. **Document & Push Individually**:
+3. **Document & Push Efficiently**:
    - Update `docs/engineering/INCIDENTS_AND_FIXES.md` and `.agents/architecture/ISSUE_TRACKER.md`.
-   - With user authorization, stage, commit, and `git push origin main` **one file per commit** (each pushed before the next file is staged).
+   - With user authorization, verify locally first, keep commits logically grouped (or on a PR branch), and run **one `git push`** per verified batch. **Never** push individual files one-by-one directly to `main` (each push triggers a `windows-latest` CI run).
 4. **CI Gate Before Publishing**:
    - Wait for `.github/workflows/ci.yml` on `HEAD` to reach `completed: success`. Never publish a release on a failing CI commit.
 5. **Package, Publish & Notify**:

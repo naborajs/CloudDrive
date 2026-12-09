@@ -3,28 +3,53 @@ name: NS Cloud Drive CI
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/previews/**'
+      - 'assets/screenshots/**'
+      - '.agents/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - 'LICENSE'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/previews/**'
+      - 'assets/screenshots/**'
+      - '.agents/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  validate-and-test:
-    name: Syntax, Secret Scan & Automated Tests
-    runs-on: windows-latest
+  preflight-and-linux:
+    name: Static Checks & Linux Web UI Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: PowerShell Syntax & AST Parse Validation
-        shell: powershell
+        shell: pwsh
         run: |
           $errors = @()
-          $files = Get-ChildItem -Path . -Recurse -Include *.ps1, *.psm1 | Where-Object { $_.FullName -notmatch '\\(bin|obj|tools|\.gemini)\\' }
+          $files = Get-ChildItem -Path . -Recurse -Include *.ps1, *.psm1 | Where-Object { $_.FullName -notmatch '[/\\](bin|obj|tools|\.gemini)[/\\]' }
           Write-Host "Validating PowerShell script syntax for $($files.Count) files..."
           foreach ($f in $files) {
               $tokens = $null
               $parseErrors = $null
-              $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$parseErrors)
+              $null = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$parseErrors)
               if ($parseErrors -and $parseErrors.Count -gt 0) {
                   foreach ($err in $parseErrors) {
                       $errors += "Parse error in $($f.FullName): $($err.Message) at line $($err.Extent.StartLineNumber)"
@@ -37,8 +62,19 @@ jobs:
           }
           Write-Host "All PowerShell scripts parsed cleanly with zero syntax errors."
 
+      - name: NSCloudDrive.ps1 7-bit ASCII Encoding Guard
+        shell: pwsh
+        run: |
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path 'src/NSCloudDrive.ps1').Path)
+          $nonAsciiCount = @($bytes | Where-Object { $_ -gt 127 }).Count
+          if ($nonAsciiCount -gt 0) {
+              Write-Error "src/NSCloudDrive.ps1 contains $nonAsciiCount non-ASCII byte(s). Use [char]0x... syntax instead."
+              exit 1
+          }
+          Write-Host "Encoding guard passed: src/NSCloudDrive.ps1 is 100% 7-bit ASCII."
+
       - name: Secret Scanning & Leak Prevention
-        shell: powershell
+        shell: pwsh
         run: |
           Write-Host "Scanning production files for unredacted credentials, tokens, and keys..."
           $prodFiles = git ls-files | Where-Object { $_ -notlike 'tests/*' -and $_ -notlike 'patches/*' }
@@ -51,7 +87,7 @@ jobs:
               '-----BEGIN (?:RSA |EC )?PRIVATE KEY-----'
           )
           foreach ($f in $prodFiles) {
-              if ($f -match '\.(png|ico|dll|exe|bin|zip)$') { continue }
+              if ($f -match '\.(png|ico|dll|exe|bin|zip|webp|tar|gz)$') { continue }
               if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
               $text = Get-Content -LiteralPath $f -Raw -ErrorAction SilentlyContinue
               if (-not $text) { continue }
@@ -67,6 +103,25 @@ jobs:
           }
           Write-Host "Secret scan passed cleanly. Zero unredacted credentials found."
 
+      - name: Linux Web Dashboard Unit Tests
+        run: python3 -m unittest tests/test_linux_web_dashboard.py -v
+
+  windows-tests:
+    name: Windows PowerShell Automated Tests
+    needs: preflight-and-linux
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Cache Rclone Archive (Pinned v1.73.5)
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ns-clouddrive/rclone-v1.73.5
+          key: rclone-windows-amd64-v1.73.5-201567c543
+
       - name: Provision Rclone (Pinned Official Windows amd64)
         shell: powershell
         run: |
@@ -76,21 +131,39 @@ jobs:
           $archiveName = "rclone-$rcloneVersion-windows-amd64.zip"
           $expectedSha256 = '201567c54304935112b06dfac4ad754786287fb5acfad8889feca8d1cdeba92b'
           $baseUrl = "https://downloads.rclone.org/$rcloneVersion"
-          $zipPath = Join-Path $env:RUNNER_TEMP $archiveName
+          $cacheDir = Join-Path $HOME ".cache\ns-clouddrive\rclone-$rcloneVersion"
+          if (-not (Test-Path -LiteralPath $cacheDir)) {
+              [void](New-Item -ItemType Directory -Path $cacheDir -Force)
+          }
+          $zipPath = Join-Path $cacheDir $archiveName
           $sumsPath = Join-Path $env:RUNNER_TEMP "rclone-$rcloneVersion-SHA256SUMS"
           $extractDir = Join-Path $env:RUNNER_TEMP "rclone-$rcloneVersion"
 
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS" -OutFile $sumsPath -UseBasicParsing
-          Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -UseBasicParsing
-
-          $sumsLine = Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match "^\s*([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($archiveName))\s*$" } | Select-Object -First 1
-          if (-not $sumsLine) {
-              throw "Official SHA256SUMS for $rcloneVersion did not contain an entry for $archiveName."
+          $cacheValid = $false
+          if (Test-Path -LiteralPath $zipPath -PathType Leaf) {
+              $cachedHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($cachedHash -eq $expectedSha256.ToLowerInvariant()) {
+                  $cacheValid = $true
+                  Write-Host "Using cached $archiveName (SHA256 verified: $cachedHash)"
+              } else {
+                  Write-Warning "Cached $archiveName SHA256 mismatch ($cachedHash); re-downloading."
+                  Remove-Item -LiteralPath $zipPath -Force
+              }
           }
-          $officialSha256 = ([regex]::Match($sumsLine, '^\s*([0-9a-fA-F]{64})\b').Groups[1].Value).ToLowerInvariant()
-          if ($officialSha256 -ne $expectedSha256.ToLowerInvariant()) {
-              throw "Official SHA256SUMS mismatch for ${archiveName}: expected $expectedSha256, got $officialSha256."
+
+          if (-not $cacheValid) {
+              [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+              Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS" -OutFile $sumsPath -UseBasicParsing
+              Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -UseBasicParsing
+
+              $sumsLine = Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match "^\s*([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($archiveName))\s*$" } | Select-Object -First 1
+              if (-not $sumsLine) {
+                  throw "Official SHA256SUMS for $rcloneVersion did not contain an entry for $archiveName."
+              }
+              $officialSha256 = ([regex]::Match($sumsLine, '^\s*([0-9a-fA-F]{64})\b').Groups[1].Value).ToLowerInvariant()
+              if ($officialSha256 -ne $expectedSha256.ToLowerInvariant()) {
+                  throw "Official SHA256SUMS mismatch for ${archiveName}: expected $expectedSha256, got $officialSha256."
+              }
           }
 
           $actualSha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -1,6 +1,6 @@
 ---
 name: ns-clouddrive-release-and-cleanup
-description: End-to-end NS Cloud Drive workflow for resolving GitHub issues, shipping incremental v2.x->v3.0.0 feature releases (one-file-per-commit, CI verification, 6-asset packaging, GitHub release publishing, @username tagging), and keeping the local device clean safely.
+description: End-to-end NS Cloud Drive workflow for resolving GitHub issues, shipping incremental v2.x->v3.0.0 feature releases (batched logical commits, CI verification, 6-asset packaging, GitHub release publishing, @username tagging), and keeping the local device clean safely.
 ---
 
 # NS Cloud Drive — Issue Resolution, Incremental Release & Local Cleanup
@@ -30,7 +30,7 @@ Use this skill whenever fixing an issue, shipping a new feature/provider release
 5. **Update Docs**: Record root cause, fix, and verification in `docs/engineering/INCIDENTS_AND_FIXES.md` and `.agents/architecture/ISSUE_TRACKER.md`.
 
 ## 3. How We Create & Publish Releases
-1. **Commit & Push Separately**: With user approval, stage, commit, and `git push origin main` **one file per commit**.
+1. **Batch Logical Commits & Push Once**: With user approval, run local tests first (`.\tests\Run-AllTests.ps1` + `python -m unittest tests/test_linux_web_dashboard.py`), group changes into logical commits (or work on a feature/PR branch), and execute **a single `git push`** for the verified batch. **Never** push individual files one-by-one directly to `main`—every push triggers a `windows-latest` CI run.
 2. **Wait for CI Green**: Verify `.github/workflows/ci.yml` on `HEAD` reaches `completed: success`. Never publish a release on a failing CI commit.
 3. **Build Release Artifacts**:
    ```powershell
