@@ -2368,11 +2368,52 @@ function Start-VirtualDriveMount(
                         throw "Mount process $rcdPid remains running, but the filesystem root check timed out and rclone RC is unresponsive: $($filesystemCheck.Error)"
                     }
                 } else {
-                    $cleanup = Stop-VirtualDriveMount -ProviderId $resolvedProvider -AccountId $AccountId -DriveLetter $letter
-                    if (-not $cleanup.Success -or -not $cleanup.Verified) {
-                        throw "Filesystem verification failed: $($filesystemCheck.Error) Cleanup could not be verified: $($cleanup.Message)"
+                    # Newly registered WinFsp / WebDAV roots can briefly fail initial
+                    # enumeration right after DriveInfo::GetDrives() sees the letter.
+                    # Retry quickly before tearing down the mount.
+                    for ($fsRetry = 1; $fsRetry -le 3 -and -not $filesystemCheck.Success; $fsRetry++) {
+                        if (-not (Test-SharedRcdProcessAlive -ProcessId $rcdPid)) {
+                            break
+                        }
+                        [System.Threading.Thread]::Sleep(750)
+                        $retryCheck = Test-VirtualDriveFilesystem -DriveRoot $driveRoot -TimeoutSeconds 5
+                        if ($retryCheck.Success) {
+                            $filesystemCheck = $retryCheck
+                            $filesystemVerified = $true
+                            break
+                        }
+                        $filesystemCheck = $retryCheck
                     }
-                    throw "Mount process started, but filesystem verification failed: $($filesystemCheck.Error)"
+
+                    if (-not $filesystemCheck.Success) {
+                        $retryProcAlive = (Test-SharedRcdProcessAlive -ProcessId $rcdPid)
+                        $retryRcAlive = $false
+                        if ($filesystemCheck.State -eq 'Timeout' -and $retryProcAlive) {
+                            if ($rcPort -le 0) {
+                                $retryRcAlive = $true
+                            } else {
+                                try {
+                                    $null = Invoke-VirtualDriveRcRequest -Port $rcPort -Method 'vfs/stats' -Body @{ fs = $fsName } -User $rcUser -Pass $rcPass -TimeoutSec 1
+                                    $retryRcAlive = $true
+                                } catch {
+                                    try {
+                                        $null = Invoke-VirtualDriveRcRequest -Port $rcPort -Method 'core/version' -Body @{} -User $rcUser -Pass $rcPass -TimeoutSec 1
+                                        $retryRcAlive = $true
+                                    } catch { }
+                                }
+                            }
+                        }
+
+                        if ($filesystemCheck.State -eq 'Timeout' -and $retryProcAlive -and $retryRcAlive) {
+                            $filesystemVerified = $false
+                        } else {
+                            $cleanup = Stop-VirtualDriveMount -ProviderId $resolvedProvider -AccountId $AccountId -DriveLetter $letter
+                            if (-not $cleanup.Success -or -not $cleanup.Verified) {
+                                throw "Filesystem verification failed: $($filesystemCheck.Error) Cleanup could not be verified: $($cleanup.Message)"
+                            }
+                            throw "Mount process started, but filesystem verification failed: $($filesystemCheck.Error)"
+                        }
+                    }
                 }
             }
 
@@ -3176,37 +3217,40 @@ function Get-VirtualDriveVfsStats {
             $totalBytes = $matchedTotalSum
         }
 
-        # Query vfs/queue for staged files queued for upload
+        # Query vfs/queue only when vfs/stats confirms queued/active uploads exist.
+        # Avoids an extra loopback RPC per poll and reduces racing unmount calls.
         $queuedItems = @()
-        try {
-            $qResp = Invoke-VirtualDriveRcRequest -Port $rcPort -Method 'vfs/queue' -Body $fsBody -User $rcUser -Pass $rcPass -TimeoutSec 2
-            if ($qResp -and $qResp.PSObject.Properties['queue'] -and $qResp.queue) {
-                foreach ($qi in $qResp.queue) {
-                    $qName = if ($qi.PSObject.Properties['name']) { [string]$qi.name } else { '' }
-                    $qSize = if ($qi.PSObject.Properties['size']) { [int64]$qi.size } else { 0L }
-                    $qId = if ($qi.PSObject.Properties['id']) { [int]$qi.id } else { 0 }
-                    $qExpiry = if ($qi.PSObject.Properties['expiry']) { [string]$qi.expiry } else { '' }
-                    $shortName = if ($qName) { [System.IO.Path]::GetFileName($qName) } else { '' }
-                    $queuedItems += [ordered]@{
-                        TransferId = "$letter`:$shortName"
-                        QueueId = $qId
-                        Name = $shortName
-                        RelativePath = $qName
-                        Size = $qSize
-                        Bytes = 0L
-                        Percentage = 0.0
-                        Speed = 0.0
-                        SmoothedSpeed = 0.0
-                        Eta = $null
-                        State = 'Queued for cloud upload'
-                        Drive = $letter
-                        Expiry = $qExpiry
-                        IsUpload = $true
-                        Direction = 'Upload'
+        if ($vfsResp -and ($uploadsQueued -gt 0 -or $uploadsInProg -gt 0)) {
+            try {
+                $qResp = Invoke-VirtualDriveRcRequest -Port $rcPort -Method 'vfs/queue' -Body $fsBody -User $rcUser -Pass $rcPass -TimeoutSec 2
+                if ($qResp -and $qResp.PSObject.Properties['queue'] -and $qResp.queue) {
+                    foreach ($qi in $qResp.queue) {
+                        $qName = if ($qi.PSObject.Properties['name']) { [string]$qi.name } else { '' }
+                        $qSize = if ($qi.PSObject.Properties['size']) { [int64]$qi.size } else { 0L }
+                        $qId = if ($qi.PSObject.Properties['id']) { [int]$qi.id } else { 0 }
+                        $qExpiry = if ($qi.PSObject.Properties['expiry']) { [string]$qi.expiry } else { '' }
+                        $shortName = if ($qName) { [System.IO.Path]::GetFileName($qName) } else { '' }
+                        $queuedItems += [ordered]@{
+                            TransferId = "$letter`:$shortName"
+                            QueueId = $qId
+                            Name = $shortName
+                            RelativePath = $qName
+                            Size = $qSize
+                            Bytes = 0L
+                            Percentage = 0.0
+                            Speed = 0.0
+                            SmoothedSpeed = 0.0
+                            Eta = $null
+                            State = 'Queued for cloud upload'
+                            Drive = $letter
+                            Expiry = $qExpiry
+                            IsUpload = $true
+                            Direction = 'Upload'
+                        }
                     }
                 }
-            }
-        } catch { }
+            } catch { }
+        }
 
         # Smooth speed using Exponential Moving Average (alpha = 0.25)
         $prevSpeed = if ($script:VfsSmoothedSpeeds.ContainsKey($letter)) { [double]$script:VfsSmoothedSpeeds[$letter] } else { 0.0 }

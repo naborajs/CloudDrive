@@ -215,10 +215,10 @@ function Format-SanitizedDiagnosticMessage([string]$Message) {
     $sanitized = $Message
 
     # Redact JSON-formatted string values: "key": "value"
-    $sanitized = $sanitized -replace '(?i)("?(?:access_token[s]?|refresh_token|client_secret|token|code|ndus|BDUSS|password)"?\s*:\s*")([^"\\]|\\.)*(")', '$1[REDACTED]$3'
+    $sanitized = $sanitized -replace '(?i)("?(?:access_token[s]?|refresh_token|client_secret|jsToken|js_token|token|code|ndus|BDUSS|password)"?\s*:\s*")([^"\\]|\\.)*(")', '$1[REDACTED]$3'
 
     # Redact key=value or key: value parameters (both unquoted and quoted)
-    $sanitized = $sanitized -replace '(?i)(\b(?:access_token[s]?|refresh_token|client_secret|token|code|ndus|BDUSS|password)\s*[=:]\s*["'']?)[^\s&"'';]+(["'']?)', '$1[REDACTED]$2'
+    $sanitized = $sanitized -replace '(?i)(\b(?:access_token[s]?|refresh_token|client_secret|jsToken|js_token|token|code|ndus|BDUSS|password)\s*[=:]\s*["'']?)[^\s&"'';]+(["'']?)', '$1[REDACTED]$2'
 
     # Redact raw Google OAuth access and refresh token formats anywhere in text
     $sanitized = $sanitized -replace '\bya29\.[a-zA-Z0-9_\.\-]+', 'ya29.[REDACTED]'

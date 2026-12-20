@@ -44,11 +44,20 @@ function Wait-WpfTask(
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $frame = [System.Windows.Threading.DispatcherFrame]::new()
 
-    $timer = [System.Windows.Threading.DispatcherTimer]::new()
+    $timer = [System.Windows.Threading.DispatcherTimer]::new([System.Windows.Threading.DispatcherPriority]::Normal)
     $timer.Interval = [TimeSpan]::FromMilliseconds(50)
     $timer.Add_Tick({
-        if ($Task.IsCompleted -or $sw.ElapsedMilliseconds -ge $TimeoutMs -or ($Window -and -not $Window.IsVisible)) {
-            $timer.Stop()
+        try {
+            $windowHidden = $false
+            if ($Window) {
+                try { $windowHidden = (-not $Window.IsVisible) } catch { $windowHidden = $true }
+            }
+            if ($Task.IsCompleted -or $sw.ElapsedMilliseconds -ge $TimeoutMs -or $windowHidden) {
+                $timer.Stop()
+                $frame.Continue = $false
+            }
+        } catch {
+            try { $timer.Stop() } catch { }
             $frame.Continue = $false
         }
     })
@@ -57,7 +66,7 @@ function Wait-WpfTask(
     try {
         [System.Windows.Threading.Dispatcher]::PushFrame($frame)
     } finally {
-        $timer.Stop()
+        try { $timer.Stop() } catch { }
     }
     return $Task.IsCompleted
 }
@@ -280,6 +289,7 @@ function Show-TeraBoxEmbeddedLoginWindow(
     $script:SessionResult = $null
     $script:LastTestedCookie = ''
     $script:LastTestedTime = [DateTime]::MinValue
+    $script:LastErrorBackoffSec = 5
 
     $pollTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $pollTimer.Interval = [TimeSpan]::FromSeconds(2)
@@ -412,7 +422,7 @@ function Show-TeraBoxEmbeddedLoginWindow(
             try {
                 $scriptTask = $wv.CoreWebView2.ExecuteScriptAsync("typeof window.jsToken === 'string' ? window.jsToken : ''")
                 $scriptDone = Wait-WpfTask -Task $scriptTask -TimeoutMs 3000 -Window $activeWin
-                if ($scriptDone -and $scriptTask.Result) {
+                if ($scriptDone -and -not $scriptTask.IsFaulted -and -not $scriptTask.IsCanceled -and $scriptTask.Result) {
                     $rawToken = $scriptTask.Result
                     if ($rawToken.StartsWith('"') -and $rawToken.EndsWith('"') -and $rawToken.Length -gt 2) {
                         $jsToken = $rawToken.Substring(1, $rawToken.Length - 2)
@@ -425,14 +435,14 @@ function Show-TeraBoxEmbeddedLoginWindow(
             # Avoid spamming the backend during automatic polling if nothing changed recently
             $checkKey = "$cookieHeader|$jsToken"
             $now = [DateTime]::UtcNow
-            if ($Automatic -and $script:LastTestedCookie -eq $checkKey -and ($now - $script:LastTestedTime).TotalSeconds -lt 5) {
+            if ($Automatic -and $script:LastTestedCookie -eq $checkKey -and ($now - $script:LastTestedTime).TotalSeconds -lt $script:LastErrorBackoffSec) {
                 return
             }
             $script:LastTestedCookie = $checkKey
             $script:LastTestedTime = $now
 
             # Session cookie detected: inform user that backend validation is taking place
-            $statusBlock.Text = 'Session detected. Validating authorization with TeraBox…'
+            $statusBlock.Text = 'Session detected. Validating authorization with TeraBox...'
             $statusBlock.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#38BDF8')
 
             # Validate session against TeraBox backend non-blockingly
@@ -444,23 +454,27 @@ function Show-TeraBoxEmbeddedLoginWindow(
                 UserAgent = $ua
             }
 
-            $testCheck = Test-TeraBoxBackendSession -SessionOverride $sessionOverride -Window $activeWin
+            $testCheck = Test-TeraBoxBackendSession -SessionOverride $sessionOverride -Window $activeWin -AccountId $AccountId
 
             if ($testCheck.IsValid) {
-                $script:LoginCompleted = $true
-
-                # Store session with DPAPI (including active BaseUrl and UserAgent)
-                $activeOrigin = if ($testCheck.UserInfo -and $testCheck.UserInfo.BaseUrl) { $testCheck.UserInfo.BaseUrl } else { $origin }
+                $script:LastErrorBackoffSec = 5
+                # Store session with DPAPI (including active BaseUrl and UserAgent) BEFORE
+                # marking login complete. Setting LoginCompleted earlier left the button
+                # disabled and the status stuck on "Validating..." whenever saving failed.
+                $activeOrigin = if ($testCheck.UserInfo -and $testCheck.UserInfo.BaseUrl) { [string]$testCheck.UserInfo.BaseUrl } else { $origin }
+                $sessionOverride['BaseUrl'] = $activeOrigin
                 Save-TeraBoxSession -Type 'web-session' -Secret $cookieHeader -JsToken $jsToken -BaseUrl $activeOrigin -UserAgent $ua -AccountId $AccountId
 
-                $scope = Test-TeraBoxAccountScope -SessionOverride $sessionOverride
-                $files = Get-TeraBoxFileList -Directory $scope.RootPath -SessionOverride $sessionOverride -Window $activeWin
-                $fileCount = if ($files.Success) { $files.ItemCount } else { 0 }
+                $fileCount = 0
+                try {
+                    $rootPath = if ($sessionOverride.Type -eq 'open-api') { '/From: Other Applications/NSCloudDrive' } else { '/' }
+                    $files = Get-TeraBoxFileList -Directory $rootPath -SessionOverride $sessionOverride -Window $activeWin -AccountId $AccountId -SkipScopeCheck
+                    if ($files -and $files.Success) { $fileCount = [int]$files.ItemCount }
+                } catch {
+                    $fileCount = 0
+                }
 
-                $userName = if ($testCheck.UserInfo -and $testCheck.UserInfo.UserName) { $testCheck.UserInfo.UserName } else { 'TeraBox User' }
-                $statusBlock.Text = "Connected as $userName ($fileCount files in root). Closing..."
-                $statusBlock.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
-
+                $userName = if ($testCheck.UserInfo -and $testCheck.UserInfo.UserName) { [string]$testCheck.UserInfo.UserName } else { 'TeraBox User' }
                 $script:SessionResult = [ordered]@{
                     Success = $true
                     AccountId = $AccountId
@@ -471,9 +485,24 @@ function Show-TeraBoxEmbeddedLoginWindow(
                     BaseUrl = $activeOrigin
                     UserAgent = $ua
                 }
+                $script:LoginCompleted = $true
+                $statusBlock.Text = "Connected as $userName ($fileCount files in root). Closing..."
+                $statusBlock.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
 
                 if ($OnLoginSucceeded) {
-                    & $OnLoginSucceeded $script:SessionResult
+                    try {
+                        & $OnLoginSucceeded $script:SessionResult
+                    } catch {
+                        $cbErr = [string]$_.Exception.Message
+                        if (Get-Command 'Format-SanitizedDiagnosticMessage' -ErrorAction SilentlyContinue) {
+                            $cbErr = Format-SanitizedDiagnosticMessage $cbErr
+                        }
+                        if (Get-Command 'Write-NSCloudLog' -ErrorAction SilentlyContinue) {
+                            try {
+                                Write-NSCloudLog -Severity 'Warning' -Provider 'terabox' -AccountId $AccountId -Operation 'embedded-login-callback' -Message $cbErr -Recovered $true
+                            } catch { }
+                        }
+                    }
                 }
 
                 # Brief delay so user sees confirmed success before window closes
@@ -488,8 +517,29 @@ function Show-TeraBoxEmbeddedLoginWindow(
                 $closeTimer.Start()
                 return
             } else {
+                $script:LastErrorBackoffSec = 10
                 $errDetail = if ($testCheck.Error) { $testCheck.Error } else { 'TeraBox rejected the session.' }
                 $statusBlock.Text = "Validation failed: $errDetail"
+                $statusBlock.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+            }
+        } catch {
+            if (-not $script:SessionResult) {
+                $script:LoginCompleted = $false
+            }
+            $script:LastErrorBackoffSec = 15
+            $rawErr = [string]$_.Exception.Message
+            $safeErr = if (Get-Command 'Format-SanitizedDiagnosticMessage' -ErrorAction SilentlyContinue) {
+                Format-SanitizedDiagnosticMessage $rawErr
+            } else {
+                $rawErr
+            }
+            if (Get-Command 'Write-NSCloudLog' -ErrorAction SilentlyContinue) {
+                try {
+                    Write-NSCloudLog -Severity 'Error' -Provider 'terabox' -AccountId $AccountId -Operation 'embedded-login-validation' -Message $safeErr -Recovered $false
+                } catch { }
+            }
+            if (-not $script:BrowserWindowClosed) {
+                $statusBlock.Text = "Sign-in error: $safeErr"
                 $statusBlock.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
             }
         } finally {

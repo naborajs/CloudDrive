@@ -2267,8 +2267,29 @@ function Load-DurableTransferQueue {
         if (Test-Path -LiteralPath $markerPath -PathType Leaf) {
             throw "Transfer state is missing even though this installation previously initialized it. Queue and backups were not recreated: $targetFile"
         }
-        # A first-run empty queue is valid, but mark that fact so later disappearance
-        # of every durable snapshot is reported as state loss rather than empty work.
+        # Persist an empty v2.0 snapshot on first run so subsequent launches with
+        # zero transfers load cleanly instead of tripping the state-loss marker.
+        $targetDir = [System.IO.Path]::GetDirectoryName($targetFile)
+        if (-not [string]::IsNullOrEmpty($targetDir) -and -not (Test-Path -LiteralPath $targetDir -PathType Container)) {
+            [void][System.IO.Directory]::CreateDirectory($targetDir)
+        }
+        $emptyPayload = [ordered]@{
+            Version = '2.0'
+            LastUpdatedUtc = [DateTime]::UtcNow.ToString('o')
+            ActiveBatchId = ''
+            Jobs = @()
+            SettledStagedRevisions = @()
+        }
+        $emptyJson = ConvertTo-Json -InputObject $emptyPayload -Depth 4
+        $tmpInitFile = "$targetFile.$([Guid]::NewGuid().ToString('N')).init.tmp"
+        try {
+            [System.IO.File]::WriteAllText($tmpInitFile, $emptyJson, [System.Text.Encoding]::UTF8)
+            [System.IO.File]::Move($tmpInitFile, $targetFile)
+        } finally {
+            if (Test-Path -LiteralPath $tmpInitFile -PathType Leaf) {
+                try { Remove-Item -LiteralPath $tmpInitFile -Force -ErrorAction SilentlyContinue } catch { }
+            }
+        }
         Set-TransferStateInitializedMarker -QueuePath $targetFile | Out-Null
         return 0
     }

@@ -263,6 +263,21 @@ function Set-TeraBoxManualSession(
     }
 }
 
+function Resolve-TeraBoxRegionalBaseUrl([string]$CurrentBaseUrl, [string]$Prefix) {
+    if ([string]::IsNullOrWhiteSpace($Prefix) -or $Prefix -notmatch '^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$') {
+        return $CurrentBaseUrl
+    }
+    try {
+        $uri = [Uri]$CurrentBaseUrl
+        $labels = $uri.Host.Split('.')
+        if ($labels.Length -ge 2) {
+            $rootDomain = ($labels[($labels.Length - 2)..($labels.Length - 1)]) -join '.'
+            return "https://$Prefix.$rootDomain"
+        }
+    } catch { }
+    return "https://$Prefix.terabox.com"
+}
+
 function Invoke-TeraBoxHttp(
     [string]$Url,
     [hashtable]$Headers = $null,
@@ -279,6 +294,8 @@ function Invoke-TeraBoxHttp(
 
     $client = [System.Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+    $req = $null
+    $resp = $null
     try {
         $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, $Url)
         if ($Headers) {
@@ -291,6 +308,7 @@ function Invoke-TeraBoxHttp(
         if ($Window -and (Get-Command 'Wait-WpfTask' -ErrorAction SilentlyContinue)) {
             $done = Wait-WpfTask -Task $task -TimeoutMs ($TimeoutSec * 1000) -Window $Window
             if (-not $done) {
+                try { $client.CancelPendingRequests() } catch { }
                 throw "HTTP request timed out after $TimeoutSec seconds."
             }
         } else {
@@ -305,7 +323,18 @@ function Invoke-TeraBoxHttp(
             }
         }
 
+        if ($task.IsCanceled) {
+            throw "HTTP request timed out or was cancelled after $TimeoutSec seconds."
+        }
+        if ($task.IsFaulted) {
+            $faultMsg = if ($task.Exception -and $task.Exception.InnerException) { $task.Exception.InnerException.Message } elseif ($task.Exception) { $task.Exception.Message } else { 'Unknown HTTP request error.' }
+            throw $faultMsg
+        }
+
         $resp = $task.Result
+        if ($null -eq $resp) {
+            throw 'HTTP request completed without a response.'
+        }
         $prefix = $null
         if ($resp.Headers.Contains('Url-Domain-Prefix')) {
             $prefix = ($resp.Headers.GetValues('Url-Domain-Prefix') | Select-Object -First 1)
@@ -329,7 +358,11 @@ function Invoke-TeraBoxHttp(
 
         $readTask = $resp.Content.ReadAsStringAsync()
         if ($Window -and (Get-Command 'Wait-WpfTask' -ErrorAction SilentlyContinue)) {
-            [void](Wait-WpfTask -Task $readTask -TimeoutMs 5000 -Window $Window)
+            $readDone = Wait-WpfTask -Task $readTask -TimeoutMs 5000 -Window $Window
+            if (-not $readDone) {
+                try { $client.CancelPendingRequests() } catch { }
+                throw 'HTTP response body read timed out after 5 seconds.'
+            }
         } else {
             # The HttpClient timeout does not cover ReadAsStringAsync once the
             # response headers have arrived, so this read must carry its own
@@ -338,6 +371,14 @@ function Invoke-TeraBoxHttp(
                 try { $client.CancelPendingRequests() } catch { }
                 throw 'HTTP response body read timed out after 5 seconds.'
             }
+        }
+
+        if ($readTask.IsCanceled) {
+            throw 'HTTP response body read timed out or was cancelled after 5 seconds.'
+        }
+        if ($readTask.IsFaulted) {
+            $readFaultMsg = if ($readTask.Exception -and $readTask.Exception.InnerException) { $readTask.Exception.InnerException.Message } elseif ($readTask.Exception) { $readTask.Exception.Message } else { 'Unknown HTTP response read error.' }
+            throw $readFaultMsg
         }
 
         $body = $readTask.Result
@@ -362,6 +403,8 @@ function Invoke-TeraBoxHttp(
             UrlDomainPrefix = $prefix
         }
     } finally {
+        if ($resp) { try { $resp.Dispose() } catch { } }
+        if ($req) { try { $req.Dispose() } catch { } }
         $client.Dispose()
         $handler.Dispose()
     }
@@ -436,27 +479,26 @@ function Test-TeraBoxBackendSession(
         $errno = Get-SafeProperty $response 'errno' $null
         $prefix = Get-SafeProperty $response 'UrlDomainPrefix' $null
 
-        # If error is -6 and TeraBox indicated an account host prefix (e.g. dm.terabox.com)
-        if (($null -eq $errno -or [int]$errno -eq -6) -and -not [string]::IsNullOrEmpty($prefix) -and $session.Type -ne 'open-api') {
-            $switchedBaseUrl = "https://$prefix.terabox.com"
+        # If error is -6 and TeraBox indicated an account host prefix (e.g. dm.terabox.com or dm.1024terabox.com)
+        if (($null -eq $errno -or [int]$errno -eq -6) -and -not [string]::IsNullOrEmpty($prefix) -and $sessionType -ne 'open-api') {
+            $switchedBaseUrl = Resolve-TeraBoxRegionalBaseUrl -CurrentBaseUrl $baseUrl -Prefix $prefix
             if ($switchedBaseUrl -ne $baseUrl) {
                 $headers['Referer'] = "$switchedBaseUrl/"
                 $retryUrl = "$switchedBaseUrl/api/check/login?app_id=$script:TeraBoxAppId&channel=dubox&clienttype=0"
-                if ($session.JsToken) {
-                    $retryUrl += "&jsToken=$([System.Uri]::EscapeDataString($session.JsToken))"
+                if ($sessionJsToken) {
+                    $retryUrl += "&jsToken=$([System.Uri]::EscapeDataString($sessionJsToken))"
                 }
                 $response = Invoke-TeraBoxHttp -Url $retryUrl -Headers $headers -TimeoutSec 15 -Window $Window
                 $errno = Get-SafeProperty $response 'errno' $null
                 if ($null -ne $errno -and [int]$errno -eq 0) {
                     $baseUrl = $switchedBaseUrl
-                    try {
-                        # Persist the host fix under THIS account's id. Saving
-                        # without an AccountId would write this account's
-                        # metadata into the legacy single-account session file
-                        # and silently switch that connection's identity to
-                        # this account's user.
-                        Save-TeraBoxSession -Type $session.Type -Secret $session.Secret -JsToken $session.JsToken -BaseUrl $baseUrl -UserAgent $activeUserAgent -AccountId $AccountId
-                    } catch { }
+                    if (-not $SessionOverride) {
+                        try {
+                            # Persist the host fix under THIS account's id only when validating
+                            # stored credentials (never as a side effect of an explicit override).
+                            Save-TeraBoxSession -Type $sessionType -Secret $sessionSecret -JsToken $sessionJsToken -BaseUrl $baseUrl -UserAgent $activeUserAgent -AccountId $AccountId
+                        } catch { }
+                    }
                 }
             }
         }
@@ -494,7 +536,7 @@ function Test-TeraBoxBackendSession(
                 State = 'Connected'
                 Error = $null
                 UserInfo = [ordered]@{
-                    Type = $session.Type
+                    Type = $sessionType
                     UserName = $displayName
                     Uk = $uk
                     BaseUrl = $baseUrl
@@ -542,9 +584,10 @@ function Test-TeraBoxBackendSession(
 
 function Test-TeraBoxAccountScope(
     [hashtable]$SessionOverride = $null,
-    [string]$AccountId = ''
+    [string]$AccountId = '',
+    [object]$Window = $null
 ) {
-    $validation = Test-TeraBoxBackendSession -SessionOverride $SessionOverride -AccountId $AccountId
+    $validation = Test-TeraBoxBackendSession -SessionOverride $SessionOverride -Window $Window -AccountId $AccountId
     if (-not $validation.IsValid) {
         return [ordered]@{
             ScopeVerified = $false
@@ -554,7 +597,8 @@ function Test-TeraBoxAccountScope(
     }
 
     $session = if ($SessionOverride) { $SessionOverride } else { Get-TeraBoxStoredSession -AccountId $AccountId }
-    if ($session.Type -eq 'open-api') {
+    $scopeSessionType = [string](Get-SafeProperty $session 'Type' 'web-session')
+    if ($scopeSessionType -eq 'open-api') {
         # Official Open Platform is documented to be app-folder only
         return [ordered]@{
             ScopeVerified = $true
@@ -577,16 +621,19 @@ function Get-TeraBoxFileList(
     [string]$Directory = '/',
     [hashtable]$SessionOverride = $null,
     [object]$Window = $null,
-    [string]$AccountId = ''
+    [string]$AccountId = '',
+    [switch]$SkipScopeCheck = $false
 ) {
-    $scopeInfo = Test-TeraBoxAccountScope -SessionOverride $SessionOverride -AccountId $AccountId
-    if (-not $scopeInfo.ScopeVerified) {
-        return [ordered]@{
-            Success = $false
-            Directory = $Directory
-            ItemCount = 0
-            Files = @()
-            Error = $scopeInfo.Error
+    if (-not $SkipScopeCheck) {
+        $scopeInfo = Test-TeraBoxAccountScope -SessionOverride $SessionOverride -AccountId $AccountId -Window $Window
+        if (-not $scopeInfo.ScopeVerified) {
+            return [ordered]@{
+                Success = $false
+                Directory = $Directory
+                ItemCount = 0
+                Files = @()
+                Error = $scopeInfo.Error
+            }
         }
     }
 
@@ -631,13 +678,13 @@ function Get-TeraBoxFileList(
         $prefix = Get-SafeProperty $response 'UrlDomainPrefix' $null
 
         # If errno is -6 and a regional host switch prefix is present, update baseUrl and retry once
-        if (($null -eq $errno -or [int]$errno -eq -6) -and -not [string]::IsNullOrEmpty($prefix) -and $session.Type -ne 'open-api') {
-            $switchedBaseUrl = "https://$prefix.terabox.com"
+        if (($null -eq $errno -or [int]$errno -eq -6) -and -not [string]::IsNullOrEmpty($prefix) -and $sessionType -ne 'open-api') {
+            $switchedBaseUrl = Resolve-TeraBoxRegionalBaseUrl -CurrentBaseUrl $baseUrl -Prefix $prefix
             if ($switchedBaseUrl -ne $baseUrl) {
                 $headers['Referer'] = "$switchedBaseUrl/"
                 $retryUrl = "$switchedBaseUrl/api/list?app_id=$script:TeraBoxAppId&channel=dubox&clienttype=0&dir=$dirParam&page=1&num=100"
-                if ($session.JsToken) {
-                    $retryUrl += "&jsToken=$([System.Uri]::EscapeDataString($session.JsToken))"
+                if ($sessionJsToken) {
+                    $retryUrl += "&jsToken=$([System.Uri]::EscapeDataString($sessionJsToken))"
                 }
                 $response = Invoke-TeraBoxHttp -Url $retryUrl -Headers $headers -TimeoutSec 15 -Window $Window
                 $errno = Get-SafeProperty $response 'errno' $null
