@@ -99,4 +99,31 @@ if ($script:BrowserWindowClosed -ne $true) {
 }
 Write-Output '  [PASS] Browser window lifecycle state tracking verified'
 
+# 7. Encoding & LoginCompleted ordering regression checks (Issue #5)
+$ebPath = Join-Path $PSScriptRoot '..\src\ui\EmbeddedBrowserWindow.ps1'
+$ebBytes = [System.IO.File]::ReadAllBytes($ebPath)
+$nonAsciiCount = @($ebBytes | Where-Object { $_ -gt 127 }).Count
+if ($nonAsciiCount -ne 0) {
+    throw "EmbeddedBrowserWindow.ps1 contains $nonAsciiCount raw non-ASCII bytes (causes mojibake in PS 5.1)."
+}
+$ebSource = Get-Content -LiteralPath $ebPath -Raw
+$saveIdx = $ebSource.IndexOf('Save-TeraBoxSession -Type')
+$doneIdx = $ebSource.IndexOf('$script:LoginCompleted = $true')
+if ($saveIdx -lt 0 -or $doneIdx -lt 0 -or $doneIdx -lt $saveIdx) {
+    throw 'Expected $script:LoginCompleted = $true to be set AFTER Save-TeraBoxSession succeeds.'
+}
+if ($ebSource -notmatch 'Test-TeraBoxBackendSession\s+-SessionOverride\s+\$sessionOverride\s+-Window\s+\$activeWin\s+-AccountId\s+\$AccountId') {
+    throw 'EmbeddedBrowserWindow must pass -AccountId to Test-TeraBoxBackendSession to avoid legacy session overwrites.'
+}
+if ($ebSource -notmatch 'catch\s*\{\s*if\s*\(-not\s*\$script:SessionResult\)\s*\{\s*\$script:LoginCompleted\s*=\s*\$false') {
+    throw 'EmbeddedBrowserWindow $TryConnect must catch errors and reset LoginCompleted so the window never stays stuck.'
+}
+if ($ebSource -notmatch 'try\s*\{\s*&\s*\$OnLoginSucceeded\s+\$script:SessionResult') {
+    throw 'EmbeddedBrowserWindow must guard the OnLoginSucceeded callback so errors do not stall closing.'
+}
+if ($ebSource -notmatch 'DispatcherPriority\]::Normal') {
+    throw 'Wait-WpfTask timer must use DispatcherPriority::Normal to prevent starvation during rendering/WebView2 activity.'
+}
+Write-Output '  [PASS] EmbeddedBrowserWindow encoding, error recovery, and LoginCompleted ordering verified'
+
 Write-Output 'All EmbeddedBrowserWindow tests passed.'

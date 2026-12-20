@@ -889,15 +889,21 @@ try {
 
     $missingAfterInitializationPath = Join-Path $sandboxDir 'missing-after-init-queue.json'
     Set-TransferQueueFilePath -Path $missingAfterInitializationPath
-    if ((Load-DurableTransferQueue) -ne 0 -or -not (Test-Path -LiteralPath "$missingAfterInitializationPath.initialized")) {
-        throw 'A first-run empty queue was not marked as a known initialized state.'
+    if ((Load-DurableTransferQueue) -ne 0 -or
+        -not (Test-Path -LiteralPath $missingAfterInitializationPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath "$missingAfterInitializationPath.initialized" -PathType Leaf)) {
+        throw 'A first-run empty queue did not persist a valid empty snapshot and initialization marker.'
     }
+    if ((Load-DurableTransferQueue) -ne 0) {
+        throw 'A second launch with an initialized empty queue must load cleanly without throwing.'
+    }
+    Remove-Item -LiteralPath $missingAfterInitializationPath -Force
     $missingStateThrew = $false
     try { Load-DurableTransferQueue | Out-Null } catch { $missingStateThrew = $true }
     if (-not $missingStateThrew) {
         throw 'Missing all queue snapshots after initialization must be reported, not treated as an empty queue.'
     }
-    Write-Host '  [PASS] First-run empty state is distinguished from later loss of every queue snapshot.' -ForegroundColor Green
+    Write-Host '  [PASS] First-run empty state persists cleanly and is distinguished from later loss of every queue snapshot.' -ForegroundColor Green
 
     Write-Host "`nAll Transfer Recovery & Progression Tests Passed Successfully (exit code 0)." -ForegroundColor Cyan
 } finally {

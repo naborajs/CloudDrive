@@ -154,7 +154,29 @@ try {
     if ($tbSource -notmatch 'TeraBox user \.\.\.\$suffix') {
         throw 'TeraBox fallback identities must use plain ASCII punctuation to avoid mojibake.'
     }
-    Write-Output '  [PASS] TeraBox waits are bounded and fallback identity text is encoding-safe'
+    if ($tbSource -notmatch '\$readDone\s*=\s*Wait-WpfTask') {
+        throw 'The WPF response-body read wait must check Wait-WpfTask return value instead of blocking on .Result.'
+    }
+    if ($tbSource -notmatch '\$task\.IsCanceled' -or $tbSource -notmatch '\$readTask\.IsCanceled') {
+        throw 'Invoke-TeraBoxHttp must guard against canceled tasks before reading .Result.'
+    }
+    if ((Resolve-TeraBoxRegionalBaseUrl -CurrentBaseUrl 'https://www.1024terabox.com' -Prefix 'dm') -ne 'https://dm.1024terabox.com') {
+        throw 'Resolve-TeraBoxRegionalBaseUrl did not preserve the 1024terabox.com root domain.'
+    }
+    if ((Resolve-TeraBoxRegionalBaseUrl -CurrentBaseUrl 'https://www.terabox.com' -Prefix 'evil.com/path') -ne 'https://www.terabox.com') {
+        throw 'Resolve-TeraBoxRegionalBaseUrl must reject invalid domain prefix characters.'
+    }
+    if ((Resolve-TeraBoxRegionalBaseUrl -CurrentBaseUrl 'https://www.terabox.com' -Prefix '-dm') -ne 'https://www.terabox.com') {
+        throw 'Resolve-TeraBoxRegionalBaseUrl must reject leading hyphen prefixes.'
+    }
+    $redactedJs = Format-SanitizedDiagnosticMessage 'https://www.terabox.com/api/check/login?jsToken=abcdef123456&ndus=secretvalue'
+    if ($redactedJs -match 'abcdef123456' -or $redactedJs -match 'secretvalue') {
+        throw "Format-SanitizedDiagnosticMessage failed to redact jsToken or ndus: $redactedJs"
+    }
+    if ($tbSource -notmatch 'if\s*\(-not\s*\$SessionOverride\)\s*\{\s*[\s\S]{0,400}Save-TeraBoxSession') {
+        throw 'Regional host switch must not persist credentials when validating a SessionOverride.'
+    }
+    Write-Output '  [PASS] TeraBox waits are bounded, regional host routing preserves domain, and fallback identity text is encoding-safe'
 } finally {
     $env:LOCALAPPDATA = $origGlobalLocalAppData
     Remove-Item -LiteralPath $globalSandboxDir -Recurse -Force -ErrorAction SilentlyContinue
