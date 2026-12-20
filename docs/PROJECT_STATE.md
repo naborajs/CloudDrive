@@ -1,10 +1,10 @@
 # NS Cloud Drive — Project Technical State & Architectural Map
 
-- **Last Updated:** 2026-12-05
-- **Target / Current Release:** `v2.1.0` (Previous releases: [`v2.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.0.0), [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v1.0.0))
+- **Last Updated:** 2026-12-20
+- **Target / Current Release:** `v2.1.1` (Previous releases: [`v2.1.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.0), [`v2.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.0.0), [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v1.0.0))
 - **Repository Root:** `C:\Users\Naboraj_sarkar\Documents\Codex\CloudDrive`
 - **Current Git Branch:** `main`
-- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `2.1.0.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
+- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `2.1.1.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
 - **Author / Developer:** NABORAJ SARKAR
 
 ---
@@ -56,8 +56,8 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 ### 2.1 Git Status & Architecture Summary
 - **Branch:** `main`
 - **Registered Providers (`Get-RegisteredCloudProviders`):** `gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`.
-- **Published Releases & Target Build:** Prior releases are `v1.0.0` and `v2.0.0`; `v2.1.0` adds the Pure-C# Low-RAM 24/7 Daemon architecture, single `rclone rcd`, multi-tenant `NSCloudDrive.TeraBoxBridge.exe`, Google Drive keep-alive, restart/shutdown cache cleanup, and TeraBox `1 TB` quota & upload sync.
-- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'2.1.0'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 2.1.0`), producing `dist/NSCloudDrive-v2.1.0-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.0-Linux-x64.tar.gz` with `.sha256` checksums.
+- **Published Releases & Target Build:** Prior releases are `v1.0.0`, `v2.0.0`, and `v2.1.0`; `v2.1.1` resolves GitHub Issue #5 (TeraBox embedded sign-in validation hang/mojibake/error recovery, cross-account regional-switch guard, fresh-install empty transfer queue initialization, bounded WPF HTTP reads & task cancellation, regional host domain preservation, mount verification `Unavailable` retry with RC liveness check, `vfs/queue` RPC guard, and `jsToken` log redaction).
+- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'2.1.1'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 2.1.1`), producing `dist/NSCloudDrive-v2.1.1-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.1-Linux-x64.tar.gz` with `.sha256` checksums.
 - **Automated Tests:** 55 scripts registered in `tests/Run-AllTests.ps1` (run by `.github/workflows/ci.yml` on Windows); additional standalone cross-platform, Python, and E2E scripts live in `tests/`.
 
 ### 2.2 System & Runtime Dependencies

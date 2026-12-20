@@ -1436,3 +1436,36 @@ Desktop preference saves rewrote the account list captured at application startu
 **Verification:**
 - Local preflight checks passed: `178` PowerShell files AST-parsed (`0` errors), `src/NSCloudDrive.ps1` `0` non-ASCII bytes, tracked-file secret scan clean, and `tests/test_linux_web_dashboard.py` (`11/11` tests OK in `0.584s`).
 - `.\tests\Run-AllTests.ps1` verified locally (`55 Passed, 0 Failed`, exit `0`).
+
+## GitHub Issue #5: TeraBox Sign-In Validation Hang, Fresh-Install Transfer State False Alarm & Mount Retry (`ISSUE-52`, 2026-12-20, `v2.1.1`)
+
+**Reported symptoms (GitHub Issue #5 by `@Floki3761`):**
+1. TeraBox sign-in stayed stuck on `"Session detected. Validating authorization with TeraBox..."` (rendered with mojibake `â€¦` in PS 5.1) with `Check Connection Now` disabled, leaving `config\settings.json` with `"Accounts": []` and an empty `credentials` folder while an orphaned `T:` mount showed `"TeraBox - recovery needed"`.
+2. Fresh installs showed `"Durable transfer state could not be loaded; automatic scheduling is paused"` when the `state` folder contained only `transfer-jobs.json.initialized` and no `transfer-jobs.json`.
+3. Mounting retried for minutes after `Mount process started, but filesystem verification failed: Windows could not enumerate the mounted filesystem root.`
+4. `rclone-rcd.log` contained `rc: "vfs/queue": error: no VFS found with name "terabox_..."`.
+
+**Root causes & fixes:**
+1. **`src/ui/EmbeddedBrowserWindow.ps1` (sign-in validation, mojibake, error recovery, cross-account isolation):**
+   - Replaced raw 3-byte UTF-8 ellipsis (`E2 80 A6`) with ASCII `...` so PS 5.1 renders cleanly (0 raw non-ASCII bytes).
+   - Moved `$script:LoginCompleted = $true` after `Save-TeraBoxSession` succeeds, added a `catch` block resetting `LoginCompleted` on pre-completion errors with sanitized error display/logging and retry backoff, wrapped `$OnLoginSucceeded` in its own `try/catch` so post-save UI callbacks cannot block closing, and passed `-AccountId $AccountId` to `Test-TeraBoxBackendSession` and `Get-TeraBoxFileList` (using `-SkipScopeCheck` to eliminate redundant `/api/check/login` calls on the UI thread).
+   - Upgraded `Wait-WpfTask`'s `DispatcherTimer` to `DispatcherPriority::Normal` with defensive `try/catch` around tick and `Window.IsVisible` checks; guarded `scriptTask.Result` against fault/cancel.
+2. **`src/providers/TeraBoxProvider.ps1` & `src/models/ConnectionState.ps1` (bounded HTTP & regional routing):**
+   - Checked `Wait-WpfTask` return value for `ReadAsStringAsync` on the WPF path (previously ignored, allowing unbounded `$readTask.Result`), added `$client.CancelPendingRequests()` on timeout, and guarded `$task.Result`/`$readTask.Result` against `IsCanceled`/`IsFaulted`.
+   - Added `Resolve-TeraBoxRegionalBaseUrl` (strict DNS label regex) to preserve regional root domains (e.g., `1024terabox.com`) instead of hardcoding `.terabox.com`, guarded regional host-switch `Save-TeraBoxSession` with `if (-not $SessionOverride)` so validation overrides never mutate stored credentials, and used `$sessionType` / `Get-SafeProperty`.
+   - Redacted `jsToken` / `js_token` in `Format-SanitizedDiagnosticMessage`.
+3. **`src/services/CloudTransferManager.ps1` (fresh-install empty queue false alarm — reproduced):**
+   - On first run with zero candidates and no `.initialized` marker, `Load-DurableTransferQueue` previously wrote `transfer-jobs.json.initialized` without creating `transfer-jobs.json`, causing the 2nd launch with zero transfers to throw `"Transfer state is missing even though this installation previously initialized it"`.
+   - Now writes a valid empty v2.0 `transfer-jobs.json` snapshot atomically before creating `.initialized`, while keeping real post-initialization deletion detection fail-closed.
+4. **`src/services/VirtualDriveManager.ps1` (mount verification retry & `vfs/queue` RPC guard):**
+   - Added up to 3 quick retries (750 ms apart) when `Test-VirtualDriveFilesystem` returns `Unavailable` right after `DriveInfo::GetDrives()` detects the letter, checking both process and rclone RC liveness before accepting an unverified `Timeout` mount.
+   - Gated `vfs/queue` in `Get-VirtualDriveVfsStats` on `$vfsResp -and ($uploadsQueued -gt 0 -or $uploadsInProg -gt 0)` to avoid unnecessary loopback RPCs and reduce racing unmount calls.
+
+**Note on `"TeraBox - recovery needed"`:** This label is intentional when an active `T:` mount exists with no matching saved account record in `config\settings.json`. It became a dead-end loop only because `Add Cloud Disk > TeraBox` could hit the sign-in validation bugs above.
+
+**Verification:**
+- `tests/Test-TransferRecoveryAndProgression.ps1` updated to assert both clean 2nd launch on empty initialized queue AND throw when `transfer-jobs.json` is deleted after initialization.
+- `tests/Test-EmbeddedBrowserWindow.ps1` and `tests/Test-TeraBoxProvider.ps1` extended with regression checks for 0 non-ASCII bytes, `LoginCompleted` ordering, `-AccountId` forwarding, callback guard, bounded WPF reads, `Resolve-TeraBoxRegionalBaseUrl` domain preservation/validation, `SessionOverride` save guard, and `jsToken` redaction.
+- Slow-body / hang TCP mock tests verified exact bounded timeouts (`6099 ms` / `2061 ms`).
+- Independent reviewer issued `APPROVED` after `must-fix` and `should-fix` remediation.
+- `.\tests\Run-AllTests.ps1`: **55 Passed, 0 Failed (exit 0)**; `python -m unittest tests/test_linux_web_dashboard.py`: **11/11 OK (`0.558s`)**; AST parse (`0` errors) and 7-bit ASCII (`0` raw non-ASCII bytes) verified across `src/NSCloudDrive.ps1` and all modified `.ps1` files.

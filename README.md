@@ -19,7 +19,7 @@
   <a href="#system-requirements"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(64--bit)%20WPF-blue.svg" alt="Windows Platform" /></a>
   <a href="#windows-vs-linux-cli-scope"><img src="https://img.shields.io/badge/Linux-pwsh%20CLI%20%2B%20FUSE%203-teal.svg" alt="Linux CLI Platform" /></a>
   <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/VFS%20Engine-rclone%20%2B%20WinFsp%20%2F%20FUSE-orange.svg" alt="VFS Engine" /></a>
-  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Latest%20Release-v2.1.0-brightgreen.svg" alt="Latest Release v2.1.0" /></a>
+  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Latest%20Release-v2.1.1-brightgreen.svg" alt="Latest Release v2.1.1" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source--Available%20(Non--Commercial)-blue.svg" alt="License" /></a>
   <a href="#automated-test-suites"><img src="https://img.shields.io/badge/CI%20Suites-Windows%20PS%205.1%20(55%20Scripts)-informational.svg" alt="CI Test Suites" /></a>
 </p>
@@ -39,22 +39,22 @@
 ## ⬇️ Download & Quick Launch
 
 > [!NOTE]
-> **Release status:** **`v2.1.0`** builds on [`v2.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.0.0) with the Pure-C# Low-RAM 24/7 Daemon architecture, single `rclone rcd`, multi-tenant `NSCloudDrive.TeraBoxBridge.exe`, Google Drive keep-alive, restart/shutdown cache lifecycle, and accurate TeraBox `1 TB` quota & upload sync.
+> **Release status:** **`v2.1.1`** fixes GitHub Issue #5 on top of [`v2.1.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.0) (TeraBox sign-in validation hang/mojibake/error recovery, fresh-install durable transfer state initialization, bounded WPF HTTP reads & regional host routing, mount verification retries, and `vfs/queue` guard).
 
-[![Download Latest Release](https://img.shields.io/badge/Latest%20Release-releases%2Flatest%20(v2.1.0)-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
+[![Download Latest Release](https://img.shields.io/badge/Latest%20Release-releases%2Flatest%20(v2.1.1)-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
 &nbsp;&nbsp;
-[![Download v2.1.0 Portable ZIP](https://img.shields.io/badge/Download-v2.1.0%20Windows%20ZIP-0969da?style=for-the-badge&logo=zip&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.0/NSCloudDrive-v2.1.0-Windows-x64.zip)
+[![Download v2.1.1 Portable ZIP](https://img.shields.io/badge/Download-v2.1.1%20Windows%20ZIP-0969da?style=for-the-badge&logo=zip&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.1/NSCloudDrive-v2.1.1-Windows-x64.zip)
 
 | Download / Channel | Description | Direct Link | Status |
 | :--- | :--- | :--- | :--- |
-| **`GitHub Latest Release`** | Recommended entry point for stable users (**`v2.1.0`**) | [🚀 **Open releases/latest**](https://github.com/naborajs/CloudDrive/releases/latest) | **Release (`v2.1.0`)** |
-| **`NSCloudDrive.exe` (`v2.1.0`)** | 64-bit Windows Standalone Launcher & 24/7 C# Daemon | [⬇️ **Download EXE (`v2.1.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.0/NSCloudDrive.exe) | Verified |
-| **`NSCloudDrive-v2.1.0-Windows-x64.zip`** | Portable Windows Release Archive | [📦 **Download ZIP (`v2.1.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.0/NSCloudDrive-v2.1.0-Windows-x64.zip) | `.sha256` in Release |
-| **`NSCloudDrive-v2.1.0-Linux-x64.tar.gz`** | Headless Linux CLI (`pwsh` + FUSE 3) & Web Dashboard | [🐧 **Download Linux TAR.GZ (`v2.1.0`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.0/NSCloudDrive-v2.1.0-Linux-x64.tar.gz) | `.sha256` in Release |
+| **`GitHub Latest Release`** | Recommended entry point for stable users (**`v2.1.1`**) | [🚀 **Open releases/latest**](https://github.com/naborajs/CloudDrive/releases/latest) | **Release (`v2.1.1`)** |
+| **`NSCloudDrive.exe` (`v2.1.1`)** | 64-bit Windows Standalone Launcher & 24/7 C# Daemon | [⬇️ **Download EXE (`v2.1.1`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.1/NSCloudDrive.exe) | Verified |
+| **`NSCloudDrive-v2.1.1-Windows-x64.zip`** | Portable Windows Release Archive | [📦 **Download ZIP (`v2.1.1`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.1/NSCloudDrive-v2.1.1-Windows-x64.zip) | `.sha256` in Release |
+| **`NSCloudDrive-v2.1.1-Linux-x64.tar.gz`** | Headless Linux CLI (`pwsh` + FUSE 3) & Web Dashboard | [🐧 **Download Linux TAR.GZ (`v2.1.1`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.1/NSCloudDrive-v2.1.1-Linux-x64.tar.gz) | `.sha256` in Release |
 | **`Community Hub`** | Feature requests, future releases, Q&A, and community chat | [💬 **Join Discussion #1**](https://github.com/naborajs/CloudDrive/discussions/1) | Active |
 
 > [!TIP]
-> **First-time stable users:** Open **[releases/latest](https://github.com/naborajs/CloudDrive/releases/latest)**, download `NSCloudDrive-v2.1.0-Windows-x64.zip`, extract it to a folder such as `C:\Tools\NSCloudDrive`, and run **`NSCloudDrive.exe`**.
+> **First-time stable users:** Open **[releases/latest](https://github.com/naborajs/CloudDrive/releases/latest)**, download `NSCloudDrive-v2.1.1-Windows-x64.zip`, extract it to a folder such as `C:\Tools\NSCloudDrive`, and run **`NSCloudDrive.exe`**.
 
 </div>
 
@@ -327,8 +327,8 @@ flowchart TD
 ## Quick Start, Packaging & Installation
 
 ### Option 1: Published Release (Recommended for Stable Users)
-1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (**`v2.1.0`**).
-2. Download **`NSCloudDrive-v2.1.0-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
+1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (**`v2.1.1`**).
+2. Download **`NSCloudDrive-v2.1.1-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
 3. Double-click **`NSCloudDrive.exe`** to launch the dashboard.
 
 ### Option 2: Native Executable Launcher (For Cloned Repository)
@@ -350,12 +350,12 @@ nsclouddrive mount all
 nsclouddrive ui start
 ```
 
-### Building `v2.1.0` Release Packages from Source
-`scripts/Package-Release.ps1` defaults `-Version` to `'2.1.0'` (or pass `-Version 2.1.0` explicitly) when building Windows and Linux release archives:
+### Building `v2.1.1` Release Packages from Source
+`scripts/Package-Release.ps1` defaults `-Version` to `'2.1.1'` (or pass `-Version 2.1.1` explicitly) when building Windows and Linux release archives:
 ```powershell
-.\scripts\Package-Release.ps1 -Version 2.1.0
+.\scripts\Package-Release.ps1 -Version 2.1.1
 ```
-This outputs `dist/NSCloudDrive-v2.1.0-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.0-Linux-x64.tar.gz` along with `.sha256` checksum files.
+This outputs `dist/NSCloudDrive-v2.1.1-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.1-Linux-x64.tar.gz` along with `.sha256` checksum files.
 
 ---
 
