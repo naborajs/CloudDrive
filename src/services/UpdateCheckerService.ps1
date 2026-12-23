@@ -388,7 +388,6 @@ function Invoke-ReleaseUpdateCheck {
                 $release = $raw
             }
         } else {
-            try { [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12 } catch { }
             $rawJson = Invoke-TrustedHttpsGet -Url $script:UpdateLatestApiUrl -Accept 'application/vnd.github+json' -UserAgent "NSCloudDrive/$curVer" -TimeoutSec 6
             $release = $rawJson | ConvertFrom-Json
         }
@@ -569,7 +568,6 @@ function Install-VerifiedWindowsUpdate {
             & $DownloadTransport $Sha256Url $shaPath
             & $DownloadTransport $AssetUrl $zipPath
         } else {
-            try { [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12 } catch { }
             $origProg = $ProgressPreference
             try {
                 $ProgressPreference = 'SilentlyContinue'
