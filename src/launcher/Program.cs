@@ -988,6 +988,30 @@ try {
                         watchdogThread.Start();
                     }
 
+                    // Privacy-first anonymous usage heartbeat (opt-out via AnonymousTelemetry=false,
+                    // NSCD_NO_TELEMETRY=1, or DO_NOT_TRACK=1; at most once per 24h; zero PII).
+                    Thread telemetryThread = new Thread(() =>
+                    {
+                        while (!_stopping)
+                        {
+                            try { UsageTelemetryClient.SendIfDue(); } catch { }
+                            try
+                            {
+                                if (_stopSignal == null || _stopSignal.WaitOne(TimeSpan.FromHours(24))) break;
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                                break;
+                            }
+                        }
+                    })
+                    {
+                        IsBackground = true,
+                        Priority = ThreadPriority.BelowNormal,
+                        Name = "NSCloudDrive.UsageTelemetry"
+                    };
+                    telemetryThread.Start();
+
                     readyEvent.Set();
 
                     if (openUiOnStart)
@@ -1928,6 +1952,183 @@ try {
         {
             if (dict == null || !dict.Contains(key) || dict[key] == null) return string.Empty;
             return Convert.ToString(dict[key]) ?? string.Empty;
+        }
+    }
+
+    internal static class UsageTelemetryClient
+    {
+        private const string EndpointUrl = "https://api.naborajs.me/functions/v1/clouddrive-ping";
+        private static readonly TimeSpan MinInterval = TimeSpan.FromHours(24);
+
+        private static bool IsDisabledByEnv()
+        {
+            string[] names = new[] { "NSCD_NO_TELEMETRY", "DO_NOT_TRACK" };
+            foreach (string name in names)
+            {
+                string val = Environment.GetEnvironmentVariable(name);
+                if (string.IsNullOrWhiteSpace(val)) continue;
+                string norm = val.Trim().ToLowerInvariant();
+                if (norm == "1" || norm == "true" || norm == "yes") return true;
+            }
+            return false;
+        }
+
+        private static bool IsEnabledInSettings()
+        {
+            string overrideDir = Environment.GetEnvironmentVariable("NS_CLOUD_DRIVE_CONFIG_DIR");
+            string configDir = (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir))
+                ? overrideDir
+                : Path.Combine(Program.GetLocalAppDataRoot(), "NSCloudDrive", "config");
+            string settingsPath = Path.Combine(configDir, "settings.json");
+            if (!File.Exists(settingsPath)) return true;
+
+            try
+            {
+                string raw = File.ReadAllText(settingsPath, Encoding.UTF8);
+                var ser = new JavaScriptSerializer();
+                var dict = ser.Deserialize<Dictionary<string, object>>(raw);
+                if (dict != null && dict.ContainsKey("AnonymousTelemetry") && dict["AnonymousTelemetry"] != null)
+                {
+                    if (dict["AnonymousTelemetry"] is bool) return (bool)dict["AnonymousTelemetry"];
+                    bool parsed;
+                    if (bool.TryParse(Convert.ToString(dict["AnonymousTelemetry"]), out parsed)) return parsed;
+                }
+                return true;
+            }
+            catch
+            {
+                // Fail closed when a settings file exists but cannot be read or parsed.
+                return false;
+            }
+        }
+
+        private static string GetAppVersion()
+        {
+            try
+            {
+                var attrs = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
+                if (attrs != null && attrs.Length > 0)
+                {
+                    var info = (AssemblyInformationalVersionAttribute)attrs[0];
+                    if (!string.IsNullOrWhiteSpace(info.InformationalVersion))
+                    {
+                        return info.InformationalVersion.Trim();
+                    }
+                }
+            }
+            catch { }
+            return "unknown";
+        }
+
+        private static string ComputeSha256Hex(string input)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(input));
+                var sb = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        public static void SendIfDue()
+        {
+            if (IsDisabledByEnv() || !IsEnabledInSettings()) return;
+
+            string stateDir = Path.Combine(Program.GetLocalAppDataRoot(), "NSCloudDrive", "state");
+            string statePath = Path.Combine(stateDir, "telemetry-state.json");
+            var ser = new JavaScriptSerializer();
+
+            string installId = null;
+            DateTime lastPingUtc = DateTime.MinValue;
+            try
+            {
+                if (File.Exists(statePath))
+                {
+                    var st = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(statePath, Encoding.UTF8));
+                    if (st != null)
+                    {
+                        if (st.ContainsKey("InstallId") && st["InstallId"] != null)
+                        {
+                            installId = Convert.ToString(st["InstallId"]);
+                        }
+                        if (st.ContainsKey("LastPingUtc") && st["LastPingUtc"] != null)
+                        {
+                            DateTime parsed;
+                            if (DateTime.TryParse(Convert.ToString(st["LastPingUtc"]), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out parsed))
+                            {
+                                lastPingUtc = parsed;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrWhiteSpace(installId))
+            {
+                installId = Guid.NewGuid().ToString("D");
+            }
+
+            if (lastPingUtc > DateTime.MinValue && (DateTime.UtcNow - lastPingUtc) < MinInterval)
+            {
+                return;
+            }
+
+            string payloadHash = ComputeSha256Hex("nscd-install:" + installId.Trim());
+            var payload = new Dictionary<string, string>
+            {
+                { "hash", payloadHash },
+                { "version", GetAppVersion() },
+                { "platform", "windows" }
+            };
+            byte[] bodyBytes = Encoding.UTF8.GetBytes(ser.Serialize(payload));
+
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                var req = (HttpWebRequest)WebRequest.Create(EndpointUrl);
+                req.Method = "POST";
+                req.ContentType = "application/json; charset=utf-8";
+                req.Timeout = 5000;
+                req.ReadWriteTimeout = 5000;
+                req.ContentLength = bodyBytes.Length;
+                req.UserAgent = "NSCloudDrive/" + payload["version"];
+                using (Stream reqStream = req.GetRequestStream())
+                {
+                    reqStream.Write(bodyBytes, 0, bodyBytes.Length);
+                }
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    int code = (int)resp.StatusCode;
+                    if (code < 200 || code >= 300) return;
+                }
+            }
+            catch
+            {
+                return;
+            }
+
+            try
+            {
+                if (!Directory.Exists(stateDir)) Directory.CreateDirectory(stateDir);
+                var nextState = new Dictionary<string, string>
+                {
+                    { "InstallId", installId },
+                    { "LastPingUtc", DateTime.UtcNow.ToString("o") }
+                };
+                string tmp = statePath + ".tmp";
+                File.WriteAllText(tmp, ser.Serialize(nextState), new UTF8Encoding(false));
+                if (File.Exists(statePath))
+                {
+                    File.Replace(tmp, statePath, null);
+                }
+                else
+                {
+                    File.Move(tmp, statePath);
+                }
+            }
+            catch { }
         }
     }
 

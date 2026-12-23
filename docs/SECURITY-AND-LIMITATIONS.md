@@ -51,6 +51,13 @@ The repository has synthetic and structural regression tests, but no penetration
   - Query parameters and request cookies (`Cookie: *`, `Set-Cookie: *`).
 - **Redaction limits:** Sanitization covers common formats and headers; it cannot guarantee that every provider-specific secret or malformed diagnostic is redacted.
 
+### G. Anonymous Usage Telemetry & Privacy Policy
+- **Scope:** Starting in `v2.1.2`, NS Cloud Drive includes an optional, user-controllable aggregate usage heartbeat (`src/services/UsageTelemetryService.ps1`, `UsageTelemetryClient` in `src/launcher/Program.cs`) backed by our self-hosted VPS Supabase endpoint (`https://api.naborajs.me/functions/v1/clouddrive-ping`, isolated `clouddrive` schema with RLS enabled and `anon`/`authenticated` access revoked).
+- **Strict data allowlist (at most once per 24 hours):** Only `hash` (64-char SHA-256 of a random local install UUID — raw UUID is never transmitted), `version` (semantic version), and `platform` (`windows` | `linux` | `unknown`).
+- **Explicit exclusions:** No emails, usernames, hostnames, filenames, folder names, file sizes, cloud account identifiers, OAuth tokens, cookies, API keys, or third-party trackers. Raw client IP addresses are never stored (only a day-rotated one-way SHA-256 bucket hash is used ephemerally for rate limiting and anti-row-explosion caps).
+- **Opt-out controls:** Users may disable telemetry at any time via **Options -> General -> Share anonymous usage count**, by setting `"AnonymousTelemetry": false` in `settings.json`, or by setting `NSCD_NO_TELEMETRY=1` / `DO_NOT_TRACK=1`.
+- **Public stats exposure:** `GET https://api.naborajs.me/functions/v1/clouddrive-stats` returns only aggregate integer counts (`total_installs`, `active_7d`, `active_30d`, `windows_installs`, `linux_installs`). Download totals come directly from GitHub's Releases API.
+
 ---
 
 ## 2. Multi-Account Isolation Architecture

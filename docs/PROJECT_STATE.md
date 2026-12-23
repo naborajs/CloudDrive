@@ -1,10 +1,10 @@
 # NS Cloud Drive — Project Technical State & Architectural Map
 
-- **Last Updated:** 2026-12-20
-- **Target / Current Release:** `v2.1.1` (Previous releases: [`v2.1.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.0), [`v2.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.0.0), [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v1.0.0))
+- **Last Updated:** 2026-12-23
+- **Target / Current Release:** `v2.1.2` (Previous releases: [`v2.1.1`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.1), [`v2.1.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.0), [`v2.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v2.0.0), [`v1.0.0`](https://github.com/naborajs/CloudDrive/releases/tag/v1.0.0))
 - **Repository Root:** `C:\Users\Naboraj_sarkar\Documents\Codex\CloudDrive`
 - **Current Git Branch:** `main`
-- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `2.1.1.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
+- **Application Entry Point:** `NSCloudDrive.exe` (`src/launcher/Program.cs`, `AssemblyVersion` `2.1.2.0`) -> `src/NSCloudDrive.ps1` (Windows) | `scripts/nsclouddrive` -> `src/cli/nsclouddrive.ps1` (Linux / CLI)
 - **Author / Developer:** NABORAJ SARKAR
 
 ---
@@ -56,9 +56,9 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
 ### 2.1 Git Status & Architecture Summary
 - **Branch:** `main`
 - **Registered Providers (`Get-RegisteredCloudProviders`):** `gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`.
-- **Published Releases & Target Build:** Prior releases are `v1.0.0`, `v2.0.0`, and `v2.1.0`; `v2.1.1` resolves GitHub Issue #5 (TeraBox embedded sign-in validation hang/mojibake/error recovery, cross-account regional-switch guard, fresh-install empty transfer queue initialization, bounded WPF HTTP reads & task cancellation, regional host domain preservation, mount verification `Unavailable` retry with RC liveness check, `vfs/queue` RPC guard, and `jsToken` log redaction).
-- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'2.1.1'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 2.1.1`), producing `dist/NSCloudDrive-v2.1.1-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.1-Linux-x64.tar.gz` with `.sha256` checksums.
-- **Automated Tests:** 55 scripts registered in `tests/Run-AllTests.ps1` (run by `.github/workflows/ci.yml` on Windows); additional standalone cross-platform, Python, and E2E scripts live in `tests/`.
+- **Published Releases & Target Build:** Prior releases are `v1.0.0`, `v2.0.0`, `v2.1.0`, and `v2.1.1`; `v2.1.2` adds optional, opt-out anonymous usage telemetry (`clouddrive` isolated VPS Supabase schema, `clouddrive-ping` & `clouddrive-stats` Deno Edge Functions, `UsageTelemetryClient` in `Program.cs`, `UsageTelemetryService.ps1` for Linux CLI, Options UI toggle, `NSCD_NO_TELEMETRY=1`/`DO_NOT_TRACK=1`, live README Shields.io badges, and updated privacy disclosures).
+- **Packaging (`scripts/Package-Release.ps1`):** The script's `-Version` parameter defaults to `'2.1.2'` (`.\scripts\Package-Release.ps1` or `.\scripts\Package-Release.ps1 -Version 2.1.2`), producing `dist/NSCloudDrive-v2.1.2-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.2-Linux-x64.tar.gz` with `.sha256` checksums.
+- **Automated Tests:** 56 scripts registered in `tests/Run-AllTests.ps1` (run by `.github/workflows/ci.yml` on Windows); additional standalone cross-platform, Python, and E2E scripts live in `tests/`.
 
 ### 2.2 System & Runtime Dependencies
 - **Windows Desktop:** Windows 10/11 x64, Windows PowerShell 5.1 (`Set-StrictMode -Version Latest`), .NET Framework 4.8, externally installed WinFsp 2.0+, separately sourced Rclone (`RCLONE_EXE_PATH`, `%LOCALAPPDATA%\NSCloudDrive\tools\rclone\rclone.exe`, or `PATH`), built-in `NSCloudDrive.TeraBoxBridge.exe` for Windows TeraBox (bundled in release archives and auto-compiled via `.NET 4.8` `csc.exe`, with optional `CPX_EXE_PATH` / `%LOCALAPPDATA%\NSCloudDrive\tools\cpx\cpx.exe` / `PATH` override), Microsoft Edge WebView2 Runtime, Windows DPAPI (`System.Security.Cryptography.ProtectedData`) with User + SYSTEM NTFS ACLs (`icacls` DACL fallback).

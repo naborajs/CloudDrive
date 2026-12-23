@@ -2087,13 +2087,28 @@ $genStack.Children.Add($rowExplorer) | Out-Null
 # Row 5: Auto Mount
 $rowAutoMount = [System.Windows.Controls.StackPanel]::new()
 $rowAutoMount.Orientation = 'Horizontal'
-$rowAutoMount.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+$rowAutoMount.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
 $optAutoMountChk = [System.Windows.Controls.CheckBox]::new()
 $optAutoMountChk.Content = 'Automatically mount cloud drives on startup'
 $optAutoMountChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
 $optAutoMountChk.IsChecked = $script:Settings.AutoMountDrives
 $rowAutoMount.Children.Add($optAutoMountChk) | Out-Null
 $genStack.Children.Add($rowAutoMount) | Out-Null
+
+# Row 6: Anonymous Usage Telemetry (opt-out)
+$rowTelemetry = [System.Windows.Controls.StackPanel]::new()
+$rowTelemetry.Orientation = 'Vertical'
+$rowTelemetry.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+$optTelemetryChk = [System.Windows.Controls.CheckBox]::new()
+$optTelemetryChk.Content = 'Share anonymous usage count (install ID hash, app version, OS only)'
+$optTelemetryChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optTelemetryChk.IsChecked = if ($script:Settings.Contains('AnonymousTelemetry')) { [bool]$script:Settings.AnonymousTelemetry } else { $true }
+$rowTelemetry.Children.Add($optTelemetryChk) | Out-Null
+$optTelemetryNote = New-Label 'Optional: helps display public active-user totals. Never sends emails, files, cloud accounts, tokens, or raw IPs. Set NSCD_NO_TELEMETRY=1 or uncheck anytime to stop.' 10 $script:Palette.TextSecondary
+$optTelemetryNote.Margin = [System.Windows.Thickness]::new(22, 2, 0, 0)
+$optTelemetryNote.TextWrapping = 'Wrap'
+$rowTelemetry.Children.Add($optTelemetryNote) | Out-Null
+$genStack.Children.Add($rowTelemetry) | Out-Null
 
 $optStatusLabel = New-Label '' 11 '#4ADE80'
 $optStatusLabel.Margin = [System.Windows.Thickness]::new(0, 6, 0, 0)
@@ -2157,6 +2172,32 @@ $optAutoMountChk.Add_Click({
         $script:Settings.AutoMountDrives = ($optAutoMountChk.IsChecked -eq $true)
         Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
         $optStatusLabel.Text = if ($script:Settings.AutoMountDrives) { 'Cloud drives will mount automatically on application startup.' } else { 'Automatic mount on startup disabled.' }
+        $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+    } catch {
+        $optStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
+        $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optTelemetryChk.Add_Click({
+    try {
+        $script:Settings['AnonymousTelemetry'] = ($optTelemetryChk.IsChecked -eq $true)
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $envBlocked = $false
+        foreach ($envVarName in @('NSCD_NO_TELEMETRY', 'DO_NOT_TRACK')) {
+            $envVal = [Environment]::GetEnvironmentVariable($envVarName)
+            if (-not [string]::IsNullOrWhiteSpace($envVal)) {
+                $envNorm = $envVal.Trim().ToLowerInvariant()
+                if ($envNorm -eq '1' -or $envNorm -eq 'true' -or $envNorm -eq 'yes') { $envBlocked = $true }
+            }
+        }
+        $optStatusLabel.Text = if ($envBlocked) {
+            'Saved preference, but environment override (NSCD_NO_TELEMETRY / DO_NOT_TRACK) keeps telemetry disabled.'
+        } elseif ($script:Settings['AnonymousTelemetry']) {
+            'Anonymous usage count enabled (hash, version, OS only).'
+        } else {
+            'Anonymous usage count disabled. No telemetry pings will be sent.'
+        }
         $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
     } catch {
         $optStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
@@ -6455,8 +6496,9 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
         }
     }
     if ($bwDesc) { $bwDesc.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($optTelemetryNote) { $optTelemetryNote.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
     if ($lblSens) { $lblSens.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
-    foreach ($chk in @($optStartupChk, $optTrayChk, $optStartMinChk, $optExplorerChk, $optAutoMountChk, $optNotifyMasterChk, $optNotifyStartChk, $optNotifyCompleteChk, $optNotifyGroupFolderChk, $optNotifyOnlyFullFolderChk, $optNotifyBackgroundSyncChk, $chkBwGaming, $chkUploadMinimized, $chkRespectTray, $chkKeepTransfers)) {
+    foreach ($chk in @($optStartupChk, $optTrayChk, $optStartMinChk, $optExplorerChk, $optAutoMountChk, $optTelemetryChk, $optNotifyMasterChk, $optNotifyStartChk, $optNotifyCompleteChk, $optNotifyGroupFolderChk, $optNotifyOnlyFullFolderChk, $optNotifyBackgroundSyncChk, $chkBwGaming, $chkUploadMinimized, $chkRespectTray, $chkKeepTransfers)) {
         if ($chk) {
             $chk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
         }
