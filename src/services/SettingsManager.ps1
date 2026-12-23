@@ -117,6 +117,9 @@ function Get-DefaultSettings {
         PostTransferRetentionMinutes = 60
         PostTransferCachePolicyVersion = 1
 
+        # Privacy & Anonymous Usage Telemetry (opt-out)
+        AnonymousTelemetry = $true
+
         # UI Presentation Order
         CardDisplayOrder = @()
     }
@@ -216,6 +219,9 @@ function Get-NSCloudDriveSettings {
             PostTransferCachePolicy = $persistedCachePolicy
             PostTransferRetentionMinutes = if ($json.PSObject.Properties['PostTransferRetentionMinutes'] -and $null -ne $json.PostTransferRetentionMinutes) { [int]$json.PostTransferRetentionMinutes } else { $defaults.PostTransferRetentionMinutes }
             PostTransferCachePolicyVersion = 1
+
+            # Privacy & Anonymous Usage Telemetry (opt-out)
+            AnonymousTelemetry = if ($json.PSObject.Properties['AnonymousTelemetry'] -and $null -ne $json.AnonymousTelemetry) { [bool]$json.AnonymousTelemetry } else { $defaults.AnonymousTelemetry }
 
             # UI Presentation Order
             CardDisplayOrder = if ($json.PSObject.Properties['CardDisplayOrder'] -and $json.CardDisplayOrder) { @($json.CardDisplayOrder | ForEach-Object { [string]$_ }) } else { @() }

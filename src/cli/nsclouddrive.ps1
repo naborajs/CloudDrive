@@ -71,6 +71,7 @@ if (-not (Get-Command 'Test-TeraBoxBackendSession' -ErrorAction SilentlyContinue
 . (Join-Path $script:SrcDir 'services\VirtualDriveManager.ps1')
 . (Join-Path $script:SrcDir 'services\CloudDeduplicationService.ps1')
 . (Join-Path $script:SrcDir 'services\CloudTransferManager.ps1')
+. (Join-Path $script:SrcDir 'services\UsageTelemetryService.ps1')
 
 function Get-SafeCount([object]$Collection) {
     if ($null -eq $Collection) { return 0 }
@@ -1170,6 +1171,10 @@ function Start-CliDaemon {
     $pidFile = Get-CliDaemonPidPath
     [System.IO.File]::WriteAllText($pidFile, [System.Diagnostics.Process]::GetCurrentProcess().Id.ToString())
 
+    # Optional privacy-first anonymous heartbeat (opt-out via AnonymousTelemetry=false,
+    # NSCD_NO_TELEMETRY=1, or DO_NOT_TRACK=1; at most once per 24h; zero PII).
+    try { $null = Invoke-UsageTelemetryPing } catch { }
+
     Write-Host "`nDaemon active. Listening for transfer queue work (Press Ctrl+C to stop)..." -ForegroundColor Green
     $cycle = 0
     try {
@@ -1180,6 +1185,10 @@ function Start-CliDaemon {
                 if ($cycle % 60 -eq 0) {
                     # Periodic log rotation & maintenance every 5 minutes
                     $null = Invoke-LogMaintenance
+                }
+                if ($cycle % 17280 -eq 0) {
+                    # Check once every 24h (17280 * 5s) whether anonymous ping is due
+                    $null = Invoke-UsageTelemetryPing
                 }
             } catch { }
             [System.Threading.Thread]::Sleep(5000)
