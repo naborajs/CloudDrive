@@ -120,6 +120,10 @@ function Get-DefaultSettings {
         # Privacy & Anonymous Usage Telemetry (opt-out)
         AnonymousTelemetry = $true
 
+        # Updates & Community
+        AutoCheckUpdates = $true
+        DismissedStarPrompt = $false
+
         # UI Presentation Order
         CardDisplayOrder = @()
     }
@@ -222,6 +226,10 @@ function Get-NSCloudDriveSettings {
 
             # Privacy & Anonymous Usage Telemetry (opt-out)
             AnonymousTelemetry = if ($json.PSObject.Properties['AnonymousTelemetry'] -and $null -ne $json.AnonymousTelemetry) { [bool]$json.AnonymousTelemetry } else { $defaults.AnonymousTelemetry }
+
+            # Updates & Community
+            AutoCheckUpdates = if ($json.PSObject.Properties['AutoCheckUpdates'] -and $null -ne $json.AutoCheckUpdates) { [bool]$json.AutoCheckUpdates } else { $defaults.AutoCheckUpdates }
+            DismissedStarPrompt = if ($json.PSObject.Properties['DismissedStarPrompt'] -and $null -ne $json.DismissedStarPrompt) { [bool]$json.DismissedStarPrompt } else { $defaults.DismissedStarPrompt }
 
             # UI Presentation Order
             CardDisplayOrder = if ($json.PSObject.Properties['CardDisplayOrder'] -and $json.CardDisplayOrder) { @($json.CardDisplayOrder | ForEach-Object { [string]$_ }) } else { @() }

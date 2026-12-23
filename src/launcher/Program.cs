@@ -1012,6 +1012,50 @@ try {
                     };
                     telemetryThread.Start();
 
+                    // GitHub Releases background update checker (opt-out via AutoCheckUpdates=false
+                    // or NSCD_NO_UPDATE_CHECK=1; checks after 10s then every 12h; one balloon per version).
+                    Thread updateThread = new Thread(() =>
+                    {
+                        try
+                        {
+                            if (_stopSignal == null || _stopSignal.WaitOne(TimeSpan.FromSeconds(10))) return;
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            return;
+                        }
+                        while (!_stopping)
+                        {
+                            try
+                            {
+                                string newVer = UpdateCheckerClient.CheckIfDue();
+                                if (!string.IsNullOrEmpty(newVer))
+                                {
+                                    ShowBalloon(
+                                        "NS Cloud Drive Update Available",
+                                        "Version v" + newVer + " is ready. Click to open NS Cloud Drive and update.",
+                                        ToolTipIcon.Info,
+                                        6000);
+                                }
+                            }
+                            catch { }
+                            try
+                            {
+                                if (_stopSignal == null || _stopSignal.WaitOne(TimeSpan.FromHours(12))) break;
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                                break;
+                            }
+                        }
+                    })
+                    {
+                        IsBackground = true,
+                        Priority = ThreadPriority.BelowNormal,
+                        Name = "NSCloudDrive.UpdateChecker"
+                    };
+                    updateThread.Start();
+
                     readyEvent.Set();
 
                     if (openUiOnStart)
@@ -1089,6 +1133,43 @@ try {
                 ShowBalloon("NS Cloud Drive - Status", _lastStatusSummary, ToolTipIcon.Info, 3000);
             };
             menu.Items.Add(_statusMenuItem);
+
+            ToolStripMenuItem checkUpdateItem = new ToolStripMenuItem("Check for Updates");
+            checkUpdateItem.Click += (s, e) =>
+            {
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        string status;
+                        string foundVer = UpdateCheckerClient.CheckNow(out status);
+                        if (status == "update_available" && !string.IsNullOrEmpty(foundVer))
+                        {
+                            ShowBalloon("NS Cloud Drive Update Available", "Version v" + foundVer + " is ready. Click to open NS Cloud Drive and update.", ToolTipIcon.Info, 6000);
+                        }
+                        else if (status == "up_to_date")
+                        {
+                            ShowBalloon("NS Cloud Drive", "You are on the latest version (v" + UpdateCheckerClient.GetAppVersion() + ").", ToolTipIcon.Info, 3500);
+                        }
+                        else
+                        {
+                            ShowBalloon("NS Cloud Drive", "Could not check for updates right now. Please try again later.", ToolTipIcon.Warning, 3500);
+                        }
+                    }
+                    catch
+                    {
+                        ShowBalloon("NS Cloud Drive", "Could not check for updates right now. Please try again later.", ToolTipIcon.Warning, 3500);
+                    }
+                });
+            };
+            menu.Items.Add(checkUpdateItem);
+
+            ToolStripMenuItem starItem = new ToolStripMenuItem("Star on GitHub");
+            starItem.Click += (s, e) =>
+            {
+                try { Process.Start(new ProcessStartInfo("https://github.com/naborajs/CloudDrive") { UseShellExecute = true }); } catch { }
+            };
+            menu.Items.Add(starItem);
 
             menu.Items.Add(new ToolStripSeparator());
 
@@ -2129,6 +2210,351 @@ try {
                 }
             }
             catch { }
+        }
+    }
+
+    internal static class UpdateCheckerClient
+    {
+        private const string LatestApiUrl = "https://api.github.com/repos/naborajs/CloudDrive/releases/latest";
+        private const string DefaultReleaseUrl = "https://github.com/naborajs/CloudDrive/releases/latest";
+        private static readonly TimeSpan MinInterval = TimeSpan.FromHours(12);
+        private static readonly HashSet<string> AllowedHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "api.github.com",
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"
+        };
+
+        private static bool IsDisabledByEnv()
+        {
+            string val = Environment.GetEnvironmentVariable("NSCD_NO_UPDATE_CHECK");
+            if (string.IsNullOrWhiteSpace(val)) return false;
+            string norm = val.Trim().ToLowerInvariant();
+            return norm == "1" || norm == "true" || norm == "yes";
+        }
+
+        private static bool IsEnabledInSettings()
+        {
+            string overrideDir = Environment.GetEnvironmentVariable("NS_CLOUD_DRIVE_CONFIG_DIR");
+            string configDir = (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir))
+                ? overrideDir
+                : Path.Combine(Program.GetLocalAppDataRoot(), "NSCloudDrive", "config");
+            string settingsPath = Path.Combine(configDir, "settings.json");
+            if (!File.Exists(settingsPath)) return true;
+
+            try
+            {
+                string raw = File.ReadAllText(settingsPath, Encoding.UTF8);
+                var ser = new JavaScriptSerializer();
+                var dict = ser.Deserialize<Dictionary<string, object>>(raw);
+                if (dict != null && dict.ContainsKey("AutoCheckUpdates") && dict["AutoCheckUpdates"] != null)
+                {
+                    if (dict["AutoCheckUpdates"] is bool) return (bool)dict["AutoCheckUpdates"];
+                    bool parsed;
+                    if (bool.TryParse(Convert.ToString(dict["AutoCheckUpdates"]), out parsed)) return parsed;
+                }
+                return true;
+            }
+            catch
+            {
+                // Fail closed when settings exist but cannot be read or parsed.
+                return false;
+            }
+        }
+
+        internal static string GetAppVersion()
+        {
+            try
+            {
+                var attrs = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
+                if (attrs != null && attrs.Length > 0)
+                {
+                    var info = (AssemblyInformationalVersionAttribute)attrs[0];
+                    if (!string.IsNullOrWhiteSpace(info.InformationalVersion))
+                    {
+                        return info.InformationalVersion.Trim().TrimStart('v', 'V');
+                    }
+                }
+            }
+            catch { }
+            return "2.1.3";
+        }
+
+        private static bool IsTrustedUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            Uri uri;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out uri)) return false;
+            return string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase) && AllowedHosts.Contains(uri.Host);
+        }
+
+        private static int CompareVersions(string candidate, string current)
+        {
+            string preA, preB;
+            int[] a = ParseNumericVersion(candidate, out preA);
+            int[] b = ParseNumericVersion(current, out preB);
+            if (a == null || b == null) return 0;
+            for (int i = 0; i < 4; i++)
+            {
+                if (a[i] > b[i]) return 1;
+                if (a[i] < b[i]) return -1;
+            }
+            if (string.IsNullOrEmpty(preA) && !string.IsNullOrEmpty(preB)) return 1;
+            if (!string.IsNullOrEmpty(preA) && string.IsNullOrEmpty(preB)) return -1;
+            return string.Compare(preA, preB, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int[] ParseNumericVersion(string text, out string preRelease)
+        {
+            preRelease = string.Empty;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string clean = text.Trim().TrimStart('v', 'V');
+            int plusIdx = clean.IndexOf('+');
+            if (plusIdx >= 0) clean = clean.Substring(0, plusIdx);
+            int dashIdx = clean.IndexOf('-');
+            if (dashIdx >= 0)
+            {
+                preRelease = clean.Substring(dashIdx + 1);
+                clean = clean.Substring(0, dashIdx);
+            }
+            string[] parts = clean.Split('.');
+            if (parts.Length < 2 || parts.Length > 4) return null;
+            int[] nums = new int[4];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                int v;
+                if (!int.TryParse(parts[i], out v) || v < 0) return null;
+                nums[i] = v;
+            }
+            return nums;
+        }
+
+        private static string FetchTrustedJson(string url, string userAgent)
+        {
+            string currentUrl = url;
+            for (int hop = 0; hop <= 5; hop++)
+            {
+                if (!IsTrustedUrl(currentUrl)) return null;
+                var req = (HttpWebRequest)WebRequest.Create(currentUrl);
+                req.Method = "GET";
+                req.AllowAutoRedirect = false;
+                req.Accept = "application/vnd.github+json";
+                req.UserAgent = userAgent;
+                req.Timeout = 6000;
+                req.ReadWriteTimeout = 6000;
+                try
+                {
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        int code = (int)resp.StatusCode;
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
+                        {
+                            string loc = resp.Headers["Location"];
+                            if (string.IsNullOrWhiteSpace(loc)) return null;
+                            currentUrl = new Uri(new Uri(currentUrl), loc).AbsoluteUri;
+                            continue;
+                        }
+                        if (code < 200 || code >= 300) return null;
+                        using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        {
+                            return sr.ReadToEnd();
+                        }
+                    }
+                }
+                catch (WebException wex)
+                {
+                    var errResp = wex.Response as HttpWebResponse;
+                    if (errResp != null)
+                    {
+                        int code = (int)errResp.StatusCode;
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
+                        {
+                            string loc = errResp.Headers["Location"];
+                            string resolved = !string.IsNullOrWhiteSpace(loc) ? new Uri(new Uri(currentUrl), loc).AbsoluteUri : null;
+                            errResp.Close();
+                            if (string.IsNullOrWhiteSpace(resolved)) return null;
+                            currentUrl = resolved;
+                            continue;
+                        }
+                        errResp.Close();
+                    }
+                    return null;
+                }
+            }
+            return null;
+        }
+
+        public static string CheckIfDue()
+        {
+            if (IsDisabledByEnv() || !IsEnabledInSettings()) return null;
+            string status;
+            return CheckInternal(false, out status);
+        }
+
+        public static string CheckNow(out string status)
+        {
+            return CheckInternal(true, out status);
+        }
+
+        private static string CheckInternal(bool force, out string status)
+        {
+            status = "error";
+            string stateDir = Path.Combine(Program.GetLocalAppDataRoot(), "NSCloudDrive", "state");
+            string statePath = Path.Combine(stateDir, "update-state.json");
+            var ser = new JavaScriptSerializer();
+
+            string lastNotified = string.Empty;
+            DateTime lastCheckUtc = DateTime.MinValue;
+            try
+            {
+                if (File.Exists(statePath))
+                {
+                    var st = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(statePath, Encoding.UTF8));
+                    if (st != null)
+                    {
+                        if (st.ContainsKey("LastNotifiedVersion") && st["LastNotifiedVersion"] != null)
+                            lastNotified = Convert.ToString(st["LastNotifiedVersion"]) ?? string.Empty;
+                        if (st.ContainsKey("LastCheckUtc") && st["LastCheckUtc"] != null)
+                        {
+                            DateTime parsed;
+                            if (DateTime.TryParse(Convert.ToString(st["LastCheckUtc"]), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out parsed))
+                                lastCheckUtc = parsed;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (!force && lastCheckUtc > DateTime.MinValue && (DateTime.UtcNow - lastCheckUtc) < MinInterval)
+            {
+                status = "cooldown";
+                return null;
+            }
+
+            string currentVer = GetAppVersion();
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            string jsonRaw = FetchTrustedJson(LatestApiUrl, "NSCloudDrive/" + currentVer);
+            if (string.IsNullOrWhiteSpace(jsonRaw))
+            {
+                status = "error";
+                return null;
+            }
+
+            Dictionary<string, object> rel;
+            try
+            {
+                rel = ser.Deserialize<Dictionary<string, object>>(jsonRaw);
+            }
+            catch
+            {
+                status = "error";
+                return null;
+            }
+            if (rel == null || !rel.ContainsKey("tag_name") || rel["tag_name"] == null)
+            {
+                status = "error";
+                return null;
+            }
+            if (rel.ContainsKey("draft") && rel["draft"] is bool && (bool)rel["draft"])
+            {
+                status = "skipped_prerelease";
+                return null;
+            }
+            if (rel.ContainsKey("prerelease") && rel["prerelease"] is bool && (bool)rel["prerelease"])
+            {
+                status = "skipped_prerelease";
+                return null;
+            }
+
+            string latestTag = Convert.ToString(rel["tag_name"]).Trim().TrimStart('v', 'V');
+            string preIgnored;
+            if (ParseNumericVersion(latestTag, out preIgnored) == null)
+            {
+                status = "error";
+                return null;
+            }
+
+            string relUrl = DefaultReleaseUrl;
+            if (rel.ContainsKey("html_url") && rel["html_url"] != null)
+            {
+                string cand = Convert.ToString(rel["html_url"]);
+                if (IsTrustedUrl(cand)) relUrl = cand;
+            }
+
+            string assetName = string.Empty;
+            string assetUrl = string.Empty;
+            string shaUrl = string.Empty;
+            if (rel.ContainsKey("assets") && rel["assets"] is ArrayList)
+            {
+                var arr = (ArrayList)rel["assets"];
+                foreach (object item in arr)
+                {
+                    var d = item as Dictionary<string, object>;
+                    if (d == null || !d.ContainsKey("name") || !d.ContainsKey("browser_download_url")) continue;
+                    string n = Convert.ToString(d["name"]) ?? string.Empty;
+                    string u = Convert.ToString(d["browser_download_url"]) ?? string.Empty;
+                    if (n.EndsWith("Windows-x64.zip", StringComparison.OrdinalIgnoreCase) && IsTrustedUrl(u))
+                    {
+                        assetName = n;
+                        assetUrl = u;
+                        break;
+                    }
+                }
+                if (!string.IsNullOrEmpty(assetName))
+                {
+                    string expectedShaName = assetName + ".sha256";
+                    foreach (object item in arr)
+                    {
+                        var d = item as Dictionary<string, object>;
+                        if (d == null || !d.ContainsKey("name") || !d.ContainsKey("browser_download_url")) continue;
+                        string n = Convert.ToString(d["name"]) ?? string.Empty;
+                        string u = Convert.ToString(d["browser_download_url"]) ?? string.Empty;
+                        if (string.Equals(n, expectedShaName, StringComparison.OrdinalIgnoreCase) && IsTrustedUrl(u))
+                        {
+                            shaUrl = u;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            string notes = string.Empty;
+            if (rel.ContainsKey("body") && rel["body"] != null)
+            {
+                notes = (Convert.ToString(rel["body"]) ?? string.Empty).Replace("\r\n", "\n").Trim();
+                if (notes.Length > 500) notes = notes.Substring(0, 500) + "...";
+            }
+
+            bool isNewer = CompareVersions(latestTag, currentVer) > 0;
+            bool shouldNotify = isNewer && (force || !string.Equals(lastNotified, latestTag, StringComparison.OrdinalIgnoreCase));
+
+            string tmp = statePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                if (!Directory.Exists(stateDir)) Directory.CreateDirectory(stateDir);
+                var next = new Dictionary<string, string>
+                {
+                    { "LatestVersion", latestTag },
+                    { "ReleaseUrl", relUrl },
+                    { "AssetName", assetName },
+                    { "AssetUrl", assetUrl },
+                    { "Sha256Url", shaUrl },
+                    { "LastCheckUtc", DateTime.UtcNow.ToString("o") },
+                    { "LastNotifiedVersion", shouldNotify ? latestTag : lastNotified },
+                    { "NotesPreview", notes }
+                };
+                File.WriteAllText(tmp, ser.Serialize(next), new UTF8Encoding(false));
+                if (File.Exists(statePath)) File.Replace(tmp, statePath, null);
+                else File.Move(tmp, statePath);
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+
+            status = isNewer ? "update_available" : "up_to_date";
+            return shouldNotify ? latestTag : null;
         }
     }
 

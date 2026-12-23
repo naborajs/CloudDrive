@@ -11,7 +11,7 @@ Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / Min
   <a href="#system-requirements"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64%20WPF-0078D4.svg?logo=windows&logoColor=white" alt="Windows 10/11 64-bit WPF Desktop App" /></a>
   <a href="#windows-vs-linux-cli-scope"><img src="https://img.shields.io/badge/Linux-pwsh%20CLI%20%2B%20FUSE%203-0f766e.svg?logo=linux&logoColor=white" alt="Linux CLI and FUSE 3 Mounts" /></a>
   <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/Engine-rclone%20%2B%20WinFsp%20%2F%20FUSE-ea580c.svg" alt="rclone WinFsp FUSE Virtual Filesystem Engine" /></a>
-  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Release-v2.1.2-2ea44f.svg" alt="Latest Release v2.1.2" /></a>
+  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Release-v2.1.3-2ea44f.svg" alt="Latest Release v2.1.3" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source--Available-2563eb.svg" alt="Source-Available Non-Commercial License" /></a>
 </p>
 
@@ -20,7 +20,7 @@ Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / Min
   <a href="#privacy--anonymous-usage-telemetry"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.naborajs.me%2Ffunctions%2Fv1%2Fclouddrive-stats%3Fmetric%3Dinstalls" alt="Opt-in Installs" /></a>
   <a href="#privacy--anonymous-usage-telemetry"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.naborajs.me%2Ffunctions%2Fv1%2Fclouddrive-stats%3Fmetric%3Dactive30d" alt="Active Users (30d)" /></a>
   <a href="#privacy--anonymous-usage-telemetry"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.naborajs.me%2Ffunctions%2Fv1%2Fclouddrive-stats%3Fmetric%3Dactive7d" alt="Active Users (7d)" /></a>
-  <a href="#automated-test-suites"><img src="https://img.shields.io/badge/Tests-56%20CI%20Suites-0969da.svg" alt="56 Windows PowerShell CI Test Suites" /></a>
+  <a href="#automated-test-suites"><img src="https://img.shields.io/badge/Tests-57%20CI%20Suites-0969da.svg" alt="57 Windows PowerShell CI Test Suites" /></a>
 </p>
 
 <p>
@@ -51,23 +51,23 @@ Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / Min
 ## Download & Quick Launch
 
 > [!NOTE]
-> **Latest release (`v2.1.2`):** Adds optional, opt-out anonymous usage counting (SHA-256 install hash, app version, OS only — zero PII, toggle in **Options -> General**, `NSCD_NO_TELEMETRY=1` / `DO_NOT_TRACK=1`), live usage badges, and updated privacy disclosures on top of [`v2.1.1`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.1).
+> **Latest release (`v2.1.3`):** Adds automatic **in-app GitHub Releases update checking & notifications**, a **SHA-256 verified Windows updater** (`Update Now` banner + `Check for Updates` button + `nsclouddrive update` CLI), and a subtle dismissible **Star on GitHub** touch — building on [`v2.1.2`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.2).
 
-[![Download Latest Release](https://img.shields.io/badge/Latest%20Release-v2.1.2-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
+[![Download Latest Release](https://img.shields.io/badge/Latest%20Release-v2.1.3-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
 &nbsp;&nbsp;
-[![Download v2.1.2 Windows ZIP](https://img.shields.io/badge/Windows%20x64-Portable%20ZIP-0969da?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Windows-x64.zip)
+[![Download v2.1.3 Windows ZIP](https://img.shields.io/badge/Windows%20x64-Portable%20ZIP-0969da?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.3/NSCloudDrive-v2.1.3-Windows-x64.zip)
 &nbsp;&nbsp;
-[![Download v2.1.2 Linux TAR.GZ](https://img.shields.io/badge/Linux%20x64-CLI%20%2B%20Web%20UI-0f766e?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Linux-x64.tar.gz)
+[![Download v2.1.3 Linux TAR.GZ](https://img.shields.io/badge/Linux%20x64-CLI%20%2B%20Web%20UI-0f766e?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.3/NSCloudDrive-v2.1.3-Linux-x64.tar.gz)
 
 | Package | Description | Direct Link | Integrity |
 | :--- | :--- | :--- | :--- |
-| **`NSCloudDrive-v2.1.2-Windows-x64.zip`** | Portable Windows 10/11 desktop app + built-in TeraBox bridge | [**Download ZIP**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Windows-x64.zip) | `.sha256` on release |
-| **`NSCloudDrive.exe`** | 64-bit Windows launcher & 24/7 pure-C# daemon | [**Download EXE**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive.exe) | `.sha256` on release |
-| **`NSCloudDrive-v2.1.2-Linux-x64.tar.gz`** | Headless Linux CLI (`pwsh` + FUSE 3) & optional Web UI | [**Download TAR.GZ**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Linux-x64.tar.gz) | `.sha256` on release |
+| **`NSCloudDrive-v2.1.3-Windows-x64.zip`** | Portable Windows 10/11 desktop app + built-in TeraBox bridge | [**Download ZIP**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.3/NSCloudDrive-v2.1.3-Windows-x64.zip) | `.sha256` on release |
+| **`NSCloudDrive.exe`** | 64-bit Windows launcher & 24/7 pure-C# daemon | [**Download EXE**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.3/NSCloudDrive.exe) | `.sha256` on release |
+| **`NSCloudDrive-v2.1.3-Linux-x64.tar.gz`** | Headless Linux CLI (`pwsh` + FUSE 3) & optional Web UI | [**Download TAR.GZ**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.3/NSCloudDrive-v2.1.3-Linux-x64.tar.gz) | `.sha256` on release |
 | **Community & Support** | Feature requests, Q&A, bug reports | [**Discussions**](https://github.com/naborajs/CloudDrive/discussions/1) &middot; [**Issues**](https://github.com/naborajs/CloudDrive/issues/new) | Active |
 
 > [!TIP]
-> **First-time Windows setup:** Install [`rclone`](https://rclone.org/) and [`WinFsp`](https://winfsp.dev/) (2.0+), extract `NSCloudDrive-v2.1.2-Windows-x64.zip` to a folder like `C:\Tools\NSCloudDrive`, and launch **`NSCloudDrive.exe`**.
+> **First-time Windows setup:** Install [`rclone`](https://rclone.org/) and [`WinFsp`](https://winfsp.dev/) (2.0+), extract `NSCloudDrive-v2.1.3-Windows-x64.zip` to a folder like `C:\Tools\NSCloudDrive`, and launch **`NSCloudDrive.exe`**. Future updates notify you right inside the app.
 
 </div>
 
@@ -134,9 +134,10 @@ Running out of SSD space while browser tabs and separate cloud sync clients burn
 
 ## Overview
 
-**NS Cloud Drive** (`v2.1.2`) merges **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / Metal Object Storage**, and **Linux VPS (SSH/SFTP)** accounts into native local drives right inside **File Explorer** (WinFsp NTFS) and Linux **FUSE 3** (`~/CloudDrives/<account>`). Files appear like local hardware with capacity bars, folder browsing, on-demand streaming downloads, and a verified SSD staging cache (`D:\CloudCache`) for live uploads — running across 4 active drives at **21.62 MB PrivWS / 35.12 MB WS** under the low-RAM daemon architecture introduced in `v2.1.0`.
+**NS Cloud Drive** (`v2.1.3`) merges **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / Metal Object Storage**, and **Linux VPS (SSH/SFTP)** accounts into native local drives right inside **File Explorer** (WinFsp NTFS) and Linux **FUSE 3** (`~/CloudDrives/<account>`). Files appear like local hardware with capacity bars, folder browsing, on-demand streaming downloads, and a verified SSD staging cache (`D:\CloudCache`) for live uploads — running across 4 active drives at **21.62 MB PrivWS / 35.12 MB WS** under the low-RAM daemon architecture introduced in `v2.1.0`.
 
-Key architectural pillars shipped through **`v2.1.2`**:
+Key architectural pillars shipped through **`v2.1.3`**:
+- **In-App Update Checker & SHA-256 Verified Updater**: Checks GitHub Releases every 12h (daemon & UI, opt-out via **Options -> General** or `NSCD_NO_UPDATE_CHECK=1`), notifies once per release via tray balloon & Disks banner, enforces HTTPS-only trusted GitHub hosts, verifies `.sha256` checksums + Zip-Slip safety before staging, and updates cleanly without touching user settings, credentials, or cache. Linux CLI adds `nsclouddrive update`.
 - **Low-RAM 24/7 Daemon & On-Demand UI Architecture**: A pure-C# .NET 4.8 24/7 Tray/Watchdog/Webhook Daemon (`NSCloudDrive.exe --daemon`, loading `0` PowerShell `System.Management.Automation.dll` modules) paired with an On-Demand PowerShell 5.1 + WPF UI (`--ui`, `--bootstrap-minimized`, `-DaemonControlled`) that exits cleanly to `0 MB` on close-to-tray when no `CloudTransferManager` batch job is active (and hides + auto-exits when an active batch completes).
 - **Single Persistent Authenticated `rclone rcd` & Multi-Tenant `NSCloudDrive.TeraBoxBridge.exe`**: All mounted drives run inside one authenticated `rclone rcd` engine with DPAPI-encrypted `rcd-session.key`, in-memory `config/create` remotes, Go heap tuning (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`), and global `CacheDir` namespace isolation—paired with one multi-tenant `NSCloudDrive.TeraBoxBridge.exe` serving all TeraBox accounts concurrently without spawning duplicate `cpx.exe` processes.
 - **Persisted Connection Intent & 6 Startup Provider Paths**: Explicit per-account `MountRequested` state persisted independently from `AutoMount` and UI preferences, plus unified startup restore and auto-reconnect support across all **6 providers** (`gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`).
@@ -370,8 +371,8 @@ flowchart TD
 ## Quick Start, Packaging & Installation
 
 ### Option 1: Published Release (Recommended for Stable Users)
-1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (**`v2.1.2`**).
-2. Download **`NSCloudDrive-v2.1.2-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
+1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (**`v2.1.3`**).
+2. Download **`NSCloudDrive-v2.1.3-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
 3. Double-click **`NSCloudDrive.exe`** to launch the dashboard.
 
 ### Option 2: Native Executable Launcher (For Cloned Repository)
@@ -393,12 +394,12 @@ nsclouddrive mount all
 nsclouddrive ui start
 ```
 
-### Building `v2.1.2` Release Packages from Source
-`scripts/Package-Release.ps1` defaults `-Version` to `'2.1.2'` (or pass `-Version 2.1.2` explicitly) when building Windows and Linux release archives:
+### Building `v2.1.3` Release Packages from Source
+`scripts/Package-Release.ps1` defaults `-Version` to `'2.1.3'` (or pass `-Version 2.1.3` explicitly) when building Windows and Linux release archives:
 ```powershell
-.\scripts\Package-Release.ps1 -Version 2.1.2
+.\scripts\Package-Release.ps1 -Version 2.1.3
 ```
-This outputs `dist/NSCloudDrive-v2.1.2-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.2-Linux-x64.tar.gz` along with `.sha256` checksum files.
+This outputs `dist/NSCloudDrive-v2.1.3-Windows-x64.zip` and `dist/NSCloudDrive-v2.1.3-Linux-x64.tar.gz` along with `.sha256` checksum files.
 
 ---
 
@@ -544,7 +545,7 @@ Because **NS Cloud Drive is public, source-available software** (see [License & 
 
 - **What IS sent (at most once every 24 hours, only when enabled):**
   1. `hash` — a 64-character SHA-256 hash of a randomly generated local install UUID (the raw UUID is never transmitted)
-  2. `version` — the NS Cloud Drive version string (e.g., `2.1.2`)
+  2. `version` — the NS Cloud Drive version string (e.g., `2.1.3`)
   3. `platform` — the OS family only (`windows`, `linux`, or `unknown`)
 - **What is NEVER collected or stored:**
   - No emails, names, usernames, machine hostnames, OS user IDs, or hardware serial numbers
@@ -577,7 +578,7 @@ NS Cloud Drive includes an automated regression suite executed under `Set-Strict
 
 | Runner / Suite Group | Scope & Coverage | Verification Notes |
 | :--- | :--- | :--- |
-| `tests/Run-AllTests.ps1` (56 scripts) | Settings transactions & `MountRequested` persistence (`Test-SettingsManager.ps1`), optional anonymous usage telemetry & opt-out controls (`Test-UsageTelemetry.ps1`), 6-provider contracts (`Test-ProviderContracts.ps1`), multi-tenant TeraBox WebDAV bridge & live `rclone` E2E (`Test-TeraBoxBridgeManager.ps1`, `Test-TeraBoxBridgeE2E.ps1`), shared `rclone rcd` mount builders & ownership (`Test-VirtualDriveManager.ps1`, `Test-MountOwnershipSafety.ps1`), transfer direction/deduplication/queue recovery (`Test-TransferDirectionAndIdentity.ps1`, `Test-CloudTransferManager.ps1`, `Test-BackendCorrectnessAndSync.ps1`), verified cache cleanup & global `CacheDir` isolation (`Test-CacheManagement.ps1`, `Test-CacheUiOperationManager.ps1`, `Test-StagedCacheCleanupWorker.ps1`), WPF UI & security (`Test-OptionsPage.ps1`, `Test-DesktopUIRegression.ps1`, `Test-StartupAutoMountTimer.ps1`, `Test-SecurityAudit.ps1`) | Verified in Windows PowerShell 5.1; **6/6** clean empty-`APPDATA`/`LOCALAPPDATA` isolation suites passed (including `tests/Test-DaemonUiLifecycle.ps1`) |
+| `tests/Run-AllTests.ps1` (57 scripts) | Settings transactions & `MountRequested` persistence (`Test-SettingsManager.ps1`), optional anonymous usage telemetry & opt-out controls (`Test-UsageTelemetry.ps1`), in-app update checker & SHA-256 verified updater (`Test-UpdateChecker.ps1`), 6-provider contracts (`Test-ProviderContracts.ps1`), multi-tenant TeraBox WebDAV bridge & live `rclone` E2E (`Test-TeraBoxBridgeManager.ps1`, `Test-TeraBoxBridgeE2E.ps1`), shared `rclone rcd` mount builders & ownership (`Test-VirtualDriveManager.ps1`, `Test-MountOwnershipSafety.ps1`), transfer direction/deduplication/queue recovery (`Test-TransferDirectionAndIdentity.ps1`, `Test-CloudTransferManager.ps1`, `Test-BackendCorrectnessAndSync.ps1`), verified cache cleanup & global `CacheDir` isolation (`Test-CacheManagement.ps1`, `Test-CacheUiOperationManager.ps1`, `Test-StagedCacheCleanupWorker.ps1`), WPF UI & security (`Test-OptionsPage.ps1`, `Test-DesktopUIRegression.ps1`, `Test-StartupAutoMountTimer.ps1`, `Test-SecurityAudit.ps1`) | Verified in Windows PowerShell 5.1; **6/6** clean empty-`APPDATA`/`LOCALAPPDATA` isolation suites passed (including `tests/Test-DaemonUiLifecycle.ps1`) |
 | Standalone Cross-Platform, Web UI & E2E Tests | `tests/Test-LinuxCrossPlatformSupport.ps1`, `tests/Test-LinuxDesktopApp.ps1`, `tests/Test-LinuxE2EOpaqueBox.ps1`, `tests/Test-CloudCopySameProviderE2E.ps1`, `tests/Test-WebUiAndBrowserLogin.ps1`, `tests/Test-FullWindowsUIEndToEnd.ps1`, `tests/test_linux_web_dashboard.py` | Executed selectively on Windows / Ubuntu WSL (`pwsh` + `python3` unittest) |
 
 > [!NOTE]

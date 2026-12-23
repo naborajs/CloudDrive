@@ -1470,3 +1470,14 @@ Desktop preference saves rewrote the account list captured at application startu
 - Slow-body / hang TCP mock tests verified exact bounded timeouts (`6099 ms` / `2061 ms`).
 - Independent reviewer issued `APPROVED` after `must-fix` and `should-fix` remediation.
 - `.\tests\Run-AllTests.ps1`: **55 Passed, 0 Failed (exit 0)**; `python -m unittest tests/test_linux_web_dashboard.py`: **11/11 OK (`0.558s`)**; AST parse (`0` errors) and 7-bit ASCII (`0` raw non-ASCII bytes) verified across `src/NSCloudDrive.ps1` and all modified `.ps1` files.
+
+---
+
+## FEAT-54 — In-App Update Checker, SHA-256 Verified Updater & Subtle Star-on-GitHub Controls (`v2.1.3`, 2026-12-23)
+
+- **Changes:**
+  - `src/services/UpdateCheckerService.ps1`: Semantic version comparison, HTTPS-only trusted GitHub host allowlist (`api.github.com`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), 12h cooldown caching (`update-state.json`), fail-closed `AutoCheckUpdates` & `NSCD_NO_UPDATE_CHECK=1`, `.sha256` sidecar verification, Zip-Slip entry validation, and safe `apply-update.ps1` staging that preserves user settings, credentials, state, tools, and cache.
+  - `src/launcher/Program.cs`: Pure-C# `UpdateCheckerClient` on a `BelowNormal` background thread (`10s` initial delay, `12h` interval, single tray balloon per new version) plus tray menu **Check for Updates** and **Star on GitHub** entries.
+  - `src/NSCloudDrive.ps1`: Collapsed-by-default Disks `Update Available` banner (`Update Now`, `Release Notes`, `Later`), Options Row 7 (`AutoCheckUpdates` toggle + `Check for Updates` + `Star on GitHub`), subtle dismissible Disks bottom bar (`DismissedStarPrompt`), refreshed About card, and theme switcher updates (0 raw non-ASCII bytes).
+  - `src/cli/nsclouddrive.ps1`: Added `nsclouddrive update` command and quiet startup/24h update notice in `Start-CliDaemon`.
+  - `tests/Test-UpdateChecker.ps1`: Added regression suite covering defaults, semver, host allowlist, env overrides, 12h cooldown, offline graceful failure, SHA-256 mismatch rejection, Zip-Slip defense, staged apply script execution, structural checks, and 7-bit ASCII compliance. Registered as #57 in `tests/Run-AllTests.ps1`.
