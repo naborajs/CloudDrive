@@ -38,12 +38,12 @@ https://github.com/user-attachments/assets/c98ab8a1-619f-4a9b-9447-fb379a0768fc
 ### Key Interface Elements:
 - **Header Status Banner**: Displays overall mount status across all accounts (e.g., `All 3 drives connected`). Shows interactive badges for each mounted drive letter (`T:`, `I:`, `G:`).
 - **Toolbar Actions**:
-  - `+ Add Cloud Disk`: Launches the provider connection dialog to connect Google Drive, TeraBox, Linux VPS (SSH/SFTP), or Proton Drive.
+  - `+ Add Cloud Disk`: Launches the provider connection dialog to connect Google Drive, TeraBox, Linux VPS (SSH/SFTP), Proton Drive, MEGA, or S3 / Metal Object Storage.
   - `⇄ Transfer Files`: Opens the Cloud-to-Cloud & Cloud-to-VPS Transfer dialog to transfer files directly between connected accounts.
   - `⇄ Transfers`: Opens the durable transfer queue and cryptographic history modal.
   - `Refresh`: Manually triggers a health and mount status probe across all virtual disks.
 - **Drive Cards**:
-  - **Account Details**: Shows provider type (Google Drive, TeraBox, VPS Remote, or Proton Drive), user display name, and registered email or account ID.
+  - **Account Details**: Shows provider type (Google Drive, TeraBox, VPS Remote, Proton Drive, MEGA, or S3 / Metal), user display name, and registered email or account ID.
   - **Mount Status Pill**: Green dot indicator (`● Mounted (G:)`) confirms active WinFsp filesystem integration.
   - **Mount / Disconnect Button**: Toggle button to mount or safely disconnect virtual drives on demand.
   - **Drive Letter Selector**: Select and assign preferred available Windows drive letters.

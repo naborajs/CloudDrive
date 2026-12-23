@@ -1,103 +1,142 @@
+<div align="center">
+
+<img src="assets/logos/clouddrive.png" alt="NS Cloud Drive — Virtual Cloud Drive Manager for Windows and Linux" width="112" />
+
 # NS Cloud Drive
 
-**A High-Performance Virtual Filesystem & Cloud Transfer Manager for Windows & Linux**
+**A lightweight Cloud Drive & virtual filesystem for Windows & Linux.**
+Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / MinIO**, and **Linux VPS (SSH/SFTP)** as native local drives inside **File Explorer** and Linux **FUSE 3** — powered by `rclone` + `WinFsp`.
 
-- **Developed by:** NABORAJ SARKAR
-- **Copyright:** © 2026 NABORAJ SARKAR. All rights reserved.
-- **Contact:** [nishant.ns.business@gmail.com](mailto:nishant.ns.business@gmail.com)
-- **Repository:** [https://github.com/naborajs/CloudDrive](https://github.com/naborajs/CloudDrive)
-- **Community Discussion:** [https://github.com/naborajs/CloudDrive/discussions/1](https://github.com/naborajs/CloudDrive/discussions/1)
-- **Issue Tracker:** [https://github.com/naborajs/CloudDrive/issues/new](https://github.com/naborajs/CloudDrive/issues/new)
-
----
-
-<p align="center">
-  <img src="assets/logos/clouddrive.png" alt="NS Cloud Drive Logo" width="110" />
+<p>
+  <a href="#system-requirements"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64%20WPF-0078D4.svg?logo=windows&logoColor=white" alt="Windows 10/11 64-bit WPF Desktop App" /></a>
+  <a href="#windows-vs-linux-cli-scope"><img src="https://img.shields.io/badge/Linux-pwsh%20CLI%20%2B%20FUSE%203-0f766e.svg?logo=linux&logoColor=white" alt="Linux CLI and FUSE 3 Mounts" /></a>
+  <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/Engine-rclone%20%2B%20WinFsp%20%2F%20FUSE-ea580c.svg" alt="rclone WinFsp FUSE Virtual Filesystem Engine" /></a>
+  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Release-v2.1.2-2ea44f.svg" alt="Latest Release v2.1.2" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source--Available-2563eb.svg" alt="Source-Available Non-Commercial License" /></a>
 </p>
 
-<p align="center">
-  <a href="#system-requirements"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(64--bit)%20WPF-blue.svg" alt="Windows Platform" /></a>
-  <a href="#windows-vs-linux-cli-scope"><img src="https://img.shields.io/badge/Linux-pwsh%20CLI%20%2B%20FUSE%203-teal.svg" alt="Linux CLI Platform" /></a>
-  <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/VFS%20Engine-rclone%20%2B%20WinFsp%20%2F%20FUSE-orange.svg" alt="VFS Engine" /></a>
-  <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Latest%20Release-v2.1.2-brightgreen.svg" alt="Latest Release v2.1.2" /></a>
+<p>
   <a href="https://github.com/naborajs/CloudDrive/releases"><img src="https://img.shields.io/github/downloads/naborajs/CloudDrive/total?label=Downloads&color=2ea44f" alt="Total GitHub Downloads" /></a>
   <a href="#privacy--anonymous-usage-telemetry"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.naborajs.me%2Ffunctions%2Fv1%2Fclouddrive-stats%3Fmetric%3Dinstalls" alt="Opt-in Installs" /></a>
   <a href="#privacy--anonymous-usage-telemetry"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.naborajs.me%2Ffunctions%2Fv1%2Fclouddrive-stats%3Fmetric%3Dactive30d" alt="Active Users (30d)" /></a>
   <a href="#privacy--anonymous-usage-telemetry"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.naborajs.me%2Ffunctions%2Fv1%2Fclouddrive-stats%3Fmetric%3Dactive7d" alt="Active Users (7d)" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source--Available%20(Non--Commercial)-blue.svg" alt="License" /></a>
-  <a href="#automated-test-suites"><img src="https://img.shields.io/badge/CI%20Suites-Windows%20PS%205.1%20(56%20Scripts)-informational.svg" alt="CI Test Suites" /></a>
+  <a href="#automated-test-suites"><img src="https://img.shields.io/badge/Tests-56%20CI%20Suites-0969da.svg" alt="56 Windows PowerShell CI Test Suites" /></a>
 </p>
 
-<p align="center">
-  <a href="assets/screenshots/06_windows_explorer_mounts.png">
-    <img src="assets/screenshots/06_windows_explorer_mounts.png" alt="NS Cloud Drive - Live Virtual Drives in Windows 11 File Explorer" width="920" />
-  </a>
-  <br />
-  <em><strong>Live System Evidence:</strong> Real-world multi-cloud integration active on Windows 11. Google Drive (G:) (4.98 TB) and dual TeraBox accounts (I:, T:) (1.00 TB each) mounted concurrently as native local disk volumes with live storage meters and authentic provider branding.</em>
+<p>
+  <a href="#download--quick-launch"><strong>Download</strong></a> &middot;
+  <a href="#supported-cloud-providers"><strong>Providers</strong></a> &middot;
+  <a href="#visual-tour--interface"><strong>Video Tour</strong></a> &middot;
+  <a href="#key-features"><strong>Features</strong></a> &middot;
+  <a href="#quick-start-packaging--installation"><strong>Quick Start</strong></a> &middot;
+  <a href="#privacy--anonymous-usage-telemetry"><strong>Privacy</strong></a> &middot;
+  <a href="#troubleshooting--faq"><strong>FAQ</strong></a> &middot;
+  <a href="https://github.com/naborajs/CloudDrive/discussions/1"><strong>Community</strong></a>
 </p>
 
----
+<br />
 
-<div align="center">
-
-## ⬇️ Download & Quick Launch
-
-> [!NOTE]
-> **Release status:** **`v2.1.2`** adds optional, privacy-first anonymous usage counting (install ID SHA-256 hash, app version, OS only — zero PII, with an in-app Settings toggle and `NSCD_NO_TELEMETRY=1` / `DO_NOT_TRACK=1` overrides) powering the live README badges above, plus updated privacy disclosures on top of [`v2.1.1`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.1).
-
-[![Download Latest Release](https://img.shields.io/badge/Latest%20Release-releases%2Flatest%20(v2.1.2)-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
-&nbsp;&nbsp;
-[![Download v2.1.2 Portable ZIP](https://img.shields.io/badge/Download-v2.1.2%20Windows%20ZIP-0969da?style=for-the-badge&logo=zip&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Windows-x64.zip)
-
-| Download / Channel | Description | Direct Link | Status |
-| :--- | :--- | :--- | :--- |
-| **`GitHub Latest Release`** | Recommended entry point for stable users (**`v2.1.2`**) | [🚀 **Open releases/latest**](https://github.com/naborajs/CloudDrive/releases/latest) | **Release (`v2.1.2`)** |
-| **`NSCloudDrive.exe` (`v2.1.2`)** | 64-bit Windows Standalone Launcher & 24/7 C# Daemon | [⬇️ **Download EXE (`v2.1.2`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive.exe) | Verified |
-| **`NSCloudDrive-v2.1.2-Windows-x64.zip`** | Portable Windows Release Archive | [📦 **Download ZIP (`v2.1.2`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Windows-x64.zip) | `.sha256` in Release |
-| **`NSCloudDrive-v2.1.2-Linux-x64.tar.gz`** | Headless Linux CLI (`pwsh` + FUSE 3) & Web Dashboard | [🐧 **Download Linux TAR.GZ (`v2.1.2`)**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Linux-x64.tar.gz) | `.sha256` in Release |
-| **`Community Hub`** | Feature requests, future releases, Q&A, and community chat | [💬 **Join Discussion #1**](https://github.com/naborajs/CloudDrive/discussions/1) | Active |
-
-> [!TIP]
-> **First-time stable users:** Open **[releases/latest](https://github.com/naborajs/CloudDrive/releases/latest)**, download `NSCloudDrive-v2.1.2-Windows-x64.zip`, extract it to a folder such as `C:\Tools\NSCloudDrive`, and run **`NSCloudDrive.exe`**.
+<a href="assets/screenshots/06_windows_explorer_mounts.png">
+  <img src="assets/screenshots/06_windows_explorer_mounts.png" alt="NS Cloud Drive — Mount Google Drive (G:) and TeraBox (I:, T:) as Native Local Drives in Windows 11 File Explorer" width="920" />
+</a>
+<br />
+<sub><strong>Live Windows 11 File Explorer:</strong> Google Drive (<code>G:</code>, 4.98 TB) and dual TeraBox accounts (<code>I:</code>, <code>T:</code>, 1.00 TB each) mounted simultaneously as native local disks with real storage bars and provider branding.</sub>
 
 </div>
 
 ---
 
+<div align="center">
+
+## Download & Quick Launch
+
+> [!NOTE]
+> **Latest release (`v2.1.2`):** Adds optional, opt-out anonymous usage counting (SHA-256 install hash, app version, OS only — zero PII, toggle in **Options -> General**, `NSCD_NO_TELEMETRY=1` / `DO_NOT_TRACK=1`), live usage badges, and updated privacy disclosures on top of [`v2.1.1`](https://github.com/naborajs/CloudDrive/releases/tag/v2.1.1).
+
+[![Download Latest Release](https://img.shields.io/badge/Latest%20Release-v2.1.2-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/latest)
+&nbsp;&nbsp;
+[![Download v2.1.2 Windows ZIP](https://img.shields.io/badge/Windows%20x64-Portable%20ZIP-0969da?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Windows-x64.zip)
+&nbsp;&nbsp;
+[![Download v2.1.2 Linux TAR.GZ](https://img.shields.io/badge/Linux%20x64-CLI%20%2B%20Web%20UI-0f766e?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Linux-x64.tar.gz)
+
+| Package | Description | Direct Link | Integrity |
+| :--- | :--- | :--- | :--- |
+| **`NSCloudDrive-v2.1.2-Windows-x64.zip`** | Portable Windows 10/11 desktop app + built-in TeraBox bridge | [**Download ZIP**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Windows-x64.zip) | `.sha256` on release |
+| **`NSCloudDrive.exe`** | 64-bit Windows launcher & 24/7 pure-C# daemon | [**Download EXE**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive.exe) | `.sha256` on release |
+| **`NSCloudDrive-v2.1.2-Linux-x64.tar.gz`** | Headless Linux CLI (`pwsh` + FUSE 3) & optional Web UI | [**Download TAR.GZ**](https://github.com/naborajs/CloudDrive/releases/download/v2.1.2/NSCloudDrive-v2.1.2-Linux-x64.tar.gz) | `.sha256` on release |
+| **Community & Support** | Feature requests, Q&A, bug reports | [**Discussions**](https://github.com/naborajs/CloudDrive/discussions/1) &middot; [**Issues**](https://github.com/naborajs/CloudDrive/issues/new) | Active |
+
+> [!TIP]
+> **First-time Windows setup:** Install [`rclone`](https://rclone.org/) and [`WinFsp`](https://winfsp.dev/) (2.0+), extract `NSCloudDrive-v2.1.2-Windows-x64.zip` to a folder like `C:\Tools\NSCloudDrive`, and launch **`NSCloudDrive.exe`**.
+
+</div>
+
+---
+
+## Why NS Cloud Drive?
+
+Running out of SSD space while browser tabs and separate cloud sync clients burn gigabytes of RAM? **NS Cloud Drive** unifies your cloud accounts and remote servers into native local disk drives — **without syncing your entire cloud to disk** or keeping bloated background apps open.
+
+| Highlight | What It Gives You |
+| :--- | :--- |
+| **Ultra-Low Idle RAM** | **21.62 MB PrivWS / 35.12 MB WS** measured across 4 active drives (`G:`, `I:`, `T:`, `V:`) with the pure-C# 24/7 daemon; WPF UI exits cleanly to **0 MB** when closed. |
+| **Native OS Mounts** | Real drive letters in **Windows File Explorer** (`WinFsp` NTFS with live storage bars) and **Linux FUSE 3** (`~/CloudDrives/<account>`). |
+| **6 Providers, One App** | Multi-account **Google Drive**, **TeraBox**, **Linux VPS (SSH/SFTP)**, **Proton Drive**, **MEGA**, and **S3-compatible** storage with independent drive letters & credentials. |
+| **Smart Verified Caching** | Write-mode VFS (`--vfs-cache-mode writes`) keeps read browsing at **0 B** on disk; staged uploads clean up only after remote confirmation & SHA-256 verification. |
+| **Zero-Hassle Security** | DPAPI-encrypted tokens with User/SYSTEM NTFS ACLs (Windows) and `chmod 600`/`700` (Linux), secret-redacted logs, and optional opt-out anonymous counting. |
+| **Cross-Platform & Scriptable** | Desktop GUI on Windows, headless `pwsh` CLI + `systemd` user units + optional local Python Web UI on Linux. |
+
+---
+
+## Supported Cloud Providers
+
+| Provider | Default Drive | Auth / Backend | Platform Notes |
+| :--- | :---: | :--- | :--- |
+| **Google Drive** (`gdrive`) | `G:` | OAuth 2.0 PKCE loopback (`127.0.0.1:53682`) | Multi-account isolated DPAPI tokens, live API quota bars |
+| **TeraBox** (`terabox`) | `T:` / `I:` | Built-in multi-tenant `NSCloudDrive.TeraBoxBridge.exe` (WebDAV) | No external `cpx.exe` required on Windows; direct rclone env on Linux; 4.0 GB free-tier file limit warning |
+| **Linux VPS / Server** (`vps`) | `V:` | SSH / SFTP (PEM/OpenSSH key or password) | Mount remote servers as local drives + direct agent transfer bridge |
+| **Proton Drive** (`proton`) | `P:` | Zero-knowledge SRP + TOTP 2FA | Encrypted credential storage & provider-contract startup restore |
+| **MEGA** (`mega`) | `M:` | Native rclone MEGA backend (E2EE) | Multi-account safe, DPAPI-protected credentials |
+| **S3 / Object Storage** (`s3`) | `S:` | AWS S3, Cloudflare R2, MinIO, Wasabi, Metal | Custom endpoint & bucket configuration |
+
+---
+
 ## Table of Contents
-1. [Download & Quick Launch](#-download--quick-launch)
-2. [Overview](#overview)
-3. [Visual Tour & Interface](#visual-tour--interface)
-4. [Key Features](#key-features)
-5. [Windows vs Linux CLI Scope](#windows-vs-linux-cli-scope)
-6. [Architecture & Technology Stack](#architecture--technology-stack)
-7. [System Requirements](#system-requirements)
-8. [Quick Start, Packaging & Installation](#quick-start-packaging--installation)
-9. [Windows SmartScreen & Unsigned Binary Notice](#windows-smartscreen--unsigned-binary-notice)
-10. [Cloud Account Setup Guide](#cloud-account-setup-guide)
-   - [Google Drive (OAuth 2.0 PKCE)](#google-drive-setup)
-   - [TeraBox (Bridge Mode)](#terabox-setup)
-11. [Transfer Engine & Telemetry](#transfer-engine--telemetry)
-12. [On-Demand Analytics & Performance Monitoring](#on-demand-analytics--performance-monitoring)
-13. [Adaptive Bandwidth & Gaming Optimization](#adaptive-bandwidth--gaming-optimization)
-14. [Cache Management, Verified Retention & Detached Dirty Cache Review](#cache-management-verified-retention--detached-dirty-cache-review)
-15. [Desktop UI & Theme System](#desktop-ui--theme-system)
-16. [Memory Optimization & System Tray](#memory-optimization--system-tray)
-17. [Security, Privacy & DPAPI Storage](#security-privacy--dpapi-storage)
-18. [Automated Test Suites](#automated-test-suites)
-19. [Troubleshooting & FAQ](#troubleshooting--faq)
-20. [Known Limitations](#known-limitations)
-21. [Contributing](#contributing)
-22. [License & Permitted Use](#license--permitted-use)
-23. [Questions, Suggestions, and Contact](#questions-suggestions-and-contact)
+1. [Download & Quick Launch](#download--quick-launch)
+2. [Why NS Cloud Drive?](#why-ns-cloud-drive)
+3. [Supported Cloud Providers](#supported-cloud-providers)
+4. [Overview](#overview)
+5. [Visual Tour & Interface](#visual-tour--interface)
+6. [Key Features](#key-features)
+7. [Windows vs Linux CLI Scope](#windows-vs-linux-cli-scope)
+8. [Architecture & Technology Stack](#architecture--technology-stack)
+9. [System Requirements](#system-requirements)
+10. [Quick Start, Packaging & Installation](#quick-start-packaging--installation)
+11. [Windows SmartScreen & Unsigned Binary Notice](#windows-smartscreen--unsigned-binary-notice)
+12. [Cloud Account Setup Guide](#cloud-account-setup-guide)
+    - [Google Drive (OAuth 2.0 PKCE)](#google-drive-setup)
+    - [TeraBox (Bridge Mode)](#terabox-setup)
+13. [Transfer Engine & Telemetry](#transfer-engine--telemetry)
+14. [On-Demand Analytics & Performance Monitoring](#on-demand-analytics--performance-monitoring)
+15. [Adaptive Bandwidth & Gaming Optimization](#adaptive-bandwidth--gaming-optimization)
+16. [Cache Management, Verified Retention & Detached Dirty Cache Review](#cache-management-verified-retention--detached-dirty-cache-review)
+17. [Desktop UI & Theme System](#desktop-ui--theme-system)
+18. [Memory Optimization & System Tray](#memory-optimization--system-tray)
+19. [Security, Privacy & DPAPI Storage](#security-privacy--dpapi-storage)
+20. [Automated Test Suites](#automated-test-suites)
+21. [Troubleshooting & FAQ](#troubleshooting--faq)
+22. [Known Limitations](#known-limitations)
+23. [Contributing](#contributing)
+24. [License & Permitted Use](#license--permitted-use)
+25. [Questions, Suggestions, and Contact](#questions-suggestions-and-contact)
 
 ---
 
 ## Overview
 
-Running out of SSD space while browser tabs and per-cloud sync clients burn gigabytes of RAM? **NS Cloud Drive** solves both low SSD storage and the RAM crunch with one super-lightweight Windows & Linux desktop app. Instead of juggling separate cloud apps and slow web tabs, it merges your **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / Metal Object Storage**, and **Linux VPS (SSH/SFTP)** accounts into native local drives right inside **File Explorer** (WinFsp NTFS) and Linux **FUSE 3** (`~/CloudDrives/<account>`). Files appear like local hardware with capacity bars, folder browsing, on-demand streaming downloads, and a verified SSD staging cache (`D:\CloudCache`) for live uploads—running across 4 active drives at **21.62 MB PrivWS / 35.12 MB WS** in the **`v2.1.0`** low-RAM daemon architecture.
+**NS Cloud Drive** (`v2.1.2`) merges **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / Metal Object Storage**, and **Linux VPS (SSH/SFTP)** accounts into native local drives right inside **File Explorer** (WinFsp NTFS) and Linux **FUSE 3** (`~/CloudDrives/<account>`). Files appear like local hardware with capacity bars, folder browsing, on-demand streaming downloads, and a verified SSD staging cache (`D:\CloudCache`) for live uploads — running across 4 active drives at **21.62 MB PrivWS / 35.12 MB WS** under the low-RAM daemon architecture introduced in `v2.1.0`.
 
-Building on the **`v2.0.0`** baseline, **NS Cloud Drive `v2.1.0`** adds:
+Key architectural pillars shipped through **`v2.1.2`**:
 - **Low-RAM 24/7 Daemon & On-Demand UI Architecture**: A pure-C# .NET 4.8 24/7 Tray/Watchdog/Webhook Daemon (`NSCloudDrive.exe --daemon`, loading `0` PowerShell `System.Management.Automation.dll` modules) paired with an On-Demand PowerShell 5.1 + WPF UI (`--ui`, `--bootstrap-minimized`, `-DaemonControlled`) that exits cleanly to `0 MB` on close-to-tray when no `CloudTransferManager` batch job is active (and hides + auto-exits when an active batch completes).
 - **Single Persistent Authenticated `rclone rcd` & Multi-Tenant `NSCloudDrive.TeraBoxBridge.exe`**: All mounted drives run inside one authenticated `rclone rcd` engine with DPAPI-encrypted `rcd-session.key`, in-memory `config/create` remotes, Go heap tuning (`GODEBUG=madvdontneed=1`, `GOGC=35`, `GOMEMLIMIT=96MiB`), and global `CacheDir` namespace isolation—paired with one multi-tenant `NSCloudDrive.TeraBoxBridge.exe` serving all TeraBox accounts concurrently without spawning duplicate `cpx.exe` processes.
 - **Persisted Connection Intent & 6 Startup Provider Paths**: Explicit per-account `MountRequested` state persisted independently from `AutoMount` and UI preferences, plus unified startup restore and auto-reconnect support across all **6 providers** (`gdrive`, `terabox`, `vps`, `proton`, `mega`, `s3`).
@@ -560,6 +599,15 @@ NS Cloud Drive includes an automated regression suite executed under `Set-Strict
 - **Cause**: TeraBox free tier limits single-file uploads to 4.0 GB. Writing to the local SSD cache completed at local disk speed, but the remote upload was rejected by TeraBox.
 - **Solution**: NS Cloud Drive displays a warning badge for any staged file exceeding 4.0 GB on TeraBox accounts.
 
+### 4. Can I mount Google Drive or TeraBox as a local drive letter on Windows?
+- Yes. NS Cloud Drive mounts Google Drive, TeraBox, Proton Drive, MEGA, S3-compatible buckets, and SSH/SFTP VPS servers as native Windows drive letters (`G:`, `T:`, `I:`, `V:`, `P:`, `M:`, `S:`) using `WinFsp` + `rclone` with on-demand streaming access and live Explorer storage meters.
+
+### 5. Does NS Cloud Drive work on Linux?
+- Yes. The Linux package includes a headless PowerShell Core (`pwsh`) CLI (`nsclouddrive`), kernel **FUSE 3** directory mounts under `~/CloudDrives/<account>`, `systemd` user units, and an optional local Python Web Dashboard (`127.0.0.1:8899`).
+
+### 6. How is NS Cloud Drive different from running raw `rclone mount`?
+- Raw `rclone` requires manual config files, startup scripts, and separate processes per remote. NS Cloud Drive manages all accounts inside one persistent authenticated `rclone rcd` daemon with DPAPI-encrypted credentials, a built-in multi-tenant TeraBox WebDAV bridge, verified SSD write-cache cleanup, deduplicated transfers, gaming-aware bandwidth throttling, and an optional on-demand WPF desktop UI that exits to `0 MB` when closed.
+
 ---
 
 ## Known Limitations
@@ -601,10 +649,9 @@ For the full legal terms, please read the complete [LICENSE](LICENSE) file.
 
 ## Questions, Suggestions, and Contact
 
-If you have questions, suggestions, feedback, or want to discuss contributing or proposing new features for NS Cloud Drive, please join our community discussion or open an issue in the GitHub repository. You can also contact me directly by email at the address listed in my GitHub profile.
+If you have questions, suggestions, feedback, or want to discuss contributing or proposing new features for NS Cloud Drive, please join our community discussion or open an issue. You can also contact the developer directly by email.
 
-- **Official Repository**: [https://github.com/naborajs/CloudDrive](https://github.com/naborajs/CloudDrive)
-- **Community Discussion Hub**: [https://github.com/naborajs/CloudDrive/discussions/1](https://github.com/naborajs/CloudDrive/discussions/1)
-- **Issue Tracker**: [https://github.com/naborajs/CloudDrive/issues](https://github.com/naborajs/CloudDrive/issues)
-- **Developer & Copyright Holder**: **NABORAJ SARKAR**
+- **Community Discussion Hub**: [Discussions #1](https://github.com/naborajs/CloudDrive/discussions/1)
+- **Issue Tracker**: [Open an Issue](https://github.com/naborajs/CloudDrive/issues)
+- **Developer & Copyright Holder**: **NABORAJ SARKAR** (© 2026)
 - **Contact Email**: [nishant.ns.business@gmail.com](mailto:nishant.ns.business@gmail.com)

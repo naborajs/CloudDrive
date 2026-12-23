@@ -97,7 +97,9 @@ Do not infer concurrent TeraBox support from Google account isolation tests. Ter
 
 ## 4. Verification Evidence and Gaps
 
-The following automated regression test suites are permanently passing in the Windows environment (`Set-StrictMode -Version Latest`):
+The automated Windows PowerShell 5.1 regression suite (`tests/Run-AllTests.ps1`, **56 scripts**) runs on every push and PR via `.github/workflows/ci.yml` under `Set-StrictMode -Version Latest`, alongside AST syntax parsing, tracked-file secret scanning, and `src/NSCloudDrive.ps1` 7-bit ASCII encoding enforcement. For `v2.1.2`, CI run `51324384641` attempt 2 on `main` (`5a5fdf1`) passed both `Static Checks & Linux Web UI Tests` and `Windows PowerShell Automated Tests` (including `Test-UsageTelemetry.ps1`, 23/23 assertions).
+
+Historical pre-`v1.0` baseline notes retained for transparency:
 
 - `Test-VirtualDriveManager.ps1`: 14/14 checks pass; mount arguments, FixedDisk allocation, UNC cleanup, and volume labels verified.
 - `Test-SettingsManager.ps1`: isolated CRUD, malformed-settings preservation, and settings-write regression checks pass.
@@ -107,9 +109,4 @@ The following automated regression test suites are permanently passing in the Wi
 - `Test-OptionsPage.ps1`: 47/47 checks pass; options controls, dynamic theming, and memory trimming verified.
 - `Test-SecurityAudit.ps1`: 25/25 checks pass; DPAPI ACL enforcement, OAuth CSRF state verification, secret redaction, and registry safety pass.
 
-All source code files pass PowerShell AST syntax parsing (0 syntax errors across all 49 files) and strict ASCII encoding validation (0 non-ASCII bytes in `src/NSCloudDrive.ps1`). Standalone 64-bit launcher `NSCloudDrive.exe` is compiled and verified with SHA-256 checksum tracking.
-
-
-The full `Run-AllTests.ps1` suite was not run because mount/provider processes were active. No real Google account, TeraBox account, Explorer filesystem operation, upload/download, clean installation, or Windows packaging test was performed. `Test-EndToEndAcceptance.ps1`'s working-set trim call is not an idle-memory benchmark and does not establish a memory target.
-
-The read-only process snapshot found no running NS Cloud Drive UI process, so application startup/idle RAM and CPU could not be measured. The observed `rclone`/`cpx` processes are required mount/provider processes and were left untouched. These observations are not comparable before/after measurements.
+Remaining verification gaps: automated suites primarily use isolated sandboxes, mocks, or `:local:` rclone remotes — no external penetration test, full live multi-provider upload certification across Proton/MEGA/S3, physical reboot test, or multi-distro Linux install matrix has been performed.

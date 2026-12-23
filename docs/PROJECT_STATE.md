@@ -9,11 +9,11 @@
 
 ---
 
-## 1. Executive Summary & v2.1.0 Operational State
+## 1. Executive Summary & v2.1.2 Operational State
 
 NS Cloud Drive mounts remote cloud storage providers and remote servers as native Windows virtual drives (`G:`, `T:`, `V:`, `P:`, `M:`, `S:`) via WinFsp and rclone VFS, and as directory mounts (`~/CloudDrives/<account>`) via a headless `pwsh` CLI + FUSE 3 on Linux.
 
-### v2.1.0 Operational Pillars:
+### Operational Pillars (`v2.1.0` -> `v2.1.2`):
 1. **6 Startup Provider Paths & Multi-Provider Ecosystem (`src/providers/ProviderContract.ps1`)**:
    - **Google Drive (`gdrive`)**: Native OAuth PKCE authorization, loopback listener, per-account DPAPI token encryption, API quota inspection.
    - **TeraBox (`terabox`)**: Direct web-session token authorization, built-in WebDAV bridge (`NSCloudDrive.TeraBoxBridge.exe`, with optional external `cpx.exe` override) on Windows or direct rclone TeraBox environment on Linux, bounded concurrency ceiling (2 workers max).
@@ -46,7 +46,7 @@ NS Cloud Drive mounts remote cloud storage providers and remote servers as nativ
    - **Multi-Tenant TeraBox Bridge (`src/bridge/TeraBoxWebDavBridge.cs`, `src/services/TeraBoxBridgeManager.ps1`)**: One multi-tenant `NSCloudDrive.TeraBoxBridge.exe` serves all TeraBox accounts concurrently with DPAPI-protected control listener & ACLs, 30s TTL pruning for `_dirCache`/`_dlinkCache`, `>=120s` idle `EmptyWorkingSet`, preference over external `cpx.exe`, and scoped `-AccountId` calls in `CloudTransferManager.ps1` and `NSCloudDrive.ps1` (eliminating duplicate port `19191` `cpx.exe` processes).
    - **Service & UI Idle Optimizations (`BackgroundOperationManager.ps1`, `AdaptiveBandwidthManager.ps1`, `AgentWebhookServer.ps1`)**: Bounded `RunspacePool`, `LastWriteTimeUtc` settings cache + `Unlimited` fast-exit, compiled C# `AgentWebhookListener`, dynamic `1.5s` / `30-60s` polling, `Get-CachedBrush`, skipping `Update-AllUIState` when hidden, Gen2 GC before `Invoke-MemoryTrim`, and `>=120s` idle working-set trimming.
 8. **Automated Verification Harness & Scope Limits**:
-   - `tests/Run-AllTests.ps1` runs **55** Windows PowerShell 5.1 regression scripts (**55 Passed, 0 Failed, exit 0**; verified alongside **6/6** clean empty-`APPDATA`/`LOCALAPPDATA` isolation suites including `tests/Test-DaemonUiLifecycle.ps1`, plus AST syntax and secret scans in `.github/workflows/ci.yml`). Additional standalone Linux, Python (`tests/test_linux_web_dashboard.py`), and E2E scripts reside in `tests/`.
+   - `tests/Run-AllTests.ps1` runs **56** Windows PowerShell 5.1 regression scripts (including `tests/Test-UsageTelemetry.ps1`, verified green in GitHub Actions CI run `51324384641` attempt 2 on `main`; alongside **6/6** clean empty-`APPDATA`/`LOCALAPPDATA` isolation suites including `tests/Test-DaemonUiLifecycle.ps1`, plus AST syntax and secret scans in `.github/workflows/ci.yml`). Additional standalone Linux, Python (`tests/test_linux_web_dashboard.py`), and E2E scripts reside in `tests/`.
    - Suites primarily use isolated sandboxes, mocks, or `:local:` rclone remotes; authenticated live uploads across Proton/MEGA/S3, physical reboots, and a multi-distro Linux install matrix are not certified by automated tests alone.
 
 ---
@@ -161,7 +161,7 @@ For detailed post-`v1.0.0` / `v2.0.0` engineering incident records and exact per
   - All 6 provider paths wired into startup auto-mount (`Invoke-StartupAutoMount`) and auto-reconnect (`Invoke-AutoReconnectWatchdog`).
   - Write-mode VFS mounts (`--vfs-cache-mode writes`), policy-driven cache retention (`RemoveAfterVerifiedUpload` default, legacy `KeepCache` preservation, `CustomRetention`), SHA-256 verified staged source cleanup (`StagedCacheCleanupWorker`), and separate reporting/protection for detached dirty/unknown cache entries (`SkippedDetachedDirtyCount` / `SkippedDetachedDirtyBytes`).
   - Linux `pwsh` CLI (`src/cli/nsclouddrive.ps1`), FUSE 3 mount handling, XDG roots, `systemd` user units, and optional Python Web UI (`src/web/app.py`).
-- **Open Qualification / Release Items:**
-  - Package and publish GitHub release `v2.1.0` via `.\scripts\Package-Release.ps1 -Version 2.1.0` (available via [`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)).
+- **Open Qualification Items:**
   - Provider-backed live verification for Proton Drive, MEGA, and S3 when real accounts are configured.
   - Physical machine reboot verification and broader Linux desktop/distribution installation matrix testing.
+  - Completed releases: `v1.0.0`, `v2.0.0`, `v2.1.0`, `v2.1.1`, and `v2.1.2` are published on GitHub Releases ([`releases/latest`](https://github.com/naborajs/CloudDrive/releases/latest)).

@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to **NS Cloud Drive**!
 
-This project provides a native Windows virtual filesystem manager for Google Drive and TeraBox, developed by **NABORAJ SARKAR**.
+This project provides a native virtual filesystem and cloud drive manager for **Google Drive**, **TeraBox**, **Linux VPS (SSH/SFTP)**, **Proton Drive**, **MEGA**, and **S3-compatible** storage across Windows and Linux, developed by **NABORAJ SARKAR**.
 
 ---
 
@@ -57,11 +57,18 @@ Or run the convenience launcher:
 
 ## Running the Automated Test Suites
 
-NS Cloud Drive includes a comprehensive automated regression suite. All tests must pass before submitting a pull request:
+NS Cloud Drive includes 56 automated Windows PowerShell 5.1 regression suites run by CI. Run the master runner before submitting a pull request:
+
+```powershell
+.\tests\Run-AllTests.ps1
+```
+
+Or run targeted suites individually:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-VirtualDriveManager.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-SettingsManager.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-UsageTelemetry.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-BackendCorrectnessAndSync.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-CacheManagement.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-CloudTransferManager.ps1
@@ -95,7 +102,6 @@ By submitting pull requests or contributing to this repository:
 
 If you have questions, suggestions, feedback, or want to discuss contributing or proposing features for NS Cloud Drive, please join our community discussion or open an issue in the GitHub repository. You can also contact me directly by email at the address listed in my GitHub profile.
 
-- **Repository**: [https://github.com/naborajs/CloudDrive](https://github.com/naborajs/CloudDrive)
-- **Community Discussion Hub**: [https://github.com/naborajs/CloudDrive/discussions/1](https://github.com/naborajs/CloudDrive/discussions/1)
-- **Issue Tracker**: [https://github.com/naborajs/CloudDrive/issues](https://github.com/naborajs/CloudDrive/issues)
+- **Community Discussion Hub**: [Discussions #1](https://github.com/naborajs/CloudDrive/discussions/1)
+- **Issue Tracker**: [Open an Issue](https://github.com/naborajs/CloudDrive/issues)
 - **Developer**: **NABORAJ SARKAR** ([nishant.ns.business@gmail.com](mailto:nishant.ns.business@gmail.com))
