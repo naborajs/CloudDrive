@@ -188,6 +188,7 @@ function Invoke-MemoryTrim {
 . (Join-Path $PSScriptRoot 'providers\MegaProvider.ps1')
 . (Join-Path $PSScriptRoot 'providers\S3Provider.ps1')
 . (Join-Path $PSScriptRoot 'services\SettingsManager.ps1')
+. (Join-Path $PSScriptRoot 'services\UpdateCheckerService.ps1')
 . (Join-Path $PSScriptRoot 'services\VirtualDriveManager.ps1')
 . (Join-Path $PSScriptRoot 'services\CloudTransferManager.ps1')
 . (Join-Path $PSScriptRoot 'services\CacheManager.ps1')
@@ -1404,6 +1405,67 @@ $transferDiskBtn.Add_Click({
 })
 $leftToolbar.Children.Add($transferDiskBtn) | Out-Null
 
+# --- Subtle, Dismissible Star-on-GitHub Footer Bar (Never nags; hides permanently once dismissed) ---
+$starBar = [System.Windows.Controls.Border]::new()
+[System.Windows.Controls.DockPanel]::SetDock($starBar, 'Bottom')
+$starBar.CornerRadius = [System.Windows.CornerRadius]::new(6)
+$starBar.Padding = [System.Windows.Thickness]::new(12, 6, 10, 6)
+$starBar.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+$starBar.BorderThickness = [System.Windows.Thickness]::new(1)
+$starBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$starBar.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
+$starBar.Visibility = if ($script:Settings.Contains('DismissedStarPrompt') -and [bool]$script:Settings.DismissedStarPrompt) {
+    [System.Windows.Visibility]::Collapsed
+} else {
+    [System.Windows.Visibility]::Visible
+}
+$starBarDock = [System.Windows.Controls.DockPanel]::new()
+$starBar.Child = $starBarDock
+$starBarDismissBtn = [System.Windows.Controls.Button]::new()
+$starBarDismissBtn.Content = 'x'
+$starBarDismissBtn.Padding = [System.Windows.Thickness]::new(6, 1, 6, 1)
+$starBarDismissBtn.Background = [System.Windows.Media.Brushes]::Transparent
+$starBarDismissBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$starBarDismissBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
+$starBarDismissBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$starBarDismissBtn.ToolTip = 'Dismiss'
+[System.Windows.Controls.DockPanel]::SetDock($starBarDismissBtn, 'Right')
+$starBarDock.Children.Add($starBarDismissBtn) | Out-Null
+
+$starBarActionBtn = [System.Windows.Controls.Button]::new()
+$starBarActionBtn.Content = ([string][char]0x2605) + ' Star on GitHub'
+$starBarActionBtn.Padding = [System.Windows.Thickness]::new(10, 2, 10, 2)
+$starBarActionBtn.Margin = [System.Windows.Thickness]::new(8, 0, 4, 0)
+$starBarActionBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$starBarActionBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$starBarActionBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$starBarActionBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$starBarActionBtn.FontSize = 11
+$starBarActionBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+[System.Windows.Controls.DockPanel]::SetDock($starBarActionBtn, 'Right')
+$starBarDock.Children.Add($starBarActionBtn) | Out-Null
+
+$starBarLabel = New-Label 'Finding NS Cloud Drive helpful? A quick star on GitHub helps others discover the project.' 11 $script:Palette.TextSecondary
+$starBarLabel.VerticalAlignment = 'Center'
+$starBarDock.Children.Add($starBarLabel) | Out-Null
+
+$starBarActionBtn.Add_Click({
+    try { Start-Process -FilePath 'https://github.com/naborajs/CloudDrive' } catch { }
+    try {
+        $script:Settings['DismissedStarPrompt'] = $true
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+    } catch { }
+    $starBar.Visibility = [System.Windows.Visibility]::Collapsed
+})
+$starBarDismissBtn.Add_Click({
+    try {
+        $script:Settings['DismissedStarPrompt'] = $true
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+    } catch { }
+    $starBar.Visibility = [System.Windows.Visibility]::Collapsed
+})
+$disksView.Children.Add($starBar) | Out-Null
+
 # --- Main Scroll Container (Constrained width to satisfy regression test requirements) ---
 $mainScroll = [System.Windows.Controls.ScrollViewer]::new()
 $mainScroll.VerticalScrollBarVisibility = 'Auto'
@@ -1412,6 +1474,285 @@ $disksView.Children.Add($mainScroll) | Out-Null
 
 $content = [System.Windows.Controls.StackPanel]::new()
 $mainScroll.Content = $content
+
+# --- In-App Update Available Banner (Collapsed until a newer GitHub Release exists) ---
+$script:CurrentUpdateInfo = $null
+$updateBanner = [System.Windows.Controls.Border]::new()
+$updateBanner.CornerRadius = [System.Windows.CornerRadius]::new(8)
+$updateBanner.Padding = [System.Windows.Thickness]::new(14, 10, 14, 10)
+$updateBanner.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+$updateBanner.BorderThickness = [System.Windows.Thickness]::new(1)
+$updateBanner.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$updateBanner.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
+$updateBanner.Visibility = [System.Windows.Visibility]::Collapsed
+$updateBannerGrid = [System.Windows.Controls.Grid]::new()
+$updateBanner.Child = $updateBannerGrid
+$uCol0 = [System.Windows.Controls.ColumnDefinition]::new(); $uCol0.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+$uCol1 = [System.Windows.Controls.ColumnDefinition]::new(); $uCol1.Width = [System.Windows.GridLength]::Auto
+$updateBannerGrid.ColumnDefinitions.Add($uCol0)
+$updateBannerGrid.ColumnDefinitions.Add($uCol1)
+
+$updateBannerTextStack = [System.Windows.Controls.StackPanel]::new()
+$updateBannerTextStack.VerticalAlignment = 'Center'
+[System.Windows.Controls.Grid]::SetColumn($updateBannerTextStack, 0)
+$updateBannerGrid.Children.Add($updateBannerTextStack) | Out-Null
+
+$updateBannerTitle = New-Label 'Update available' 13 $script:Palette.TextPrimary $true
+$updateBannerTextStack.Children.Add($updateBannerTitle) | Out-Null
+$updateBannerSubtitle = New-Label 'A newer release of NS Cloud Drive is ready with SHA-256 verification.' 11 $script:Palette.TextSecondary
+$updateBannerTextStack.Children.Add($updateBannerSubtitle) | Out-Null
+
+$updateBannerBtns = [System.Windows.Controls.StackPanel]::new()
+$updateBannerBtns.Orientation = 'Horizontal'
+$updateBannerBtns.VerticalAlignment = 'Center'
+[System.Windows.Controls.Grid]::SetColumn($updateBannerBtns, 1)
+$updateBannerGrid.Children.Add($updateBannerBtns) | Out-Null
+
+$updateNowBtn = [System.Windows.Controls.Button]::new()
+$updateNowBtn.Content = 'Update Now'
+$updateNowBtn.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
+$updateNowBtn.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+$updateNowBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
+$updateNowBtn.Foreground = [System.Windows.Media.Brushes]::White
+$updateNowBtn.FontWeight = [System.Windows.FontWeights]::SemiBold
+$updateNowBtn.FontSize = 11
+$updateNowBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$updateNowBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$updateBannerBtns.Children.Add($updateNowBtn) | Out-Null
+
+$updateNotesBtn = [System.Windows.Controls.Button]::new()
+$updateNotesBtn.Content = 'Release Notes'
+$updateNotesBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$updateNotesBtn.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+$updateNotesBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$updateNotesBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$updateNotesBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$updateNotesBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$updateNotesBtn.FontSize = 11
+$updateNotesBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$updateBannerBtns.Children.Add($updateNotesBtn) | Out-Null
+
+$updateDismissBtn = [System.Windows.Controls.Button]::new()
+$updateDismissBtn.Content = 'Later'
+$updateDismissBtn.Padding = [System.Windows.Thickness]::new(8, 5, 8, 5)
+$updateDismissBtn.Background = [System.Windows.Media.Brushes]::Transparent
+$updateDismissBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$updateDismissBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
+$updateDismissBtn.FontSize = 11
+$updateDismissBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$updateBannerBtns.Children.Add($updateDismissBtn) | Out-Null
+
+$content.Children.Add($updateBanner) | Out-Null
+
+function Set-UpdateBannerState {
+    param([object]$Info)
+    if ($null -eq $Info -or -not $Info.UpdateAvailable -or [string]::IsNullOrWhiteSpace([string]$Info.LatestVersion)) {
+        $script:CurrentUpdateInfo = $null
+        $updateBanner.Visibility = [System.Windows.Visibility]::Collapsed
+        return
+    }
+    $script:CurrentUpdateInfo = $Info
+    $cur = if ($Info.CurrentVersion) { [string]$Info.CurrentVersion } else { Get-NSCloudDriveCurrentVersion }
+    $updateBannerTitle.Text = "Update available: v$($Info.LatestVersion)"
+    $hasAuto = (-not [string]::IsNullOrWhiteSpace([string]$Info.AssetUrl)) -and (-not [string]::IsNullOrWhiteSpace([string]$Info.Sha256Url))
+    $updateBannerSubtitle.Text = if ($hasAuto) {
+        "Current: v$cur. Downloads from GitHub and verifies SHA-256 before replacing app files (settings & drives stay safe)."
+    } else {
+        "Current: v$cur. Open the GitHub release page to download the latest version."
+    }
+    $updateNowBtn.Content = if ($hasAuto) { 'Update Now' } else { 'Download' }
+    $updateNowBtn.IsEnabled = $true
+    $updateBanner.Visibility = [System.Windows.Visibility]::Visible
+}
+
+$script:CurrentUpdateInfo = $null
+$script:UpdateCheckBusy = $false
+$script:ActiveUpdateTimers = [System.Collections.Generic.List[object]]::new()
+
+function Stop-ActiveUpdateTimers {
+    try {
+        foreach ($ut in @($script:ActiveUpdateTimers)) {
+            if ($ut) {
+                try { $ut.Stop() } catch { }
+            }
+        }
+        $script:ActiveUpdateTimers.Clear()
+    } catch { }
+    $script:UpdateCheckBusy = $false
+}
+
+function Start-BackgroundUpdateCheck {
+    param([switch]$Force)
+    if ($script:UpdateCheckBusy) { return }
+    $script:UpdateCheckBusy = $true
+    $checkBtnInit = Get-Variable -Name 'optCheckUpdatesBtn' -ValueOnly -ErrorAction SilentlyContinue
+    $helpCheckBtnInit = Get-Variable -Name 'helpCheckUpdateBtn' -ValueOnly -ErrorAction SilentlyContinue
+    if ($checkBtnInit) { $checkBtnInit.IsEnabled = $false }
+    if ($helpCheckBtnInit) { $helpCheckBtnInit.IsEnabled = $false }
+    try {
+        $sourceRoot = $PSScriptRoot
+        $curVer = Get-NSCloudDriveCurrentVersion
+        $worker = Start-NSBackgroundOperation -ScriptBlock {
+            param($rootPath, $versionStr, $forceFlag)
+            . (Join-Path $rootPath 'services\SettingsManager.ps1')
+            . (Join-Path $rootPath 'services\UpdateCheckerService.ps1')
+            return (Invoke-ReleaseUpdateCheck -CurrentVersion $versionStr -Force:$forceFlag)
+        } -ArgumentList @($sourceRoot, $curVer, [bool]$Force)
+        $timer = [System.Windows.Threading.DispatcherTimer]::new()
+        $timer.Interval = [TimeSpan]::FromMilliseconds(400)
+        [void]$script:ActiveUpdateTimers.Add($timer)
+        $isForce = [bool]$Force
+        $timer.Add_Tick({
+            $statusLbl = Get-Variable -Name 'optUpdateStatusLabel' -ValueOnly -ErrorAction SilentlyContinue
+            $checkBtn = Get-Variable -Name 'optCheckUpdatesBtn' -ValueOnly -ErrorAction SilentlyContinue
+            $helpCheckBtn = Get-Variable -Name 'helpCheckUpdateBtn' -ValueOnly -ErrorAction SilentlyContinue
+            try {
+                if (Test-NSBackgroundOperationCompleted $worker) {
+                    $timer.Stop()
+                    $null = $script:ActiveUpdateTimers.Remove($timer)
+                    $script:UpdateCheckBusy = $false
+                    $completed = Complete-NSBackgroundOperation $worker
+                    $res = $completed.Output
+                    if ($res -and @($res).Count -gt 0) {
+                        $info = @($res)[-1]
+                        if ($info -and $info.UpdateAvailable) {
+                            Set-UpdateBannerState -Info $info
+                        }
+                        if ($isForce -and $statusLbl) {
+                            if ($info -and $info.UpdateAvailable) {
+                                $statusLbl.Text = "Update available: v$($info.LatestVersion) (see Disks banner to update)."
+                                $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#38BDF8')
+                            } elseif ($info -and $info.Checked) {
+                                $statusLbl.Text = "You are up to date (v$($info.CurrentVersion))."
+                                $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+                            } else {
+                                $statusLbl.Text = 'Could not reach GitHub Releases right now. Try again later.'
+                                $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FBBF24')
+                            }
+                        }
+                    } elseif ($isForce -and $statusLbl) {
+                        $statusLbl.Text = 'Could not reach GitHub Releases right now. Try again later.'
+                        $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FBBF24')
+                    }
+                    if ($checkBtn) { $checkBtn.IsEnabled = $true }
+                    if ($helpCheckBtn) { $helpCheckBtn.IsEnabled = $true }
+                }
+            } catch {
+                try { $timer.Stop() } catch { }
+                try { $null = $script:ActiveUpdateTimers.Remove($timer) } catch { }
+                $script:UpdateCheckBusy = $false
+                try { Stop-NSBackgroundOperation $worker } catch { }
+                if ($checkBtn) { $checkBtn.IsEnabled = $true }
+                if ($helpCheckBtn) { $helpCheckBtn.IsEnabled = $true }
+            }
+        }.GetNewClosure())
+        $timer.Start()
+    } catch {
+        $script:UpdateCheckBusy = $false
+        $statusLbl = Get-Variable -Name 'optUpdateStatusLabel' -ValueOnly -ErrorAction SilentlyContinue
+        $checkBtn = Get-Variable -Name 'optCheckUpdatesBtn' -ValueOnly -ErrorAction SilentlyContinue
+        $helpCheckBtn = Get-Variable -Name 'helpCheckUpdateBtn' -ValueOnly -ErrorAction SilentlyContinue
+        if ($Force -and $statusLbl) {
+            $statusLbl.Text = 'Could not start update check.'
+        }
+        if ($checkBtn) { $checkBtn.IsEnabled = $true }
+        if ($helpCheckBtn) { $helpCheckBtn.IsEnabled = $true }
+    }
+}
+
+$updateNotesBtn.Add_Click({
+    $url = if ($script:CurrentUpdateInfo -and (Test-TrustedUpdateUrl ([string]$script:CurrentUpdateInfo.ReleaseUrl))) {
+        [string]$script:CurrentUpdateInfo.ReleaseUrl
+    } else {
+        'https://github.com/naborajs/CloudDrive/releases/latest'
+    }
+    try { Start-Process -FilePath $url } catch { }
+})
+
+$updateDismissBtn.Add_Click({
+    $updateBanner.Visibility = [System.Windows.Visibility]::Collapsed
+})
+
+$updateNowBtn.Add_Click({
+    if (-not $script:CurrentUpdateInfo) { return }
+    $info = $script:CurrentUpdateInfo
+    $hasAuto = (-not [string]::IsNullOrWhiteSpace([string]$info.AssetUrl)) -and (-not [string]::IsNullOrWhiteSpace([string]$info.Sha256Url))
+    if (-not $hasAuto) {
+        $url = if (Test-TrustedUpdateUrl ([string]$info.ReleaseUrl)) { [string]$info.ReleaseUrl } else { 'https://github.com/naborajs/CloudDrive/releases/latest' }
+        try { Start-Process -FilePath $url } catch { }
+        return
+    }
+    $confirm = [System.Windows.MessageBox]::Show(
+        "Download and install NS Cloud Drive v$($info.LatestVersion)?`n`nThe package will be verified with SHA-256 before any app files are replaced. Your settings, credentials, saved accounts, and cloud cache will NOT be modified.`n`nNS Cloud Drive will restart automatically to complete the update.",
+        "Update NS Cloud Drive to v$($info.LatestVersion)",
+        [System.Windows.MessageBoxButton]::YesNo,
+        [System.Windows.MessageBoxImage]::Question
+    )
+    if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    $updateNowBtn.IsEnabled = $false
+    $updateNowBtn.Content = 'Downloading...'
+    $updateBannerSubtitle.Text = 'Downloading package and verifying SHA-256 checksum...'
+    $sourceRoot = $PSScriptRoot
+    $installRoot = Split-Path -Parent $PSScriptRoot
+    $waitPids = @($PID)
+    try {
+        foreach ($procName in @('NSCloudDrive', 'NSCloudDrive.TeraBoxBridge')) {
+            foreach ($dp in @(Get-Process -Name $procName -ErrorAction SilentlyContinue)) {
+                if ($dp.Id -ne $PID) { $waitPids += [int]$dp.Id }
+            }
+        }
+    } catch { }
+    $dlWorker = Start-NSBackgroundOperation -ScriptBlock {
+        param($rootPath, $ver, $assetUrl, $shaUrl, $installDir, $pidsToWait)
+        . (Join-Path $rootPath 'services\UpdateCheckerService.ps1')
+        return (Install-VerifiedWindowsUpdate -Version $ver -AssetUrl $assetUrl -Sha256Url $shaUrl -InstallDirectory $installDir -WaitProcessIds $pidsToWait)
+    } -ArgumentList @($sourceRoot, [string]$info.LatestVersion, [string]$info.AssetUrl, [string]$info.Sha256Url, $installRoot, $waitPids)
+    $dlTimer = [System.Windows.Threading.DispatcherTimer]::new()
+    $dlTimer.Interval = [TimeSpan]::FromMilliseconds(400)
+    [void]$script:ActiveUpdateTimers.Add($dlTimer)
+    $dlTimer.Add_Tick({
+        $btn = Get-Variable -Name 'updateNowBtn' -ValueOnly -ErrorAction SilentlyContinue
+        $sub = Get-Variable -Name 'updateBannerSubtitle' -ValueOnly -ErrorAction SilentlyContinue
+        try {
+            if (Test-NSBackgroundOperationCompleted $dlWorker) {
+                $dlTimer.Stop()
+                $null = $script:ActiveUpdateTimers.Remove($dlTimer)
+                $completed = Complete-NSBackgroundOperation $dlWorker
+                $resObj = $completed.Output
+                $res = if ($resObj -and @($resObj).Count -gt 0) { @($resObj)[-1] } else { $null }
+                if ($res -and $res.Ok -and $res.UpdaterScript) {
+                    if ($sub) { $sub.Text = 'Checksum verified! Restarting to apply update...' }
+                    try {
+                        $quotedUpdater = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ([string]$res.UpdaterScript).Replace('"', '\"') + '"'
+                        Start-Process -FilePath 'powershell.exe' -ArgumentList $quotedUpdater -WindowStyle Hidden | Out-Null
+                    } catch {
+                        if ($sub) { $sub.Text = 'Could not launch updater script. Opening release page instead.' }
+                        if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Update Now' }
+                        return
+                    }
+                    try {
+                        $exitEvt = $null
+                        if ([System.Threading.EventWaitHandle]::TryOpenExisting('Local\NSCloudDrive_DaemonExit_Event', [ref]$exitEvt)) {
+                            $exitEvt.Set() | Out-Null
+                            $exitEvt.Dispose()
+                        }
+                    } catch { }
+                    try { [System.Windows.Application]::Current.Shutdown() } catch { [Environment]::Exit(0) }
+                } else {
+                    $reason = if ($res -and $res.Reason) { [string]$res.Reason } else { 'unknown_error' }
+                    if ($sub) { $sub.Text = "Update stopped ($reason). No local files were modified." }
+                    if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Retry Update' }
+                }
+            }
+        } catch {
+            try { $dlTimer.Stop() } catch { }
+            try { Stop-NSBackgroundOperation $dlWorker } catch { }
+            if ($sub) { $sub.Text = 'Update failed unexpectedly. No local files were modified.' }
+            if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Retry Update' }
+        }
+    }.GetNewClosure())
+    $dlTimer.Start()
+})
 
 # --- Overall Drives Summary Banner ---
 $drivesSummaryBanner = [System.Windows.Controls.Border]::new()
@@ -2109,6 +2450,77 @@ $optTelemetryNote.Margin = [System.Windows.Thickness]::new(22, 2, 0, 0)
 $optTelemetryNote.TextWrapping = 'Wrap'
 $rowTelemetry.Children.Add($optTelemetryNote) | Out-Null
 $genStack.Children.Add($rowTelemetry) | Out-Null
+
+# Row 7: Automatic Update Check & Manual Check Button
+$rowUpdates = [System.Windows.Controls.StackPanel]::new()
+$rowUpdates.Orientation = 'Vertical'
+$rowUpdates.Margin = [System.Windows.Thickness]::new(0, 6, 0, 4)
+$optAutoUpdateChk = [System.Windows.Controls.CheckBox]::new()
+$optAutoUpdateChk.Content = 'Automatically check GitHub Releases for updates'
+$optAutoUpdateChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optAutoUpdateChk.IsChecked = if ($script:Settings.Contains('AutoCheckUpdates')) { [bool]$script:Settings.AutoCheckUpdates } else { $true }
+$rowUpdates.Children.Add($optAutoUpdateChk) | Out-Null
+
+$optUpdateBtnRow = [System.Windows.Controls.StackPanel]::new()
+$optUpdateBtnRow.Orientation = 'Horizontal'
+$optUpdateBtnRow.Margin = [System.Windows.Thickness]::new(22, 6, 0, 0)
+$optCheckUpdatesBtn = [System.Windows.Controls.Button]::new()
+$optCheckUpdatesBtn.Content = 'Check for Updates'
+$optCheckUpdatesBtn.Padding = [System.Windows.Thickness]::new(12, 4, 12, 4)
+$optCheckUpdatesBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$optCheckUpdatesBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$optCheckUpdatesBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$optCheckUpdatesBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optCheckUpdatesBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$optCheckUpdatesBtn.FontSize = 11
+$optUpdateBtnRow.Children.Add($optCheckUpdatesBtn) | Out-Null
+
+$optStarGithubBtn = [System.Windows.Controls.Button]::new()
+$optStarGithubBtn.Content = ([string][char]0x2605) + ' Star on GitHub'
+$optStarGithubBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+$optStarGithubBtn.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
+$optStarGithubBtn.Background = [System.Windows.Media.Brushes]::Transparent
+$optStarGithubBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$optStarGithubBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$optStarGithubBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
+$optStarGithubBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$optStarGithubBtn.FontSize = 11
+$optStarGithubBtn.ToolTip = 'Support NS Cloud Drive by starring the repository on GitHub'
+$optUpdateBtnRow.Children.Add($optStarGithubBtn) | Out-Null
+
+$optUpdateStatusLabel = New-Label '' 10 $script:Palette.TextSecondary
+$optUpdateStatusLabel.Margin = [System.Windows.Thickness]::new(10, 0, 0, 0)
+$optUpdateStatusLabel.VerticalAlignment = 'Center'
+$optUpdateBtnRow.Children.Add($optUpdateStatusLabel) | Out-Null
+$rowUpdates.Children.Add($optUpdateBtnRow) | Out-Null
+$genStack.Children.Add($rowUpdates) | Out-Null
+
+$optAutoUpdateChk.Add_Click({
+    try {
+        $script:Settings['AutoCheckUpdates'] = ($optAutoUpdateChk.IsChecked -eq $true)
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $optStatusLabel.Text = if ($script:Settings['AutoCheckUpdates']) {
+            'Automatic update checks enabled (every 12h via GitHub Releases).'
+        } else {
+            'Automatic update checks disabled.'
+        }
+        $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+    } catch {
+        $optStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
+        $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optCheckUpdatesBtn.Add_Click({
+    $optCheckUpdatesBtn.IsEnabled = $false
+    $optUpdateStatusLabel.Text = 'Checking GitHub Releases...'
+    $optUpdateStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
+    Start-BackgroundUpdateCheck -Force
+})
+
+$optStarGithubBtn.Add_Click({
+    try { Start-Process -FilePath 'https://github.com/naborajs/CloudDrive' } catch { }
+})
 
 $optStatusLabel = New-Label '' 11 '#4ADE80'
 $optStatusLabel.Margin = [System.Windows.Thickness]::new(0, 6, 0, 0)
@@ -3108,8 +3520,40 @@ $h4 = New-HelpSectionCard 'Lightweight Performance & Resource Footprint' "NS Clo
 $helpPerfCard = $h4.Card; $helpPerfTitle = $h4.Title; $helpPerfText = $h4.Text
 $helpContent.Children.Add($helpPerfCard) | Out-Null
 
-$hAbout = New-HelpSectionCard 'About NS Cloud Drive' "NS Cloud Drive`nDeveloped by NABORAJ SARKAR`nCopyright $([char]0x00A9) 2026 NABORAJ SARKAR. All rights reserved.`nLicense: Source-Available (Non-Commercial Redistribution)`n`nRepository & Issue Tracker: https://github.com/naborajs/CloudDrive`nCommunity Discussions: https://github.com/naborajs/CloudDrive/discussions/1`nDeveloper Contact: nishant.ns.business@gmail.com`n`nA high-performance Windows desktop application mounting Google Drive and TeraBox accounts as virtual drives with local SSD staging, jitter-free transfer telemetry, and adaptive bandwidth management."
+$hAbout = New-HelpSectionCard 'About NS Cloud Drive' "NS Cloud Drive v2.1.3`nDeveloped by NABORAJ SARKAR`nCopyright $([char]0x00A9) 2026 NABORAJ SARKAR. All rights reserved.`nLicense: Source-Available (Non-Commercial Redistribution)`n`nCommunity Discussions: https://github.com/naborajs/CloudDrive/discussions/1`nDeveloper Contact: nishant.ns.business@gmail.com`n`nA lightweight virtual filesystem mounting Google Drive, TeraBox, Linux VPS (SSH/SFTP), Proton Drive, MEGA, and S3-compatible storage as native local drives with verified SSD staging, jitter-free transfer telemetry, adaptive bandwidth throttling, and SHA-256 verified updates."
 $helpAboutCard = $hAbout.Card; $helpAboutTitle = $hAbout.Title; $helpAboutText = $hAbout.Text
+$helpActionRow = [System.Windows.Controls.StackPanel]::new()
+$helpActionRow.Orientation = 'Horizontal'
+$helpActionRow.Margin = [System.Windows.Thickness]::new(0, 12, 0, 0)
+$helpStarBtn = [System.Windows.Controls.Button]::new()
+$helpStarBtn.Content = ([string][char]0x2605) + ' Star on GitHub'
+$helpStarBtn.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
+$helpStarBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+$helpStarBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$helpStarBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$helpStarBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$helpStarBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$helpStarBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$helpStarBtn.Add_Click({
+    try { Start-Process -FilePath 'https://github.com/naborajs/CloudDrive' } catch { }
+})
+$helpCheckUpdateBtn = [System.Windows.Controls.Button]::new()
+$helpCheckUpdateBtn.Content = 'Check for Updates'
+$helpCheckUpdateBtn.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
+$helpCheckUpdateBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$helpCheckUpdateBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$helpCheckUpdateBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$helpCheckUpdateBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$helpCheckUpdateBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$helpCheckUpdateBtn.Add_Click({
+    Show-DisksView
+    Start-BackgroundUpdateCheck -Force
+})
+$helpActionRow.Children.Add($helpStarBtn) | Out-Null
+$helpActionRow.Children.Add($helpCheckUpdateBtn) | Out-Null
+if ($helpAboutCard.Child -is [System.Windows.Controls.StackPanel]) {
+    $helpAboutCard.Child.Children.Add($helpActionRow) | Out-Null
+}
 $helpContent.Children.Add($helpAboutCard) | Out-Null
 
 $backFromHelpBtn.Add_Click({ Show-DisksView })
@@ -6497,8 +6941,32 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
     }
     if ($bwDesc) { $bwDesc.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
     if ($optTelemetryNote) { $optTelemetryNote.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($optUpdateStatusLabel) { $optUpdateStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($updateBanner) {
+        $updateBanner.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.CardBg)
+        $updateBanner.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.Accent)
+    }
+    if ($updateBannerTitle) { $updateBannerTitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($updateBannerSubtitle) { $updateBannerSubtitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($starBar) {
+        $starBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.CardBg)
+        $starBar.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.CardBorder)
+    }
+    if ($starBarLabel) { $starBarLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($starBarDismissBtn) { $starBarDismissBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    foreach ($ubtn in @($updateNotesBtn, $optCheckUpdatesBtn, $optStarGithubBtn, $helpStarBtn, $helpCheckUpdateBtn, $starBarActionBtn)) {
+        if ($ubtn) {
+            $ubtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.ButtonBorder)
+            if ($ubtn -eq $optStarGithubBtn) {
+                $ubtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary)
+            } else {
+                $ubtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
+                $ubtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.ButtonBg)
+            }
+        }
+    }
     if ($lblSens) { $lblSens.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
-    foreach ($chk in @($optStartupChk, $optTrayChk, $optStartMinChk, $optExplorerChk, $optAutoMountChk, $optTelemetryChk, $optNotifyMasterChk, $optNotifyStartChk, $optNotifyCompleteChk, $optNotifyGroupFolderChk, $optNotifyOnlyFullFolderChk, $optNotifyBackgroundSyncChk, $chkBwGaming, $chkUploadMinimized, $chkRespectTray, $chkKeepTransfers)) {
+    foreach ($chk in @($optStartupChk, $optTrayChk, $optStartMinChk, $optExplorerChk, $optAutoMountChk, $optTelemetryChk, $optAutoUpdateChk, $optNotifyMasterChk, $optNotifyStartChk, $optNotifyCompleteChk, $optNotifyGroupFolderChk, $optNotifyOnlyFullFolderChk, $optNotifyBackgroundSyncChk, $chkBwGaming, $chkUploadMinimized, $chkRespectTray, $chkKeepTransfers)) {
         if ($chk) {
             $chk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
         }
@@ -9776,6 +10244,7 @@ $window.Add_Closing({
         if ($script:Settings.MinimizeToTrayOnClose) {
             $eventArgs.Cancel = $true
             Stop-AnalyticsCollection
+            Stop-ActiveUpdateTimers
             if ($script:DaemonControlledMode -and $script:AppRunningLive) {
                 if (Test-HasActiveTransferBatchJobs) {
                     $script:PendingAutoExitAfterBatch = $true
@@ -10668,6 +11137,17 @@ function Start-ApplicationStartupSequence {
     if ($script:Settings.AutoMountDrives) {
         Start-StartupAutoMountTimer
     }
+
+    # Instant cached update banner restore + non-blocking background check
+    try {
+        $cachedUpd = Get-CachedUpdateStatus
+        if ($cachedUpd -and $cachedUpd.UpdateAvailable) {
+            Set-UpdateBannerState -Info $cachedUpd
+        }
+        if (Test-UpdateCheckEnabled -Settings $script:Settings) {
+            Start-BackgroundUpdateCheck
+        }
+    } catch { }
 }
 
 $window.Add_Loaded({

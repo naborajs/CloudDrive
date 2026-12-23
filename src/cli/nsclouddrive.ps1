@@ -72,6 +72,7 @@ if (-not (Get-Command 'Test-TeraBoxBackendSession' -ErrorAction SilentlyContinue
 . (Join-Path $script:SrcDir 'services\CloudDeduplicationService.ps1')
 . (Join-Path $script:SrcDir 'services\CloudTransferManager.ps1')
 . (Join-Path $script:SrcDir 'services\UsageTelemetryService.ps1')
+. (Join-Path $script:SrcDir 'services\UpdateCheckerService.ps1')
 
 function Get-SafeCount([object]$Collection) {
     if ($null -eq $Collection) { return 0 }
@@ -1174,6 +1175,12 @@ function Start-CliDaemon {
     # Optional privacy-first anonymous heartbeat (opt-out via AnonymousTelemetry=false,
     # NSCD_NO_TELEMETRY=1, or DO_NOT_TRACK=1; at most once per 24h; zero PII).
     try { $null = Invoke-UsageTelemetryPing } catch { }
+    try {
+        $upd = Invoke-ReleaseUpdateCheck
+        if ($upd -and $upd.UpdateAvailable -and $upd.LatestVersion) {
+            Write-Host "Update available: v$($upd.LatestVersion) (current: v$($upd.CurrentVersion)). Run 'nsclouddrive update' for download details." -ForegroundColor Yellow
+        }
+    } catch { }
 
     Write-Host "`nDaemon active. Listening for transfer queue work (Press Ctrl+C to stop)..." -ForegroundColor Green
     $cycle = 0
@@ -1187,8 +1194,9 @@ function Start-CliDaemon {
                     $null = Invoke-LogMaintenance
                 }
                 if ($cycle % 17280 -eq 0) {
-                    # Check once every 24h (17280 * 5s) whether anonymous ping is due
+                    # Check once every 24h (17280 * 5s) whether anonymous ping or update check is due
                     $null = Invoke-UsageTelemetryPing
+                    $null = Invoke-ReleaseUpdateCheck
                 }
             } catch { }
             [System.Threading.Thread]::Sleep(5000)
@@ -1254,6 +1262,27 @@ function Invoke-CliUi {
             }
         }
     }
+}
+
+function Invoke-CliUpdate {
+    [CmdletBinding()]
+    param()
+
+    Write-Host "Checking GitHub Releases for NS Cloud Drive updates..." -ForegroundColor Cyan
+    $res = Invoke-ReleaseUpdateCheck -Force
+    if (-not $res.Checked) {
+        Write-Host "Unable to check for updates right now ($($res.Reason))." -ForegroundColor Yellow
+        return
+    }
+    if (-not $res.UpdateAvailable) {
+        Write-Host "NS Cloud Drive is up to date (v$($res.CurrentVersion))." -ForegroundColor Green
+        return
+    }
+    Write-Host "Update available: v$($res.LatestVersion) (current: v$($res.CurrentVersion))" -ForegroundColor Yellow
+    Write-Host "Release page: $($res.ReleaseUrl)" -ForegroundColor White
+    if ($res.AssetUrl) { Write-Host "Download:     $($res.AssetUrl)" -ForegroundColor White }
+    if ($res.Sha256Url) { Write-Host "SHA-256:      $($res.Sha256Url)" -ForegroundColor White }
+    Write-Host "Tip: If NS Cloud Drive is useful, a star on GitHub helps a lot: https://github.com/naborajs/CloudDrive" -ForegroundColor DarkGray
 }
 
 function Invoke-CliApp {
@@ -1323,6 +1352,7 @@ switch ($Command.ToLowerInvariant()) {
         $rec = Invoke-StartupTransferQueueRecovery
         Write-Host "Startup recovery finished: $($rec.RecoveredCount) recovered, $($rec.ConfirmedCount) confirmed, $($rec.ResetCount) reset." -ForegroundColor Green
     }
+    'update'       { Invoke-CliUpdate }
     'daemon'       { Start-CliDaemon }
     default        { Show-CliHelp }
 }
