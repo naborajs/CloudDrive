@@ -7,6 +7,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { StatusBar } from 'expo-status-bar';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { AppStateProvider, useAppState } from '../src/components/AppStateContext';
+import { TransferQueueProvider } from '../src/components/TransferQueueContext';
 
 function RootNavigator() {
   const { theme } = useAppTheme();
@@ -46,7 +47,9 @@ export default function RootLayout() {
         <KeyboardProvider>
           <ThemeProvider>
             <AppStateProvider>
-              <RootNavigator />
+              <TransferQueueProvider>
+                <RootNavigator />
+              </TransferQueueProvider>
             </AppStateProvider>
           </ThemeProvider>
         </KeyboardProvider>

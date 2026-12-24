@@ -23,6 +23,8 @@ import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../../src/components/GlidingCaretInput';
 import { MediaPreviewModal, PreviewTarget } from '../../src/components/MediaPreviewModal';
+import { TransferQueueBar } from '../../src/components/TransferQueueBar';
+import { useTransferQueue } from '../../src/components/TransferQueueContext';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   ConnectedCloudAccount,
@@ -33,12 +35,16 @@ import {
 import { CompanionApiClient, CompanionFileEntry } from '../../src/lib/companionClient';
 import { getDeviceToken, getStandaloneCredential, saveStandaloneCredential } from '../../src/lib/secureTokens';
 import { getFileTypeBadge, getProviderBadge } from '../../src/lib/sourceBadges';
+import { getProviderIconSource } from '../../src/lib/providerIcons';
+import { StandaloneCloudModal } from '../../src/components/StandaloneCloudModal';
+import { useRouter } from 'expo-router';
 import {
   CachedFileEntry,
   clearAllCachedFiles,
   deleteCachedFile,
   DOWNLOAD_CACHE_SUBDIR,
   enforceCacheBudget,
+  guessMimeType,
   listCachedFiles,
   openLocalFileNative,
 } from '../../src/lib/cacheManager';
@@ -135,6 +141,7 @@ export default function FilesScreen() {
   const {
     remoteDrives,
     standaloneAccounts,
+    addStandaloneAccount,
     vaultVerifier,
     setVaultVerifier,
     vaultItems,
@@ -145,6 +152,10 @@ export default function FilesScreen() {
     fileClipboard,
     setFileClipboard,
   } = useAppState();
+  const router = useRouter();
+  const { enqueuePcDownload, enqueueStandaloneDownload, enqueuePcUpload } = useTransferQueue();
+  const [downloadInsteadRef, setDownloadInsteadRef] = useState<(() => void) | null>(null);
+  const [addCloudOpen, setAddCloudOpen] = useState(false);
   const params = useLocalSearchParams<{ driveId?: string; deviceId?: string; standaloneId?: string }>();
   const insets = useSafeAreaInsets();
   const c = theme.colors;
@@ -453,13 +464,15 @@ export default function FilesScreen() {
       return {
         label: cur ? cur.label : 'Internal / SD Card',
         badge: getProviderBadge('phone', isDark),
-        status: 'SAF Browser',
+        providerKey: 'phone',
+        status: 'SAF Folder Browser',
       };
     }
     if (activeStandalone) {
       return {
         label: activeStandalone.displayName,
         badge: getProviderBadge(activeStandalone.providerId, isDark),
+        providerKey: activeStandalone.providerId,
         status: 'Direct Cloud',
       };
     }
@@ -467,12 +480,14 @@ export default function FilesScreen() {
       return {
         label: activeDrive.name,
         badge: getProviderBadge(activeDrive.provider, isDark),
+        providerKey: activeDrive.provider,
         status: activeDrive.online ? `${activeDrive.deviceName} · Live` : `${activeDrive.deviceName} · Offline`,
       };
     }
     return {
       label: 'This Phone',
       badge: getProviderBadge('phone', isDark),
+      providerKey: 'phone',
       status: openVirtualFolderKey ? openVirtualFolderKey.replace('::', ' / ') : 'Folder View',
     };
   }, [activeDrive, activeStandalone, isDark, isSafMode, openVirtualFolderKey, safStack]);
@@ -636,61 +651,50 @@ export default function FilesScreen() {
   );
 
   const handleDownloadRemoteFile = async (drive: RemoteDriveItem, entry: CompanionFileEntry): Promise<boolean> => {
-    if (busyAction) return false;
-    const cacheRoot = FileSystem.cacheDirectory;
-    if (!cacheRoot) {
-      flashToast('App cache directory unavailable.');
-      return false;
-    }
     playSfx('tap');
-    setBusyAction(`Downloading ${entry.name}...`);
-    const dirUri = `${cacheRoot}${DOWNLOAD_CACHE_SUBDIR}/`;
-    const destUri = `${dirUri}${safeCacheName(entry.name)}`;
+    const fullPath = joinRelPath(currentPath, entry.name);
+    await enqueuePcDownload({
+      fileName: entry.name,
+      sizeBytes: entry.sizeBytes,
+      deviceId: drive.deviceId,
+      deviceName: drive.deviceName,
+      endpoint: drive.endpoint,
+      driveId: drive.id,
+      remotePath: fullPath,
+    });
+    flashToast(`Queued download: ${entry.name} (runs in background with Pause/Cancel)`);
+    return true;
+  };
+
+  const handleStreamRemoteMedia = async (drive: RemoteDriveItem, entry: CompanionFileEntry) => {
     try {
       const token = await getDeviceToken(drive.deviceId);
-      if (!token) throw new Error(`Missing secure token for ${drive.deviceName}.`);
-      await FileSystem.makeDirectoryAsync(dirUri, { intermediates: true });
+      if (!token) {
+        flashToast(`Missing secure token for ${drive.deviceName}.`);
+        return;
+      }
       const client = new CompanionApiClient({ endpoint: drive.endpoint, bearerToken: token });
       const fullPath = joinRelPath(currentPath, entry.name);
-      const dl = await FileSystem.createDownloadResumable(
-        client.downloadUrl(drive.id, fullPath),
-        destUri,
-        { headers: client.getAuthHeaders() },
-        (prog) => {
-          if (prog.totalBytesExpectedToWrite > 0) {
-            const pct = Math.min(100, Math.round((prog.totalBytesWritten / prog.totalBytesExpectedToWrite) * 100));
-            setBusyAction(`Downloading ${entry.name} (${pct}%)...`);
-          }
-        }
-      ).downloadAsync();
-      if (!dl || dl.status < 200 || dl.status >= 300) {
-        await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
-        throw new Error(`Download failed (HTTP ${dl?.status ?? 0}).`);
-      }
-      const dlInfo = await FileSystem.getInfoAsync(destUri);
-      const savedSize = dlInfo.exists && typeof dlInfo.size === 'number' ? dlInfo.size : entry.sizeBytes;
-      recordBandwidth(0, savedSize);
-      const pruned = await enforceCacheBudget(maxCacheBytes);
-      refreshCacheStats().catch(() => {});
-      playSfx('success');
-      flashToast(
-        pruned.evictedCount > 0 ? `Cached ${entry.name} (cleaned ${pruned.evictedCount} old)` : `Cached ${entry.name}`
-      );
-      setPreviewTarget({ name: entry.name, uri: destUri, sizeLabel: formatBytes(savedSize), canDelete: true });
-      return true;
+      const streamUrl = client.downloadUrl(drive.id, fullPath);
+      setDownloadInsteadRef(() => () => {
+        setPreviewTarget(null);
+        handleDownloadRemoteFile(drive, entry).catch(() => {});
+      });
+      setPreviewTarget({
+        name: entry.name,
+        uri: streamUrl,
+        headers: client.getAuthHeaders(),
+        subtitle: `Streaming from ${drive.name}`,
+        sizeLabel: formatBytes(entry.sizeBytes),
+      });
     } catch (err) {
-      await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
-      playSfx('error');
-      flashToast(err instanceof Error ? err.message : 'Download failed.', 4500);
-      return false;
-    } finally {
-      setBusyAction(null);
+      flashToast(err instanceof Error ? err.message : 'Could not start stream.');
     }
   };
 
   const handleDownloadStandaloneFile = async (acc: ConnectedCloudAccount, entry: StandaloneFileEntry): Promise<boolean> => {
-    if (busyAction || !entry.downloadUrl) {
-      if (!entry.downloadUrl) flashToast('No direct download URL available.');
+    if (!entry.downloadUrl) {
+      flashToast('No direct download URL available.');
       return false;
     }
     if (!isAllowedDownloadHttpsUrl(entry.downloadUrl)) {
@@ -698,51 +702,16 @@ export default function FilesScreen() {
       flashToast('Refused insecure non-HTTPS download URL.');
       return false;
     }
-    const cacheRoot = FileSystem.cacheDirectory;
-    if (!cacheRoot) {
-      flashToast('App cache directory unavailable.');
-      return false;
-    }
     playSfx('tap');
-    setBusyAction(`Downloading ${entry.name}...`);
-    const dirUri = `${cacheRoot}${DOWNLOAD_CACHE_SUBDIR}/`;
-    const destUri = `${dirUri}${safeCacheName(entry.name)}`;
-    try {
-      const raw = await getStandaloneCredential(acc.id);
-      if (!raw) throw new Error(`Credentials missing for ${acc.displayName}.`);
-      let headers: Record<string, string> = {};
-      if (acc.providerId === 'gdrive') {
-        const secret = await resolveFreshGoogleSecret(acc.id, raw);
-        headers = { Authorization: `Bearer ${secret.accessToken}` };
-      } else if (acc.providerId === 'terabox') {
-        const secret = JSON.parse(raw) as StandaloneTeraBoxSecret;
-        headers = getTeraBoxRequestHeaders(secret.cookie, secret.baseUrl);
-      }
-      await FileSystem.makeDirectoryAsync(dirUri, { intermediates: true });
-      const dl = await FileSystem.createDownloadResumable(entry.downloadUrl, destUri, { headers }).downloadAsync();
-      if (!dl || dl.status < 200 || dl.status >= 300) {
-        await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
-        throw new Error(`Download failed (HTTP ${dl?.status ?? 0}).`);
-      }
-      const dlInfo = await FileSystem.getInfoAsync(destUri);
-      const savedSize = dlInfo.exists && typeof dlInfo.size === 'number' ? dlInfo.size : entry.sizeBytes;
-      recordBandwidth(0, savedSize);
-      const pruned = await enforceCacheBudget(maxCacheBytes);
-      refreshCacheStats().catch(() => {});
-      playSfx('success');
-      flashToast(
-        pruned.evictedCount > 0 ? `Cached ${entry.name} (cleaned ${pruned.evictedCount} old)` : `Cached ${entry.name}`
-      );
-      setPreviewTarget({ name: entry.name, uri: destUri, sizeLabel: formatBytes(savedSize), canDelete: true });
-      return true;
-    } catch (err) {
-      await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
-      playSfx('error');
-      flashToast(err instanceof Error ? err.message : 'Download failed.', 4500);
-      return false;
-    } finally {
-      setBusyAction(null);
-    }
+    await enqueueStandaloneDownload({
+      fileName: entry.name,
+      sizeBytes: entry.sizeBytes,
+      accountId: acc.id,
+      providerId: acc.providerId,
+      downloadUrl: entry.downloadUrl,
+    });
+    flashToast(`Queued download: ${entry.name} (runs in background with Pause/Cancel)`);
+    return true;
   };
 
   const putInClipboard = (item: DisplayFileItem, op: 'copy' | 'move') => {
@@ -1000,31 +969,40 @@ export default function FilesScreen() {
       setCurrentPath((prev) => joinRelPath(prev, item.name));
       return;
     }
+    const remoteMime = guessMimeType(item.name);
+    if (remoteMime.startsWith('video/') || remoteMime.startsWith('audio/')) {
+      playSfx('tap');
+      handleStreamRemoteMedia(activeDrive, item.rawRemote).catch(() => {});
+      return;
+    }
     handleDownloadRemoteFile(activeDrive, item.rawRemote).catch(() => {});
   };
 
   const handleUpload = async () => {
-    if (busyAction) return;
     playSfx('tap');
     if (!activeDrive) {
       flashToast('Select a PC or cloud-mounted drive from the dropdown to upload files.');
       return;
     }
     try {
-      const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+      const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: false });
       if (res.canceled || !res.assets?.length) return;
       const asset = res.assets[0];
-      setBusyAction(`Preparing ${asset.name}...`);
-      const sent = await uploadLocalUriToDrive(activeDrive, asset.uri, asset.name, currentPath);
-      playSfx('success');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      flashToast(`Uploaded ${asset.name} (${formatBytes(sent)}).`);
-      await loadRemoteFiles(activeDrive, currentPath);
+      const remoteRel = joinRelPath(currentPath, asset.name);
+      await enqueuePcUpload({
+        fileName: asset.name,
+        sizeBytes: typeof asset.size === 'number' ? asset.size : 0,
+        localUri: asset.uri,
+        deviceId: activeDrive.deviceId,
+        deviceName: activeDrive.deviceName,
+        endpoint: activeDrive.endpoint,
+        driveId: activeDrive.id,
+        remotePath: remoteRel,
+      });
+      flashToast(`Uploading ${asset.name} in background (Pause / Cancel available).`);
     } catch (err) {
       playSfx('error');
-      flashToast(err instanceof Error ? err.message : 'Upload failed.', 4500);
-    } finally {
-      setBusyAction(null);
+      flashToast(err instanceof Error ? err.message : 'Could not queue upload.', 4500);
     }
   };
 
@@ -1145,20 +1123,33 @@ export default function FilesScreen() {
             </View>
           </View>
 
-          {/* Clean Source Dropdown Selector */}
+          {/* High-Contrast Source Dropdown Selector with real provider icon */}
           <Pressable
             onPress={() => {
               playSfx('tap');
               setSourceMenuOpen(true);
             }}
-            style={[styles.dropdownTrigger, { backgroundColor: c.input, borderColor: c.border }]}
+            style={[
+              styles.dropdownTrigger,
+              {
+                backgroundColor: isDark ? '#1F2937' : '#F3F4F6',
+                borderColor: isDark ? '#374151' : '#D1D5DB',
+                borderWidth: 1.5,
+              },
+            ]}
           >
-            <View style={[styles.dot, { backgroundColor: activeSourceInfo.badge.color }]} />
+            <View style={[styles.triggerIconWrap, { backgroundColor: activeSourceInfo.badge.bg, borderColor: activeSourceInfo.badge.border }]}>
+              <Image
+                source={getProviderIconSource(activeSourceInfo.providerKey)}
+                style={styles.triggerIcon}
+                contentFit="contain"
+              />
+            </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 13.5, fontWeight: '700' }}>
+              <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 14, fontWeight: '700' }}>
                 {activeSourceInfo.label}
               </Text>
-              <Text numberOfLines={1} style={{ color: c.mutedForeground, fontSize: 11 }}>
+              <Text numberOfLines={1} style={{ color: c.mutedForeground, fontSize: 11.5 }}>
                 {activeSourceInfo.status}
               </Text>
             </View>
@@ -1167,7 +1158,7 @@ export default function FilesScreen() {
                 {activeSourceInfo.badge.label}
               </Text>
             </View>
-            <Text style={{ color: c.mutedForeground, fontSize: 15, fontWeight: '700' }}>▾</Text>
+            <Text style={{ color: c.foreground, fontSize: 16, fontWeight: '800' }}>▾</Text>
           </Pressable>
 
           <GlidingCaretInput
@@ -1337,6 +1328,20 @@ export default function FilesScreen() {
         }}
         ListHeaderComponent={
           <View>
+            <TransferQueueBar
+              onOpenCompleted={(job) => {
+                if (job.destUri) {
+                  setDownloadInsteadRef(null);
+                  setPreviewTarget({
+                    name: job.fileName,
+                    uri: job.destUri,
+                    sizeLabel: formatBytes(job.totalBytes),
+                    subtitle: 'Saved in device cache',
+                    canDelete: true,
+                  });
+                }
+              }}
+            />
             {isPhoneMode && phoneFilter === 'folders' && !openVirtualFolderKey ? (
               <Pressable
                 onPress={() => pickSafRoot().catch(() => {})}
@@ -1514,87 +1519,165 @@ export default function FilesScreen() {
         </View>
       ) : null}
 
-      {/* Source Dropdown Picker Modal */}
+      {/* High-Contrast Source Dropdown Picker Modal */}
       <Modal visible={sourceMenuOpen} transparent animationType="fade" onRequestClose={() => setSourceMenuOpen(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setSourceMenuOpen(false)}>
+        <Pressable style={[styles.modalBackdrop, { backgroundColor: 'rgba(0,0,0,0.78)' }]} onPress={() => setSourceMenuOpen(false)}>
           <Pressable onPress={() => {}}>
-          <LiquidGlassSurface theme={theme} borderRadius={26} contentStyle={styles.modalSheet}>
-            <Text style={[styles.modalTitle, { color: c.foreground }]}>Select File Source</Text>
-            <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ gap: 6 }}>
-              {([
-                { key: PHONE_SOURCE_ID, label: 'This Phone (Folder View)', sub: 'Internal Storage & SD Card media grouped by folder', provider: 'phone' },
-                { key: SAF_SOURCE_ID, label: 'Browse Internal / SD Card', sub: 'Pick any Android folder (Downloads, ZIP, APK, Docs)', provider: 'phone' },
-              ]).map((s) => {
-                const b = getProviderBadge(s.provider, isDark);
-                const active = selectedSourceKey === s.key;
-                return (
-                  <Pressable
-                    key={s.key}
-                    onPress={() => selectSource(s.key)}
-                    style={[styles.sourceOption, { backgroundColor: active ? c.secondary : 'transparent', borderColor: active ? b.color : c.border }]}
-                  >
-                    <View style={[styles.dot, { backgroundColor: b.color }]} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '600' }}>{s.label}</Text>
-                      <Text style={{ color: c.mutedForeground, fontSize: 11 }}>{s.sub}</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
+            <View
+              style={[
+                styles.solidSheet,
+                {
+                  backgroundColor: isDark ? '#111827' : '#FFFFFF',
+                  borderColor: isDark ? '#374151' : '#D1D5DB',
+                },
+              ]}
+            >
+              <Text style={[styles.modalTitle, { color: c.foreground }]}>Select File Source</Text>
+              <ScrollView style={{ maxHeight: 410 }} contentContainerStyle={{ gap: 7 }}>
+                <Text style={[styles.menuGroupLabel, { color: c.mutedForeground }]}>This Device</Text>
+                {([
+                  { key: PHONE_SOURCE_ID, label: 'This Phone (Folder View)', sub: 'Internal Storage & SD Card media by folder', provider: 'phone' },
+                  { key: SAF_SOURCE_ID, label: 'Browse Internal / SD Card', sub: 'Pick any folder (Downloads, ZIP, APK, Docs)', provider: 'local-pc' },
+                ]).map((s) => {
+                  const b = getProviderBadge(s.provider, isDark);
+                  const active = selectedSourceKey === s.key;
+                  return (
+                    <Pressable
+                      key={s.key}
+                      onPress={() => selectSource(s.key)}
+                      style={[
+                        styles.sourceOption,
+                        {
+                          backgroundColor: active ? (isDark ? '#1E293B' : '#EFF6FF') : (isDark ? '#1F2937' : '#F9FAFB'),
+                          borderColor: active ? b.color : (isDark ? '#374151' : '#E5E7EB'),
+                        },
+                      ]}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: b.bg, borderColor: b.border }]}>
+                        <Image source={getProviderIconSource(s.provider)} style={styles.menuIcon} contentFit="contain" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '700' }}>{s.label}</Text>
+                        <Text style={{ color: c.mutedForeground, fontSize: 11.5 }}>{s.sub}</Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
 
-              {standaloneAccounts.length > 0 ? (
-                <Text style={[styles.menuGroupLabel, { color: c.mutedForeground }]}>Direct Cloud Accounts</Text>
-              ) : null}
-              {standaloneAccounts.map((acc) => {
-                const key = `sa:${acc.id}`;
-                const b = getProviderBadge(acc.providerId, isDark);
-                const active = selectedSourceKey === key;
-                return (
-                  <Pressable
-                    key={key}
-                    onPress={() => selectSource(key)}
-                    style={[styles.sourceOption, { backgroundColor: active ? c.secondary : 'transparent', borderColor: active ? b.color : c.border }]}
-                  >
-                    <View style={[styles.dot, { backgroundColor: b.color }]} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '600' }}>{acc.displayName}</Text>
-                      <Text style={{ color: c.mutedForeground, fontSize: 11 }}>{b.label} · Direct</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-
-              {remoteDrives.length > 0 ? (
                 <Text style={[styles.menuGroupLabel, { color: c.mutedForeground }]}>PC &amp; Cloud-Mounted Drives</Text>
-              ) : null}
-              {remoteDrives.map((d) => {
-                const key = driveSourceKey(d);
-                const b = getProviderBadge(d.provider, isDark);
-                const active = selectedSourceKey === key;
-                return (
+                {remoteDrives.length === 0 ? (
                   <Pressable
-                    key={key}
-                    onPress={() => selectSource(key)}
-                    style={[styles.sourceOption, { backgroundColor: active ? c.secondary : 'transparent', borderColor: active ? b.color : c.border }]}
+                    onPress={() => {
+                      setSourceMenuOpen(false);
+                      playSfx('tap');
+                      router.push('/pair');
+                    }}
+                    style={[styles.sourceOption, { backgroundColor: isDark ? '#1F2937' : '#F9FAFB', borderColor: '#FF3D00' }]}
                   >
-                    <View style={[styles.dot, { backgroundColor: d.online ? b.color : c.mutedForeground }]} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '600' }}>{d.name}</Text>
-                      <Text style={{ color: d.online ? c.mutedForeground : c.warning, fontSize: 11 }}>
-                        {b.label} · {d.deviceName} · {d.online ? 'Live' : 'Offline'}
-                      </Text>
+                    <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(255,61,0,0.16)', borderColor: '#FF3D00' }]}>
+                      <Image source={getProviderIconSource('local-pc')} style={styles.menuIcon} contentFit="contain" />
                     </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '700' }}>Pair PC to view G:, I:, V:</Text>
+                      <Text style={{ color: c.mutedForeground, fontSize: 11.5 }}>Access Google Drive, TeraBox, VPS &amp; PC folders</Text>
+                    </View>
+                    <Text style={{ color: '#FF3D00', fontSize: 12, fontWeight: '800' }}>Pair ›</Text>
                   </Pressable>
-                );
-              })}
-            </ScrollView>
-            <Pressable onPress={() => setSourceMenuOpen(false)} style={[styles.modalBtn, { backgroundColor: c.secondary, borderRadius: 12 }]}>
-              <Text style={{ color: c.foreground, fontWeight: '600' }}>Close</Text>
-            </Pressable>
-          </LiquidGlassSurface>
+                ) : (
+                  remoteDrives.map((d) => {
+                    const key = driveSourceKey(d);
+                    const b = getProviderBadge(d.provider, isDark);
+                    const active = selectedSourceKey === key;
+                    return (
+                      <Pressable
+                        key={key}
+                        onPress={() => selectSource(key)}
+                        style={[
+                          styles.sourceOption,
+                          {
+                            backgroundColor: active ? (isDark ? '#1E293B' : '#EFF6FF') : (isDark ? '#1F2937' : '#F9FAFB'),
+                            borderColor: active ? b.color : (isDark ? '#374151' : '#E5E7EB'),
+                          },
+                        ]}
+                      >
+                        <View style={[styles.menuIconWrap, { backgroundColor: b.bg, borderColor: b.border }]}>
+                          <Image source={getProviderIconSource(d.provider)} style={styles.menuIcon} contentFit="contain" />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '700' }}>{d.name}</Text>
+                          <Text style={{ color: d.online ? '#10B981' : '#F59E0B', fontSize: 11.5, fontWeight: '600' }}>
+                            {b.label} · {d.deviceName} · {d.online ? 'Live' : 'Offline'}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })
+                )}
+
+                <Text style={[styles.menuGroupLabel, { color: c.mutedForeground }]}>Direct Cloud Accounts (No PC Needed)</Text>
+                {standaloneAccounts.map((acc) => {
+                  const key = `sa:${acc.id}`;
+                  const b = getProviderBadge(acc.providerId, isDark);
+                  const active = selectedSourceKey === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => selectSource(key)}
+                      style={[
+                        styles.sourceOption,
+                        {
+                          backgroundColor: active ? (isDark ? '#1E293B' : '#EFF6FF') : (isDark ? '#1F2937' : '#F9FAFB'),
+                          borderColor: active ? b.color : (isDark ? '#374151' : '#E5E7EB'),
+                        },
+                      ]}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: b.bg, borderColor: b.border }]}>
+                        <Image source={getProviderIconSource(acc.providerId)} style={styles.menuIcon} contentFit="contain" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '700' }}>{acc.displayName}</Text>
+                        <Text style={{ color: c.mutedForeground, fontSize: 11.5 }}>{b.label} · Direct</Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  onPress={() => {
+                    setSourceMenuOpen(false);
+                    playSfx('tap');
+                    setAddCloudOpen(true);
+                  }}
+                  style={[styles.sourceOption, { backgroundColor: isDark ? '#1F2937' : '#F9FAFB', borderColor: '#10B981' }]}
+                >
+                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(16,185,129,0.16)', borderColor: '#10B981' }]}>
+                    <Image source={getProviderIconSource('gdrive')} style={styles.menuIcon} contentFit="contain" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '700' }}>+ Connect Google Drive / TeraBox</Text>
+                    <Text style={{ color: c.mutedForeground, fontSize: 11.5 }}>Direct login stored in Android Keystore</Text>
+                  </View>
+                </Pressable>
+              </ScrollView>
+              <Pressable
+                onPress={() => setSourceMenuOpen(false)}
+                style={[styles.sheetCloseBtn, { backgroundColor: isDark ? '#374151' : '#E5E7EB', marginTop: 4 }]}
+              >
+                <Text style={{ color: c.foreground, fontWeight: '700' }}>Close</Text>
+              </Pressable>
+            </View>
           </Pressable>
         </Pressable>
       </Modal>
+
+      <StandaloneCloudModal
+        visible={addCloudOpen}
+        onClose={() => setAddCloudOpen(false)}
+        onConnected={(acc) => {
+          addStandaloneAccount(acc);
+          setSelectedSourceKey(`sa:${acc.id}`);
+          flashToast(`Connected ${acc.displayName}!`);
+        }}
+      />
 
       {/* Long-Press / ⋮ File Action Sheet (Open, Copy, Cut/Move, Delete) */}
       <Modal visible={Boolean(actionItem)} transparent animationType="fade" onRequestClose={() => setActionItem(null)}>
@@ -1643,7 +1726,7 @@ export default function FilesScreen() {
                 <Text style={{ color: c.destructive, fontWeight: '700', fontSize: 14 }}>Delete from Cache</Text>
               </Pressable>
             ) : null}
-            <Pressable onPress={() => setActionItem(null)} style={[styles.modalBtn, { backgroundColor: c.secondary, borderRadius: 12 }]}>
+            <Pressable onPress={() => setActionItem(null)} style={[styles.sheetCloseBtn, { backgroundColor: c.secondary }]}>
               <Text style={{ color: c.foreground, fontWeight: '600' }}>Cancel</Text>
             </Pressable>
           </LiquidGlassSurface>
@@ -1654,7 +1737,11 @@ export default function FilesScreen() {
       {/* Universal Media Preview & Audio/Video/File Player Modal */}
       <MediaPreviewModal
         target={previewTarget}
-        onClose={() => setPreviewTarget(null)}
+        onClose={() => {
+          setPreviewTarget(null);
+          setDownloadInsteadRef(null);
+        }}
+        onDownloadInstead={downloadInsteadRef ?? undefined}
         onStatus={(m) => flashToast(m)}
         onDelete={
           previewTarget?.canDelete
@@ -1773,9 +1860,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderRadius: 13,
+    borderRadius: 14,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 10,
+  },
+  triggerIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  triggerIcon: { width: 22, height: 22 },
+  menuIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuIcon: { width: 22, height: 22 },
+  solidSheet: {
+    borderWidth: 1.5,
+    borderRadius: 24,
+    padding: 18,
+    gap: 10,
   },
   dot: { width: 9, height: 9, borderRadius: 4.5 },
   providerChip: { borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
@@ -1825,4 +1936,5 @@ const styles = StyleSheet.create({
   vaultItemRow: { borderWidth: 1, borderRadius: 10, padding: 10, flexDirection: 'row', alignItems: 'center' },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
   modalBtn: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center' },
+  sheetCloseBtn: { minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
 });

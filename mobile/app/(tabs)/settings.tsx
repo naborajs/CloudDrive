@@ -15,9 +15,13 @@ import {
 } from '../../src/lib/apkInstaller';
 import { requestNotificationPermission } from '../../src/lib/notifications';
 import { CACHE_BUDGET_OPTIONS } from '../../src/lib/cacheManager';
+import {
+  isIgnoringBatteryOptimizations,
+  requestBatteryOptimizationExemption,
+} from '../../src/lib/backgroundTransfer';
 import { playSfx } from '../../src/lib/sfx';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.5';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.6';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
@@ -63,6 +67,13 @@ export default function SettingsScreen() {
   const [updateMsg, setUpdateMsg] = useState(`v${APP_VERSION}`);
   const [pendingUpdate, setPendingUpdate] = useState<UpdateCheckResult | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [batteryExempt, setBatteryExempt] = useState(false);
+
+  useEffect(() => {
+    isIgnoringBatteryOptimizations()
+      .then((ok) => setBatteryExempt(ok))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setNameDraft(userName);
@@ -313,6 +324,35 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+          <View style={[styles.row, styles.sep, { borderTopColor: c.border }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.rowTitle, { color: c.foreground }]}>Background Uploads &amp; Downloads</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground }]}>
+                {batteryExempt
+                  ? 'Unrestricted — large transfers keep running when minimized'
+                  : 'Allow unrestricted background mode for 100 GB transfers'}
+              </Text>
+            </View>
+            <Pressable
+              onPress={async () => {
+                playSfx('tap');
+                await requestBatteryOptimizationExemption();
+                const ok = await isIgnoringBatteryOptimizations();
+                setBatteryExempt(ok);
+              }}
+              style={[
+                styles.smBtn,
+                {
+                  backgroundColor: batteryExempt ? 'rgba(16,185,129,0.14)' : c.primary,
+                  borderColor: batteryExempt ? '#10B981' : 'transparent',
+                },
+              ]}
+            >
+              <Text style={{ color: batteryExempt ? '#10B981' : c.primaryForeground, fontSize: 11.5, fontWeight: '700' }}>
+                {batteryExempt ? 'Active' : 'Allow'}
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         {/* Connected Devices (Revoke from mobile) */}
@@ -348,11 +388,15 @@ export default function SettingsScreen() {
           <View style={styles.statsRow}>
             <View style={styles.statCell}>
               <Text style={[styles.statVal, { color: c.foreground }]}>{publicStats.active30d ?? '—'}</Text>
-              <Text style={[styles.sub, { color: c.mutedForeground }]}>Active Users</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground }]}>Active 30d</Text>
             </View>
             <View style={styles.statCell}>
-              <Text style={[styles.statVal, { color: c.foreground }]}>{publicStats.totalInstalls ?? '—'}</Text>
-              <Text style={[styles.sub, { color: c.mutedForeground }]}>Installs</Text>
+              <Text style={[styles.statVal, { color: c.foreground }]}>{publicStats.desktopInstalls ?? '—'}</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground }]}>Desktop</Text>
+            </View>
+            <View style={styles.statCell}>
+              <Text style={[styles.statVal, { color: c.foreground }]}>{publicStats.mobileInstalls ?? '—'}</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground }]}>Mobile</Text>
             </View>
             <View style={styles.statCell}>
               <Text style={[styles.statVal, { color: c.foreground }]}>{publicStats.githubDownloads ?? '—'}</Text>

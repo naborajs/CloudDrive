@@ -1,6 +1,6 @@
 {
   "name": "mobile",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "main": "expo-router/entry",
   "dependencies": {
     "@noble/ciphers": "^2.5.0",
