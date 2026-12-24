@@ -89,12 +89,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Executab
 
 ## Licensing & Intellectual Property
 
-NS Cloud Drive is released under the **NS Cloud Drive Source-Available, Non-Commercial Redistribution License** (see [LICENSE](LICENSE)).
+NS Cloud Drive is released under the **GNU General Public License v3.0 (GPL-3.0)** (see [LICENSE](LICENSE)). Official names and logos are governed by [TRADEMARK.md](TRADEMARK.md).
 
 By submitting pull requests or contributing to this repository:
-1. You agree that all contributions will be licensed under the project's Source-Available License.
-2. You confirm that all code you submit is your own original work or is provided under compatible terms with appropriate third-party notices.
-3. You acknowledge that NS Cloud Drive is a source-available project with non-commercial restrictions, not an OSI-approved open-source license.
+1. You agree that all contributions will be licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
+2. You confirm that all code you submit is your own original work or is provided under GPL-3.0-compatible terms with appropriate third-party notices.
+3. You understand that GPL-3.0 is an OSI-approved copyleft open-source license; distributed derivative works must also be released under GPL-3.0.
 
 ---
 
