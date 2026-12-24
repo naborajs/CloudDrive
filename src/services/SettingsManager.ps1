@@ -139,6 +139,12 @@ function Get-DefaultSettings {
         AutoCheckUpdates = $true
         DismissedStarPrompt = $false
 
+        # Mobile Companion & QR Pairing (off by default, LAN-only unless tunnel configured)
+        CompanionEnabled = $false
+        CompanionPort = 0
+        CompanionAllowedFolders = @()
+        CompanionTunnelUrl = ''
+
         # UI Presentation Order
         CardDisplayOrder = @()
     }
@@ -245,6 +251,12 @@ function Get-NSCloudDriveSettings {
             # Updates & Community
             AutoCheckUpdates = if ($json.PSObject.Properties['AutoCheckUpdates'] -and $null -ne $json.AutoCheckUpdates) { [bool]$json.AutoCheckUpdates } else { $defaults.AutoCheckUpdates }
             DismissedStarPrompt = if ($json.PSObject.Properties['DismissedStarPrompt'] -and $null -ne $json.DismissedStarPrompt) { [bool]$json.DismissedStarPrompt } else { $defaults.DismissedStarPrompt }
+
+            # Mobile Companion & QR Pairing
+            CompanionEnabled = if ($json.PSObject.Properties['CompanionEnabled'] -and $null -ne $json.CompanionEnabled) { [bool]$json.CompanionEnabled } else { $defaults.CompanionEnabled }
+            CompanionPort = if ($json.PSObject.Properties['CompanionPort'] -and $null -ne $json.CompanionPort -and [int]$json.CompanionPort -ge 0 -and [int]$json.CompanionPort -le 65535) { [int]$json.CompanionPort } else { $defaults.CompanionPort }
+            CompanionAllowedFolders = if ($json.PSObject.Properties['CompanionAllowedFolders'] -and $json.CompanionAllowedFolders) { @($json.CompanionAllowedFolders | ForEach-Object { [string]$_ }) } else { @() }
+            CompanionTunnelUrl = if ($json.PSObject.Properties['CompanionTunnelUrl'] -and -not [string]::IsNullOrEmpty($json.CompanionTunnelUrl) -and ([string]$json.CompanionTunnelUrl -match '^https?://')) { ([string]$json.CompanionTunnelUrl).Trim() } else { $defaults.CompanionTunnelUrl }
 
             # UI Presentation Order
             CardDisplayOrder = if ($json.PSObject.Properties['CardDisplayOrder'] -and $json.CardDisplayOrder) { @($json.CardDisplayOrder | ForEach-Object { [string]$_ }) } else { @() }

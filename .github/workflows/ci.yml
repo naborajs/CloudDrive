@@ -103,8 +103,11 @@ jobs:
           }
           Write-Host "Secret scan passed cleanly. Zero unredacted credentials found."
 
-      - name: Linux Web Dashboard Unit Tests
-        run: python3 -m unittest tests/test_linux_web_dashboard.py -v
+      - name: Linux Web Dashboard & Companion API Unit Tests
+        run: |
+          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet cryptography
+          python3 -m unittest tests/test_linux_web_dashboard.py -v
+          python3 -m unittest tests/test_companion_api.py -v
 
   windows-tests:
     name: Windows PowerShell Automated Tests

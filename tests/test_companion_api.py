@@ -1,0 +1,301 @@
+import hashlib
+import http.client
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMP_DIR = REPO_ROOT / "src" / "companion"
+if str(COMP_DIR) not in sys.path:
+    sys.path.insert(0, str(COMP_DIR))
+
+import companion_server as cs
+
+if cs.HAS_CRYPTOGRAPHY:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+
+class CompanionApiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data_dir = os.path.join(self.tmp.name, "data")
+        self.shared_dir = os.path.join(self.tmp.name, "shared_pc")
+        self.secret_dir = os.path.join(self.tmp.name, "NSCloudDrive", "credentials")
+        os.makedirs(self.shared_dir, exist_ok=True)
+        os.makedirs(self.secret_dir, exist_ok=True)
+        with open(os.path.join(self.shared_dir, "hello.txt"), "wb") as f:
+            f.write(b"0123456789ABCDEF")
+        with open(os.path.join(self.secret_dir, "token.xml"), "wb") as f:
+            f.write(b"TOP_SECRET")
+
+        self.state = cs.CompanionState(
+            data_dir=self.data_dir,
+            allowed_folders=[self.shared_dir, self.secret_dir],
+            sync_bundle_provider=lambda: {"accounts": [{"id": "gd1", "provider": "gdrive"}]},
+        )
+        self.server = cs.create_companion_server(self.state, "127.0.0.1", 0)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.tmp.cleanup()
+
+    def admin_headers(self, extra=None):
+        hdrs = {
+            "X-NSCD-Admin-Token": self.state.admin_token,
+            "Content-Type": "application/json",
+        }
+        if extra:
+            hdrs.update(extra)
+        return hdrs
+
+    def req(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request(method, path, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        data = resp.read()
+        hdrs = {k.lower(): v for k, v in resp.getheaders()}
+        conn.close()
+        return resp.status, hdrs, data
+
+    def _pair_device(self, mode="pc-bridge", name="Pixel 9"):
+        code, _, raw = self.req("POST", "/api/v1/pair/start", b"{}", self.admin_headers())
+        self.assertEqual(code, 200)
+        start = json.loads(raw)
+        qr = start["qrPayload"]
+        # Ensure zero secrets or PIN in QR payload
+        self.assertNotIn("token", qr)
+        self.assertNotIn("cookie", qr)
+        self.assertNotIn("pin", qr)
+
+        client_priv = X25519PrivateKey.generate()
+        client_pub_b64 = cs._b64u_encode(
+            client_priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        )
+        hs_body = json.dumps({
+            "pairingId": start["pairingId"],
+            "clientPubKey": client_pub_b64,
+            "pin": start["pin"],
+            "deviceName": name,
+            "mode": mode,
+        }).encode("utf-8")
+        code, _, _ = self.req("POST", "/api/v1/pair/handshake", hs_body, {"Content-Type": "application/json"})
+        self.assertEqual(code, 200)
+
+        code, _, _ = self.req(
+            "POST",
+            "/api/v1/pair/approve",
+            json.dumps({"pairingId": start["pairingId"]}).encode("utf-8"),
+            self.admin_headers(),
+        )
+        self.assertEqual(code, 200)
+
+        code, _, status_raw = self.req("GET", f"/api/v1/pair/status/{start['pairingId']}")
+        self.assertEqual(code, 200)
+        st_data = json.loads(status_raw)
+        self.assertEqual(st_data["status"], "approved")
+
+        shared_key = cs.derive_session_key(client_priv, qr["serverPubKey"], start["pairingId"])
+        grant = cs.decrypt_envelope(shared_key, st_data["envelope"], expected_purpose="grant")
+
+        # Verify AAD purpose separation: grant envelope must fail when opened as sync
+        with self.assertRaises(Exception):
+            cs.decrypt_envelope(shared_key, st_data["envelope"], expected_purpose="sync")
+
+        # Replay check: second status read must NOT return envelope again
+        code2, _, status_raw2 = self.req("GET", f"/api/v1/pair/status/{start['pairingId']}")
+        self.assertEqual(code2, 200)
+        self.assertNotIn("envelope", json.loads(status_raw2))
+
+        return grant["deviceId"], grant["token"], shared_key
+
+    def test_health_and_forbidden_folders(self):
+        code, _, raw = self.req("GET", "/api/v1/health")
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(raw)["ok"])
+        roots = list(self.state.allowed_folders.values())
+        self.assertEqual(len(roots), 1)
+        self.assertTrue(cs.is_forbidden_folder(self.secret_dir))
+        self.assertTrue(cs.is_forbidden_folder("/etc"))
+        self.assertTrue(cs.is_forbidden_folder("/root/.ssh"))
+        self.assertTrue(cs.is_forbidden_folder("C:\\Windows\\System32"))
+        self.assertTrue(cs.is_forbidden_folder("D:\\Windows\\System32"))
+        self.assertTrue(cs.is_forbidden_folder("/home/user/.config/ns-clouddrive/config"))
+        self.assertTrue(cs.is_forbidden_folder("/home/user/.local/share/ns-clouddrive/state"))
+        self.assertFalse(cs.is_safe_relative_path("../secret.txt"))
+        self.assertFalse(cs.is_safe_relative_path("/etc/passwd"))
+
+    def test_admin_auth_and_csrf_guards(self):
+        # Missing admin token must be rejected
+        code, _, _ = self.req("POST", "/api/v1/pair/start", b"{}", {"Content-Type": "application/json"})
+        self.assertEqual(code, 403)
+        code, _, _ = self.req("GET", "/api/v1/devices")
+        self.assertEqual(code, 403)
+        # Cross-origin admin request must be rejected even with token
+        code, _, _ = self.req(
+            "POST",
+            "/api/v1/pair/start",
+            b"{}",
+            self.admin_headers({"Origin": "http://evil.invalid"}),
+        )
+        self.assertEqual(code, 403)
+        # Cross-site Sec-Fetch-Site must be rejected even with token
+        code, _, _ = self.req(
+            "POST",
+            "/api/v1/pair/start",
+            b"{}",
+            self.admin_headers({"Sec-Fetch-Site": "cross-site"}),
+        )
+        self.assertEqual(code, 403)
+
+    def test_unauthenticated_drives_rejected(self):
+        code, _, _ = self.req("GET", "/api/v1/drives")
+        self.assertEqual(code, 401)
+
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_x25519_pairing_pin_lockout_and_revocation(self):
+        # Low-order X25519 public key (all-zeros) must be rejected
+        server_priv = X25519PrivateKey.generate()
+        zero_pub = cs._b64u_encode(b"\x00" * 32)
+        with self.assertRaises(ValueError):
+            cs.derive_session_key(server_priv, zero_pub, "pair-zero")
+
+        # Wrong PIN lockout test
+        _, _, raw = self.req("POST", "/api/v1/pair/start", b"{}", self.admin_headers())
+        st = json.loads(raw)
+        cpriv = X25519PrivateKey.generate()
+        cpub = cs._b64u_encode(cpriv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+        bad_pin = "000000" if st["pin"] != "000000" else "999999"
+        for i in range(5):
+            code, _, _ = self.req(
+                "POST",
+                "/api/v1/pair/handshake",
+                json.dumps({"pairingId": st["pairingId"], "clientPubKey": cpub, "pin": bad_pin, "deviceName": "Bad"}).encode("utf-8"),
+                {"Content-Type": "application/json"},
+            )
+            self.assertEqual(code, 403 if i < 4 else 429)
+
+        # Valid pairing + instant HTTP revocation
+        device_id, token, _ = self._pair_device(mode="pc-bridge", name="Test Phone")
+        auth = {"Authorization": f"Bearer {token}"}
+        disk_text = pathlib.Path(self.state.devices_file).read_text(encoding="utf-8")
+        self.assertNotIn(token, disk_text)
+
+        code, _, drives_raw = self.req("GET", "/api/v1/drives", headers=auth)
+        self.assertEqual(code, 200)
+        self.assertEqual(len(json.loads(drives_raw)["drives"]), 1)
+
+        code, _, _ = self.req("DELETE", f"/api/v1/devices/{device_id}", headers=self.admin_headers())
+        self.assertEqual(code, 200)
+        code, _, _ = self.req("GET", "/api/v1/drives", headers=auth)
+        self.assertEqual(code, 401)
+
+        # External disk revocation (simulating Desktop Remove-CompanionPairedDevice) must live-reload immediately
+        device_id2, token2, _ = self._pair_device(mode="pc-bridge", name="Second Phone")
+        auth2 = {"Authorization": f"Bearer {token2}"}
+        code, _, _ = self.req("GET", "/api/v1/drives", headers=auth2)
+        self.assertEqual(code, 200)
+        time.sleep(0.02)
+        data = json.loads(pathlib.Path(self.state.devices_file).read_text(encoding="utf-8"))
+        data.pop(device_id2, None)
+        pathlib.Path(self.state.devices_file).write_text(json.dumps(data), encoding="utf-8")
+        code, _, _ = self.req("GET", "/api/v1/drives", headers=auth2)
+        self.assertEqual(code, 401)
+
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_files_traversal_range_download_and_chunked_upload(self):
+        _, token, _ = self._pair_device(mode="pc-bridge", name="Uploader")
+        _, other_token, _ = self._pair_device(mode="pc-bridge", name="Other")
+        auth = {"Authorization": f"Bearer {token}"}
+        other_auth = {"Authorization": f"Bearer {other_token}"}
+
+        code, _, raw = self.req("GET", "/api/v1/files?drive=pc_1&path=", headers=auth)
+        self.assertEqual(code, 200)
+        names = [e["name"] for e in json.loads(raw)["entries"]]
+        self.assertIn("hello.txt", names)
+
+        # Traversal rejected
+        code, _, _ = self.req("GET", "/api/v1/files?drive=pc_1&path=../NSCloudDrive", headers=auth)
+        self.assertEqual(code, 400)
+
+        # Range download (206 Partial Content + nosniff)
+        code, hdrs, body = self.req("GET", "/api/v1/download?drive=pc_1&path=hello.txt", headers={**auth, "Range": "bytes=2-5"})
+        self.assertEqual(code, 206)
+        self.assertEqual(body, b"2345")
+        self.assertEqual(hdrs["content-range"], "bytes 2-5/16")
+        self.assertEqual(hdrs["x-content-type-options"], "nosniff")
+
+        # Empty range bytes=- rejected with 416
+        code, _, _ = self.req("GET", "/api/v1/download?drive=pc_1&path=hello.txt", headers={**auth, "Range": "bytes=-"})
+        self.assertEqual(code, 416)
+
+        # Bool size rejected at upload/init
+        code, _, _ = self.req(
+            "POST",
+            "/api/v1/upload/init",
+            json.dumps({"drive": "pc_1", "path": "bad.bin", "size": True, "sha256": "a" * 64}).encode("utf-8"),
+            {**auth, "Content-Type": "application/json"},
+        )
+        self.assertEqual(code, 400)
+
+        # Chunked upload with SHA-256 verification & ownership enforcement
+        payload = b"NSCloudDrive-Mobile-Chunked-Upload-Test-Payload!"
+        sha = hashlib.sha256(payload).hexdigest()
+        code, _, init_raw = self.req(
+            "POST",
+            "/api/v1/upload/init",
+            json.dumps({"drive": "pc_1", "path": "nested/uploaded.bin", "size": len(payload), "sha256": sha}).encode("utf-8"),
+            {**auth, "Content-Type": "application/json"},
+        )
+        self.assertEqual(code, 200)
+        uid = json.loads(init_raw)["uploadId"]
+        mid = len(payload) // 2
+
+        # Another paired device must NOT be able to write chunks or finalize this upload
+        c_bad, _, _ = self.req("PUT", f"/api/v1/upload/chunk?uploadId={uid}&offset=0", payload[:mid], other_auth)
+        self.assertEqual(c_bad, 403)
+        comp_bad, _, _ = self.req("POST", "/api/v1/upload/complete", json.dumps({"uploadId": uid}).encode("utf-8"), {**other_auth, "Content-Type": "application/json"})
+        self.assertEqual(comp_bad, 403)
+
+        c1, _, _ = self.req("PUT", f"/api/v1/upload/chunk?uploadId={uid}&offset=0", payload[:mid], auth)
+        c2, _, _ = self.req("PUT", f"/api/v1/upload/chunk?uploadId={uid}&offset={mid}", payload[mid:], auth)
+        self.assertEqual((c1, c2), (200, 200))
+        code, _, comp_raw = self.req("POST", "/api/v1/upload/complete", json.dumps({"uploadId": uid}).encode("utf-8"), {**auth, "Content-Type": "application/json"})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(comp_raw)["sha256"], sha)
+        self.assertEqual(pathlib.Path(self.shared_dir, "nested", "uploaded.bin").read_bytes(), payload)
+
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_e2ee_sync_bundle_one_time_delivery(self):
+        _, token, shared_key = self._pair_device(mode="e2ee-sync", name="My Android")
+        auth = {"Authorization": f"Bearer {token}"}
+        code, _, raw = self.req("POST", "/api/v1/sync/accounts", b"{}", auth)
+        self.assertEqual(code, 200)
+        bundle = cs.decrypt_envelope(shared_key, json.loads(raw)["envelope"], expected_purpose="sync")
+        self.assertEqual(bundle["accounts"][0]["id"], "gd1")
+        # Second call must be rejected (one-time delivery)
+        code2, _, _ = self.req("POST", "/api/v1/sync/accounts", b"{}", auth)
+        self.assertEqual(code2, 410)
+
+    def test_pairing_ttl_expiry(self):
+        if not cs.HAS_CRYPTOGRAPHY:
+            self.skipTest("cryptography package not installed")
+        self.state.pairing_ttl_sec = 0.01
+        st = self.state.start_pairing()
+        time.sleep(0.05)
+        code, _, _ = self.req("GET", f"/api/v1/pair/status/{st['pairingId']}")
+        self.assertEqual(code, 410)
+
+
+if __name__ == "__main__":
+    unittest.main()
