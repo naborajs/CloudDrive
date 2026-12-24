@@ -73,6 +73,7 @@ if (-not (Get-Command 'Test-TeraBoxBackendSession' -ErrorAction SilentlyContinue
 . (Join-Path $script:SrcDir 'services\CloudTransferManager.ps1')
 . (Join-Path $script:SrcDir 'services\UsageTelemetryService.ps1')
 . (Join-Path $script:SrcDir 'services\UpdateCheckerService.ps1')
+. (Join-Path $script:SrcDir 'services\CompanionPairingService.ps1')
 
 function Get-SafeCount([object]$Collection) {
     if ($null -eq $Collection) { return 0 }
@@ -101,6 +102,7 @@ function Show-CliHelp {
     Write-Host "  clear-queue                 Remove completed and settled jobs from transfer queue" -ForegroundColor Gray
     Write-Host "  recover                     Run silent startup recovery and restart reconciliation" -ForegroundColor Gray
     Write-Host "  ui [start|stop|status]      Launch the Web UI dashboard on http://127.0.0.1:8899" -ForegroundColor Gray
+    Write-Host "  companion [start|stop|status] Control the mobile Companion API server (Windows/Linux)" -ForegroundColor Gray
     Write-Host "  daemon                      Run continuous background service (auto-mount & sync)" -ForegroundColor Gray
     Write-Host "  help                        Show this help message`n" -ForegroundColor Gray
     Write-Host "Examples:" -ForegroundColor White
@@ -1300,6 +1302,34 @@ function Invoke-CliApp {
     Invoke-CliUi -SubAction 'start'
 }
 
+function Invoke-CliCompanion {
+    param([string]$SubAction = 'status')
+    $act = if ([string]::IsNullOrWhiteSpace($SubAction)) { 'status' } else { $SubAction.ToLowerInvariant() }
+    switch ($act) {
+        'start' {
+            $settings = Get-CloudSettings
+            $port = if ($settings.Contains('CompanionPort') -and [int]$settings.CompanionPort -gt 0) { [int]$settings.CompanionPort } else { 0 }
+            $pcName = if ($settings.Contains('CompanionPcName') -and -not [string]::IsNullOrWhiteSpace([string]$settings.CompanionPcName)) { [string]$settings.CompanionPcName } else { [Environment]::MachineName }
+            $tunnel = if ($settings.Contains('CompanionTunnelUrl')) { [string]$settings.CompanionTunnelUrl } else { '' }
+            $allowed = if ($settings.Contains('CompanionAllowedFolders')) { @($settings.CompanionAllowedFolders) } else { @() }
+            $allowCtrl = if ($settings.Contains('CompanionAllowDriveControl')) { [bool]$settings.CompanionAllowDriveControl } else { $true }
+            $res = Start-CompanionServer -Port $port -PcName $pcName -AllowedFolders $allowed -TunnelUrl $tunnel -AllowDriveControl:$allowCtrl
+            Write-Host "Companion API server running on port $($res.Port) (PC: $($res.PcName))." -ForegroundColor Green
+        }
+        'stop' {
+            Stop-CompanionServer
+            Write-Host 'Companion API server stopped.' -ForegroundColor Yellow
+        }
+        default {
+            $info = Get-CompanionServerInfo
+            $paired = @(Get-CompanionPairedDevices)
+            $ts = Get-TailscaleIpv4Address
+            Write-Host ("Companion Running: " + $info.Running + " | Port: " + $info.Port + " | Paired Devices: " + $paired.Count) -ForegroundColor Cyan
+            if ($ts) { Write-Host ("Tailscale IP:      $ts") -ForegroundColor Green }
+        }
+    }
+}
+
 # Command Dispatcher
 if ($MyInvocation.InvocationName -eq '.' -or $Command.ToLowerInvariant() -in @('', 'import', 'none')) {
     return
@@ -1353,6 +1383,7 @@ switch ($Command.ToLowerInvariant()) {
         Write-Host "Startup recovery finished: $($rec.RecoveredCount) recovered, $($rec.ConfirmedCount) confirmed, $($rec.ResetCount) reset." -ForegroundColor Green
     }
     'update'       { Invoke-CliUpdate }
+    'companion'    { Invoke-CliCompanion -SubAction $Target }
     'daemon'       { Start-CliDaemon }
     default        { Show-CliHelp }
 }

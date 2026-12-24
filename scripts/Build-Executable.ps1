@@ -30,7 +30,7 @@
     Updates the Windows Startup registry (HKCU\...\Run) to execute NSCloudDrive.exe on login.
 #>
 param(
-    [string]$Version = '2.2.7',
+    [string]$Version = '2.2.8',
     [string]$OutputPath = '',
     [switch]$NoShellIntegration,
     [switch]$CreateDesktopShortcut,

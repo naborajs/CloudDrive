@@ -534,6 +534,38 @@ class CompanionApiTests(unittest.TestCase):
         code, _, _ = self.req("GET", f"/api/v1/upload/status/{uid2}", headers={"Authorization": f"Bearer {token}"})
         self.assertEqual(code, 404)
 
+    def test_drive_control_queue_permission_guard(self):
+        _, token, _ = self._pair_device(mode="pc-bridge", name="Control Phone")
+        auth = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+        # Disabled by default -> 403
+        code, _, _ = self.req("POST", "/api/v1/drives/gdrive_1/control", json.dumps({"action": "pause"}).encode("utf-8"), auth)
+        self.assertEqual(code, 403)
+
+        # Enabled -> accepts valid actions, rejects invalid, drains on loopback admin
+        self.state.allow_drive_control = True
+        code, _, _ = self.req("POST", "/api/v1/drives/gdrive_1/control", json.dumps({"action": "nuke"}).encode("utf-8"), auth)
+        self.assertEqual(code, 400)
+
+        code, _, res_raw = self.req("POST", "/api/v1/drives/gdrive_1/control", json.dumps({"action": "pause"}).encode("utf-8"), auth)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(res_raw)["status"], "queued")
+
+        # Non-admin device cannot drain control queue
+        code, _, _ = self.req("GET", "/api/v1/admin/control-queue", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(code, 403)
+
+        code, _, q_raw = self.req("GET", "/api/v1/admin/control-queue", headers=self.admin_headers())
+        self.assertEqual(code, 200)
+        cmds = json.loads(q_raw)["commands"]
+        self.assertEqual(len(cmds), 1)
+        self.assertEqual(cmds[0]["action"], "pause")
+        self.assertEqual(cmds[0]["driveId"], "gdrive_1")
+
+        # Second drain is empty
+        _, _, q2_raw = self.req("GET", "/api/v1/admin/control-queue", headers=self.admin_headers())
+        self.assertEqual(json.loads(q2_raw)["commands"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

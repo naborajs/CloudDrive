@@ -38,7 +38,7 @@ interface StandaloneCloudModalProps {
   onConnected: (account: ConnectedCloudAccount) => void;
 }
 
-type ProviderTab = 'gdrive' | 'terabox';
+type ProviderTab = 'gdrive' | 'terabox' | 'vps';
 
 export function StandaloneCloudModal({ visible, onClose, onConnected }: StandaloneCloudModalProps) {
   const { theme } = useAppTheme();
@@ -50,6 +50,11 @@ export function StandaloneCloudModal({ visible, onClose, onConnected }: Standalo
   const [gdToken, setGdToken] = useState('');
   const [tbCookie, setTbCookie] = useState('');
   const [tbJsToken, setTbJsToken] = useState('');
+  const [vpsLabel, setVpsLabel] = useState('');
+  const [vpsHost, setVpsHost] = useState('');
+  const [vpsPort, setVpsPort] = useState('22');
+  const [vpsUser, setVpsUser] = useState('ubuntu');
+  const [vpsKeyOrPass, setVpsKeyOrPass] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [msgKind, setMsgKind] = useState<'info' | 'err' | 'ok'>('info');
@@ -252,6 +257,65 @@ export function StandaloneCloudModal({ visible, onClose, onConnected }: Standalo
     }
   };
 
+  const handleConnectVps = async () => {
+    if (busy) return;
+    const host = vpsHost.trim();
+    const user = vpsUser.trim();
+    const portNum = parseInt(vpsPort.trim() || '22', 10);
+    if (!host || !user) {
+      setMsgKind('err');
+      setMsg('Enter VPS host/IP and SSH username.');
+      return;
+    }
+    if (!Number.isFinite(portNum) || portNum < 1 || portNum > 65535) {
+      setMsgKind('err');
+      setMsg('Enter a valid SSH port (1-65535).');
+      return;
+    }
+    if (!vpsKeyOrPass.trim()) {
+      setMsgKind('err');
+      setMsg('Paste your SSH private key or password (stored encrypted in Android Keystore).');
+      return;
+    }
+    setBusy(true);
+    try {
+      const id = `vps_${Date.now().toString(36)}`;
+      await saveStandaloneCredential(
+        id,
+        JSON.stringify({
+          kind: 'vps',
+          host,
+          port: portNum,
+          username: user,
+          secret: vpsKeyOrPass.trim(),
+        })
+      );
+      onConnected({
+        id,
+        providerId: 'vps',
+        displayName: vpsLabel.trim() || `${user}@${host}`,
+        totalBytes: 0,
+        usedBytes: 0,
+        addedAtUtc: new Date().toISOString(),
+        isStandalone: true,
+      });
+      setVpsKeyOrPass('');
+      setVpsHost('');
+      setVpsLabel('');
+      playSfx('success');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setMsgKind('ok');
+      setMsg(`Saved VPS profile ${user}@${host}:${portNum} in Keystore!`);
+      scheduleClose();
+    } catch (err) {
+      playSfx('error');
+      setMsgKind('err');
+      setMsg(err instanceof Error ? err.message : 'Could not save VPS profile.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const msgColor = msgKind === 'err' ? c.destructive : msgKind === 'ok' ? c.success : c.mutedForeground;
 
   return (
@@ -272,8 +336,9 @@ export function StandaloneCloudModal({ visible, onClose, onConnected }: Standalo
 
           <View style={[styles.tabs, { backgroundColor: c.muted, borderColor: c.border }]}>
             {([
-              { id: 'gdrive', label: 'Google Drive', color: '#10B981' },
+              { id: 'gdrive', label: 'Google', color: '#10B981' },
               { id: 'terabox', label: 'TeraBox', color: '#3B82F6' },
+              { id: 'vps', label: 'VPS SSH', color: '#F59E0B' },
             ] as const).map((t) => {
               const active = tab === t.id;
               return (
@@ -296,7 +361,70 @@ export function StandaloneCloudModal({ visible, onClose, onConnected }: Standalo
           </View>
 
           <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 380 }}>
-            {tab === 'gdrive' ? (
+            {tab === 'vps' ? (
+              <View style={styles.body}>
+                <Text style={[styles.hint, { color: c.mutedForeground }]}>
+                  Save your Linux VPS SSH/SFTP profile securely in Android Keystore. For live browsing right now, mount your VPS on Desktop/Linux and access it via PC Bridge.
+                </Text>
+                <TextInput
+                  value={vpsLabel}
+                  onChangeText={setVpsLabel}
+                  placeholder="Label (e.g. Main VPS)"
+                  placeholderTextColor={c.subtleForeground}
+                  style={[styles.input, { color: c.foreground, backgroundColor: c.input, borderColor: c.border }]}
+                />
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TextInput
+                    value={vpsHost}
+                    onChangeText={setVpsHost}
+                    placeholder="Host / IP (e.g. 130.210.x.x)"
+                    placeholderTextColor={c.subtleForeground}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={[styles.input, { flex: 1, color: c.foreground, backgroundColor: c.input, borderColor: c.border }]}
+                  />
+                  <TextInput
+                    value={vpsPort}
+                    onChangeText={setVpsPort}
+                    placeholder="22"
+                    keyboardType="number-pad"
+                    placeholderTextColor={c.subtleForeground}
+                    style={[styles.input, { width: 72, color: c.foreground, backgroundColor: c.input, borderColor: c.border }]}
+                  />
+                </View>
+                <TextInput
+                  value={vpsUser}
+                  onChangeText={setVpsUser}
+                  placeholder="Username (e.g. ubuntu)"
+                  placeholderTextColor={c.subtleForeground}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[styles.input, { color: c.foreground, backgroundColor: c.input, borderColor: c.border }]}
+                />
+                <TextInput
+                  value={vpsKeyOrPass}
+                  onChangeText={setVpsKeyOrPass}
+                  placeholder="SSH Private Key or Password (encrypted)"
+                  placeholderTextColor={c.subtleForeground}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                  multiline
+                  style={[styles.input, { minHeight: 74, color: c.foreground, backgroundColor: c.input, borderColor: c.border }]}
+                />
+                <Pressable
+                  disabled={busy}
+                  onPress={handleConnectVps}
+                  style={[styles.cta, { backgroundColor: '#F59E0B' }]}
+                >
+                  {busy ? (
+                    <ActivityIndicator color="#111827" />
+                  ) : (
+                    <Text style={[styles.ctaText, { color: '#111827' }]}>Save VPS Profile</Text>
+                  )}
+                </Pressable>
+              </View>
+            ) : tab === 'gdrive' ? (
               <View style={styles.body}>
                 <View style={styles.modeRow}>
                   {([

@@ -42,6 +42,7 @@ export interface EnqueuePcDownloadInput {
   endpoint: string;
   driveId: string;
   remotePath: string;
+  onComplete?: (destUri: string, sizeBytes: number) => void;
 }
 
 export interface EnqueueStandaloneDownloadInput {
@@ -50,6 +51,7 @@ export interface EnqueueStandaloneDownloadInput {
   accountId: string;
   providerId: string;
   downloadUrl: string;
+  onComplete?: (destUri: string, sizeBytes: number) => void;
 }
 
 export interface EnqueuePcUploadInput {
@@ -101,6 +103,7 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
   const resumeRequestedRef = useRef<Set<string>>(new Set());
   const resumablesRef = useRef<Map<string, FileSystem.DownloadResumable>>(new Map());
   const activeWorkersRef = useRef<Set<string>>(new Set());
+  const onCompleteMapRef = useRef<Map<string, (destUri: string, sizeBytes: number) => void>>(new Map());
   const keepAliveRunningRef = useRef(false);
   const lastNotifMsRef = useRef(0);
   const lastPersistMsRef = useRef(0);
@@ -289,6 +292,15 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
         });
         playSfx('success');
         notifyTransferComplete('Download complete', `${jobSnapshot.fileName} is saved in cache and ready to open.`);
+        const cb = onCompleteMapRef.current.get(jobSnapshot.id);
+        onCompleteMapRef.current.delete(jobSnapshot.id);
+        if (cb) {
+          try {
+            cb(destUri, savedSize);
+          } catch {
+            // UI callback errors never fail download
+          }
+        }
       } catch (err) {
         if (cancelFlagsRef.current.has(jobSnapshot.id)) {
           await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
@@ -469,8 +481,22 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
 
   const enqueuePcDownload = useCallback(
     async (input: EnqueuePcDownloadInput): Promise<string> => {
+      // Deduplicate active or already-running download of the exact same remote file!
+      const existing = jobsRef.current.find(
+        (j) =>
+          j.direction === 'download' &&
+          j.sourceKind === 'pc' &&
+          j.driveId === input.driveId &&
+          j.remotePath === input.remotePath &&
+          (j.status === 'queued' || j.status === 'running')
+      );
+      if (existing) {
+        if (input.onComplete) onCompleteMapRef.current.set(existing.id, input.onComplete);
+        return existing.id;
+      }
       await maybePromptNotifications(input.sizeBytes);
       const id = makeJobId();
+      if (input.onComplete) onCompleteMapRef.current.set(id, input.onComplete);
       const job: TransferJob = {
         id,
         direction: 'download',
@@ -497,8 +523,20 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
 
   const enqueueStandaloneDownload = useCallback(
     async (input: EnqueueStandaloneDownloadInput): Promise<string> => {
+      const existing = jobsRef.current.find(
+        (j) =>
+          j.direction === 'download' &&
+          j.sourceKind === 'standalone' &&
+          j.downloadUrl === input.downloadUrl &&
+          (j.status === 'queued' || j.status === 'running')
+      );
+      if (existing) {
+        if (input.onComplete) onCompleteMapRef.current.set(existing.id, input.onComplete);
+        return existing.id;
+      }
       await maybePromptNotifications(input.sizeBytes);
       const id = makeJobId();
+      if (input.onComplete) onCompleteMapRef.current.set(id, input.onComplete);
       const job: TransferJob = {
         id,
         direction: 'download',

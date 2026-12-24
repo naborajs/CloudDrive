@@ -1,15 +1,19 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Modal,
   Platform,
   Pressable,
   requireNativeComponent,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   ViewStyle,
 } from 'react-native';
 import { Image } from 'expo-image';
+import * as FileSystem from 'expo-file-system/legacy';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -18,6 +22,12 @@ import { useAppTheme } from '../theme/ThemeContext';
 import { guessMimeType, openLocalFileNative } from '../lib/cacheManager';
 import { playSfx } from '../lib/sfx';
 
+const TEXT_EXT_RE = /\.(md|markdown|txt|json|csv|tsv|py|js|mjs|cjs|ts|tsx|jsx|ps1|psm1|sh|bash|zsh|yml|yaml|toml|ini|conf|cfg|env|log|xml|html|htm|css|scss|sql|java|kt|go|rs|c|cpp|h|hpp|cs|rb|php|gitignore|dockerfile)$/i;
+
+export function isEditableTextFile(fileName: string): boolean {
+  return TEXT_EXT_RE.test(String(fileName || '').trim());
+}
+
 export interface PreviewTarget {
   name: string;
   uri: string;
@@ -25,6 +35,7 @@ export interface PreviewTarget {
   subtitle?: string;
   sizeLabel?: string;
   canDelete?: boolean;
+  canSaveBack?: boolean;
 }
 
 interface MediaPreviewModalProps {
@@ -33,6 +44,7 @@ interface MediaPreviewModalProps {
   onDelete?: () => void;
   onStatus?: (msg: string) => void;
   onDownloadInstead?: () => void;
+  onSaveText?: (uri: string, content: string, fileName: string) => Promise<void> | void;
 }
 
 interface NativeVideoProps {
@@ -45,6 +57,158 @@ const NativeVideoView =
   Platform.OS === 'android'
     ? requireNativeComponent<NativeVideoProps>('NsNativeVideoView')
     : null;
+
+function TextCodeViewer({
+  uri,
+  name,
+  canSaveBack,
+  onSaveText,
+  onStatus,
+}: {
+  uri: string;
+  name: string;
+  canSaveBack?: boolean;
+  onSaveText?: (uri: string, content: string, fileName: string) => Promise<void> | void;
+  onStatus?: (msg: string) => void;
+}) {
+  const { theme } = useAppTheme();
+  const c = theme.colors;
+  const [content, setContent] = useState('');
+  const [draft, setDraft] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadErr, setLoadErr] = useState('');
+  const [truncated, setTruncated] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadErr('');
+    setEditing(false);
+    setTruncated(false);
+    FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 })
+      .then((text) => {
+        if (!active) return;
+        const maxLen = 250_000;
+        if (text.length > maxLen) {
+          setContent(text.slice(0, maxLen));
+          setDraft(text.slice(0, maxLen));
+          setTruncated(true);
+        } else {
+          setContent(text);
+          setDraft(text);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLoadErr(err instanceof Error ? err.message : 'Could not read file text.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [uri]);
+
+  const handleSave = async () => {
+    if (saving || truncated) return;
+    setSaving(true);
+    try {
+      await FileSystem.writeAsStringAsync(uri, draft, { encoding: FileSystem.EncodingType.UTF8 });
+      setContent(draft);
+      if (onSaveText) {
+        await onSaveText(uri, draft, name);
+      }
+      setEditing(false);
+      playSfx('success');
+      onStatus?.(canSaveBack ? `Saved ${name} & queued upload back to cloud.` : `Saved ${name} locally.`);
+    } catch (err) {
+      playSfx('error');
+      onStatus?.(err instanceof Error ? err.message : 'Failed to save file.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={[styles.textBox, { backgroundColor: c.secondary, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }]}>
+        <ActivityIndicator color={c.primary} />
+        <Text style={{ color: c.mutedForeground, fontSize: 12, marginTop: 8 }}>Opening {name}...</Text>
+      </View>
+    );
+  }
+  if (loadErr) {
+    return (
+      <View style={[styles.docBox, { backgroundColor: c.secondary, borderColor: c.border }]}>
+        <Text style={{ color: c.destructive, fontSize: 12.5 }}>{loadErr}</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.textWrap}>
+      <View style={styles.textToolbar}>
+        <Text style={{ color: c.mutedForeground, fontSize: 11.5 }}>
+          {content.length.toLocaleString()} chars{truncated ? ' (preview truncated)' : ''}
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {!truncated ? (
+            <Pressable
+              onPress={() => {
+                playSfx('tap');
+                if (editing) {
+                  setDraft(content);
+                  setEditing(false);
+                } else {
+                  setEditing(true);
+                }
+              }}
+              style={[styles.miniPill, { backgroundColor: editing ? c.secondary : '#2563EB' }]}
+            >
+              <Text style={{ color: editing ? c.foreground : '#FFFFFF', fontSize: 11.5, fontWeight: '700' }}>
+                {editing ? 'Cancel Edit' : 'Edit'}
+              </Text>
+            </Pressable>
+          ) : null}
+          {editing ? (
+            <Pressable
+              disabled={saving}
+              onPress={handleSave}
+              style={[styles.miniPill, { backgroundColor: '#10B981', opacity: saving ? 0.6 : 1 }]}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '700' }}>
+                {saving ? 'Saving...' : 'Save'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+      {editing ? (
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          multiline
+          textAlignVertical="top"
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={[
+            styles.textEditor,
+            { backgroundColor: c.input, color: c.foreground, borderColor: c.border },
+          ]}
+        />
+      ) : (
+        <ScrollView style={[styles.textBox, { backgroundColor: c.secondary, borderColor: c.border }]}>
+          <Text selectable style={[styles.textBody, { color: c.foreground }]}>
+            {content || '(empty file)'}
+          </Text>
+        </ScrollView>
+      )}
+    </View>
+  );
+}
 
 function ZoomableImage({ uri }: { uri: string }) {
   const { theme } = useAppTheme();
@@ -150,7 +314,7 @@ function AudioInlinePlayer({ uri, headers, name }: { uri: string; headers?: Reco
         {name}
       </Text>
       <View style={[styles.progressTrack, { backgroundColor: c.muted }]}>
-        <View style={[styles.progressFill, { width: `${Math.round(pct * 100)}%`, backgroundColor: c.primary }]} />
+        <View style={[styles.progressFill, { width: `${Math.round(pct * 100)}%`, backgroundColor: '#2563EB' }]} />
       </View>
       <View style={styles.audioRow}>
         <Text style={{ color: c.mutedForeground, fontSize: 12 }}>
@@ -162,9 +326,9 @@ function AudioInlinePlayer({ uri, headers, name }: { uri: string; headers?: Reco
             if (status.playing) player.pause();
             else player.play();
           }}
-          style={[styles.playPill, { backgroundColor: c.primary }]}
+          style={[styles.playPill, { backgroundColor: '#2563EB' }]}
         >
-          <Text style={{ color: c.primaryForeground, fontSize: 12.5, fontWeight: '700' }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' }}>
             {status.playing ? 'Pause' : 'Play Audio'}
           </Text>
         </Pressable>
@@ -173,7 +337,14 @@ function AudioInlinePlayer({ uri, headers, name }: { uri: string; headers?: Reco
   );
 }
 
-export function MediaPreviewModal({ target, onClose, onDelete, onStatus, onDownloadInstead }: MediaPreviewModalProps) {
+export function MediaPreviewModal({
+  target,
+  onClose,
+  onDelete,
+  onStatus,
+  onDownloadInstead,
+  onSaveText,
+}: MediaPreviewModalProps) {
   const { theme } = useAppTheme();
   const c = theme.colors;
   if (!target) return null;
@@ -183,6 +354,10 @@ export function MediaPreviewModal({ target, onClose, onDelete, onStatus, onDownl
   const isAudio = mime.startsWith('audio/');
   const isVideo = mime.startsWith('video/');
   const isRemote = /^https?:\/\//i.test(target.uri);
+  const isText = !isRemote && isEditableTextFile(target.name);
+  const ext = (target.name.split('.').pop() || 'FILE').toUpperCase();
+  const isPdf = ext === 'PDF';
+  const isArchive = ['ZIP', 'RAR', '7Z', 'TAR', 'GZ'].includes(ext);
 
   const handleOpenNative = async () => {
     playSfx('tap');
@@ -197,9 +372,18 @@ export function MediaPreviewModal({ target, onClose, onDelete, onStatus, onDownl
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <LiquidGlassSurface theme={theme} borderRadius={26} contentStyle={styles.sheet}>
-          <Text numberOfLines={2} style={[styles.title, { color: c.foreground }]}>
-            {target.name}
-          </Text>
+          <View style={styles.hdrRow}>
+            <Text numberOfLines={2} style={[styles.title, { color: c.foreground, flex: 1 }]}>
+              {target.name}
+            </Text>
+            <Pressable
+              onPress={onClose}
+              hitSlop={10}
+              style={[styles.closeX, { backgroundColor: c.secondary, borderColor: c.border }]}
+            >
+              <Text style={{ color: c.foreground, fontWeight: '700', fontSize: 13 }}>X</Text>
+            </Pressable>
+          </View>
 
           {isImage ? <ZoomableImage uri={target.uri} /> : null}
 
@@ -216,7 +400,7 @@ export function MediaPreviewModal({ target, onClose, onDelete, onStatus, onDownl
               <View style={[styles.docBox, { backgroundColor: c.secondary, borderColor: c.border }]}>
                 <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '600' }}>VIDEO</Text>
                 <Text style={{ color: c.mutedForeground, fontSize: 12 }}>
-                  Tap Play Video to open in your player.
+                  Tap External to play in your preferred video app.
                 </Text>
               </View>
             )
@@ -224,13 +408,27 @@ export function MediaPreviewModal({ target, onClose, onDelete, onStatus, onDownl
 
           {isAudio ? <AudioInlinePlayer uri={target.uri} headers={target.headers} name={target.name} /> : null}
 
-          {!isImage && !isAudio && !isVideo ? (
+          {isText ? (
+            <TextCodeViewer
+              uri={target.uri}
+              name={target.name}
+              canSaveBack={target.canSaveBack}
+              onSaveText={onSaveText}
+              onStatus={onStatus}
+            />
+          ) : null}
+
+          {!isImage && !isAudio && !isVideo && !isText ? (
             <View style={[styles.docBox, { backgroundColor: c.secondary, borderColor: c.border }]}>
-              <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '600' }}>
-                {mime.split('/').pop()?.toUpperCase() || 'FILE'}
+              <Text style={{ color: isPdf ? '#EF4444' : isArchive ? '#F59E0B' : '#2563EB', fontSize: 22, fontWeight: '800' }}>
+                {ext}
               </Text>
-              <Text style={{ color: c.mutedForeground, fontSize: 12 }}>
-                Tap Open File to view in your preferred app.
+              <Text style={{ color: c.mutedForeground, fontSize: 12.5, textAlign: 'center' }}>
+                {isPdf
+                  ? 'Tap Open PDF to view in your PDF reader.'
+                  : isArchive
+                    ? 'Tap Open Archive to extract or browse files.'
+                    : 'Tap Open File to view or edit in your preferred app.'}
               </Text>
             </View>
           ) : null}
@@ -257,13 +455,11 @@ export function MediaPreviewModal({ target, onClose, onDelete, onStatus, onDownl
                 onPress={handleOpenNative}
                 style={[
                   styles.btn,
-                  isImage
-                    ? { backgroundColor: c.secondary, borderWidth: 1, borderColor: c.border }
-                    : { backgroundColor: '#10B981' },
+                  { backgroundColor: '#10B981' },
                 ]}
               >
-                <Text style={{ color: isImage ? c.foreground : '#FFFFFF', fontWeight: '700', fontSize: 12.5 }}>
-                  {isVideo ? 'External' : isAudio ? 'External' : isImage ? 'Open Full' : 'Open File'}
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12.5 }}>
+                  {isVideo || isAudio ? 'External App' : isPdf ? 'Open PDF' : isArchive ? 'Open Archive' : isImage ? 'Gallery / Share' : 'Open App'}
                 </Text>
               </Pressable>
             )}
@@ -280,8 +476,8 @@ export function MediaPreviewModal({ target, onClose, onDelete, onStatus, onDownl
               </Pressable>
             ) : null}
 
-            <Pressable onPress={onClose} style={[styles.btn, { backgroundColor: c.primary }]}>
-              <Text style={{ color: c.primaryForeground, fontWeight: '700', fontSize: 12.5 }}>Close</Text>
+            <Pressable onPress={onClose} style={[styles.btn, { backgroundColor: '#374151' }]}>
+              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12.5 }}>Close</Text>
             </Pressable>
           </View>
         </LiquidGlassSurface>
@@ -291,10 +487,12 @@ export function MediaPreviewModal({ target, onClose, onDelete, onStatus, onDownl
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.78)', justifyContent: 'center', padding: 14 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'center', padding: 14 },
   sheet: { padding: 16, gap: 10 },
+  hdrRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontSize: 15.5, fontWeight: '700' },
-  zoomWrap: { width: '100%', height: 320, borderRadius: 14, overflow: 'hidden', justifyContent: 'center' },
+  closeX: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  zoomWrap: { width: '100%', height: 340, borderRadius: 14, overflow: 'hidden', justifyContent: 'center' },
   zoomInner: { width: '100%', height: '100%' },
   previewImg: { width: '100%', height: '100%' },
   zoomHint: {
@@ -316,7 +514,21 @@ const styles = StyleSheet.create({
   progressFill: { height: 6, borderRadius: 3 },
   audioRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   playPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
-  docBox: { borderWidth: 1, borderRadius: 14, padding: 18, alignItems: 'center', gap: 4 },
+  textWrap: { gap: 8 },
+  textToolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  miniPill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8 },
+  textBox: { maxHeight: 360, minHeight: 160, borderWidth: 1, borderRadius: 14, padding: 12 },
+  textBody: { fontSize: 12.5, lineHeight: 19, fontFamily: Platform.OS === 'android' ? 'monospace' : 'Menlo' },
+  textEditor: {
+    height: 320,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    fontSize: 12.5,
+    lineHeight: 19,
+    fontFamily: Platform.OS === 'android' ? 'monospace' : 'Menlo',
+  },
+  docBox: { borderWidth: 1, borderRadius: 14, padding: 22, alignItems: 'center', gap: 6 },
   actions: { flexDirection: 'row', gap: 8, marginTop: 4 },
   btn: { flex: 1, minHeight: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
 });
