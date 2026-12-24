@@ -27,3 +27,15 @@
 # Python cache files
 __pycache__/
 *.pyc
+
+# Mobile Expo build outputs & dependencies
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/web-build/
+mobile/coverage/
+mobile/*.jks
+mobile/*.keystore
+mobile/*.p8
+mobile/*.p12
+mobile/*.mobileprovision

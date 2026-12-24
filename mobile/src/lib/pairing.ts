@@ -1,0 +1,121 @@
+export type PairingMode = 'pc-bridge' | 'e2ee-sync';
+
+export interface QrPairingPayload {
+  v: 1;
+  pairingId: string;
+  serverPubKey: string;
+  endpoints: string[];
+  expiresAt?: string;
+  mode?: PairingMode;
+}
+
+export interface PairedDesktop {
+  deviceId: string;
+  deviceName: string;
+  endpoint: string;
+  mode: PairingMode;
+  pairedAt: string;
+}
+
+const FORBIDDEN_QR_KEY_RE = /(token|cookie|pin|password|ndus|secret)/i;
+const ALLOWED_QR_KEYS = new Set(['v', 'pairingId', 'serverPubKey', 'endpoints', 'expiresAt', 'mode']);
+
+function assertNoForbiddenKeys(val: unknown): void {
+  if (!val || typeof val !== 'object') return;
+  if (Array.isArray(val)) {
+    for (const item of val) assertNoForbiddenKeys(item);
+    return;
+  }
+  for (const key of Object.keys(val as Record<string, unknown>)) {
+    if (FORBIDDEN_QR_KEY_RE.test(key)) {
+      throw new Error(`Rejected: QR payload must never contain forbidden field "${key}".`);
+    }
+    assertNoForbiddenKeys((val as Record<string, unknown>)[key]);
+  }
+}
+
+export function validateQrPairingPayload(rawJson: string, nowMs: number = Date.now()): QrPairingPayload {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('QR payload must be valid JSON.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('QR payload must be a JSON object.');
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.v !== 1) {
+    throw new Error('Unsupported QR protocol version.');
+  }
+  assertNoForbiddenKeys(obj);
+  for (const key of Object.keys(obj)) {
+    if (!ALLOWED_QR_KEYS.has(key)) {
+      throw new Error(`Rejected: Unexpected field "${key}" in QR payload.`);
+    }
+  }
+  if (typeof obj.pairingId !== 'string' || !obj.pairingId.trim()) {
+    throw new Error('Missing pairingId.');
+  }
+  if (typeof obj.serverPubKey !== 'string') {
+    throw new Error('Invalid X25519 serverPubKey.');
+  }
+  const serverPubKey = obj.serverPubKey.trim();
+  if (!/^[A-Za-z0-9_-]{43}=?$/.test(serverPubKey)) {
+    throw new Error('Invalid X25519 serverPubKey format (expected 32-byte base64url).');
+  }
+  if (!Array.isArray(obj.endpoints) || obj.endpoints.length === 0) {
+    throw new Error('Missing Companion API endpoints.');
+  }
+  const endpoints: string[] = [];
+  for (const ep of obj.endpoints) {
+    if (typeof ep !== 'string') {
+      throw new Error('Invalid endpoint URL in QR payload.');
+    }
+    const cleanEp = normalizeEndpoint(ep);
+    let urlObj: URL;
+    try {
+      urlObj = new URL(cleanEp);
+    } catch {
+      throw new Error('Endpoint must be a valid URL.');
+    }
+    if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') {
+      throw new Error('Endpoint must use http: or https:.');
+    }
+    if (urlObj.username || urlObj.password || urlObj.search || urlObj.hash) {
+      throw new Error('Rejected: Endpoint URL must not contain credentials, query params, or fragments.');
+    }
+    endpoints.push(cleanEp);
+  }
+  if (obj.expiresAt !== undefined) {
+    if (typeof obj.expiresAt !== 'string') {
+      throw new Error('Invalid expiresAt timestamp.');
+    }
+    const expMs = Date.parse(obj.expiresAt);
+    if (!Number.isFinite(expMs)) {
+      throw new Error('Invalid expiresAt timestamp.');
+    }
+    if (expMs <= nowMs) {
+      throw new Error('QR pairing session has expired.');
+    }
+  }
+  if (obj.mode !== undefined && obj.mode !== 'pc-bridge' && obj.mode !== 'e2ee-sync') {
+    throw new Error('Invalid pairing mode.');
+  }
+  return {
+    v: 1,
+    pairingId: obj.pairingId.trim(),
+    serverPubKey,
+    endpoints,
+    ...(typeof obj.expiresAt === 'string' ? { expiresAt: obj.expiresAt } : {}),
+    ...(obj.mode ? { mode: obj.mode } : {}),
+  };
+}
+
+export function isValidConfirmationPin(pin: string): boolean {
+  return /^[0-9]{6}$/.test(pin.trim());
+}
+
+export function normalizeEndpoint(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
