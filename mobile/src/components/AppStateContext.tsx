@@ -1,10 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import { EncryptedVaultItem, VaultVerifier } from '../lib/vault';
 import { setSoundEffectsEnabled } from '../lib/sfx';
 import { sendAnonymousUsagePing } from '../lib/telemetry';
-import Constants from 'expo-constants';
 import { checkForAppUpdate, UpdateCheckResult } from '../lib/updateChecker';
+import { CompanionApiClient, CompanionDrive } from '../lib/companionClient';
+import {
+  deleteDeviceToken,
+  deleteSyncedAccounts,
+  getDeviceToken,
+  getSyncedAccounts,
+  saveDeviceToken,
+  saveSyncedAccounts,
+} from '../lib/secureTokens';
 
 export interface PairedDeviceEntry {
   id: string;
@@ -18,18 +27,9 @@ export interface ConnectedCloudAccount {
   id: string;
   providerId: string;
   displayName: string;
+  sourceDeviceId?: string;
   totalBytes: number;
   usedBytes: number;
-  addedAtUtc: string;
-}
-
-export interface UserFileEntry {
-  id: string;
-  name: string;
-  provider: string;
-  sizeBytes: number;
-  isDir: boolean;
-  cachedLocally: boolean;
   addedAtUtc: string;
 }
 
@@ -50,6 +50,12 @@ export interface PublicAppStats {
   githubDownloads: number | null;
 }
 
+export interface RemoteDriveItem extends CompanionDrive {
+  deviceId: string;
+  deviceName: string;
+  endpoint: string;
+}
+
 interface AppStateContextValue {
   hydrated: boolean;
   onboardingDone: boolean;
@@ -68,20 +74,24 @@ interface AppStateContextValue {
   telemetryEnabled: boolean;
   setTelemetryEnabled: (v: boolean) => void;
   pairedDevices: PairedDeviceEntry[];
-  addPairedDevice: (d: PairedDeviceEntry) => void;
-  revokePairedDevice: (id: string) => void;
-  accounts: ConnectedCloudAccount[];
-  addAccount: (a: ConnectedCloudAccount) => void;
-  removeAccount: (id: string) => void;
-  files: UserFileEntry[];
-  addFile: (f: UserFileEntry) => void;
-  markFileCached: (id: string) => void;
+  completeRealPairing: (
+    device: PairedDeviceEntry,
+    bearerToken: string,
+    drives: CompanionDrive[],
+    syncedAccountsJson?: string
+  ) => Promise<void>;
+  revokePairedDevice: (id: string) => Promise<{ ok: boolean; message: string }>;
+  deviceOnlineMap: Record<string, boolean>;
+  remoteDrives: RemoteDriveItem[];
+  drivesRefreshing: boolean;
+  drivesError: string | null;
+  refreshRemoteDrives: () => Promise<void>;
+  syncedAccounts: ConnectedCloudAccount[];
   vaultVerifier: VaultVerifier | null;
   setVaultVerifier: (v: VaultVerifier | null) => void;
   vaultItems: EncryptedVaultItem[];
   addVaultItem: (item: EncryptedVaultItem) => void;
   shares: MonitoredShareLink[];
-  createShare: (fileName: string, provider: string, ttlHours?: number) => MonitoredShareLink;
   revokeShare: (id: string) => void;
   cacheFolderLabel: string;
   setCacheFolderLabel: (label: string) => void;
@@ -94,7 +104,7 @@ interface AppStateContextValue {
   refreshPublicStats: () => void;
 }
 
-const STORAGE_KEY = 'nscd_mobile_state_v2';
+const STORAGE_KEY = 'nscd_mobile_state_v3';
 const STATS_URL = 'https://api.naborajs.me/functions/v1/clouddrive-stats';
 const GH_RELEASES_URL = 'https://api.github.com/repos/naborajs/CloudDrive/releases';
 
@@ -111,8 +121,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [soundEnabled, setSoundEnabledState] = useState(true);
   const [telemetryEnabled, setTelemetryEnabledState] = useState(true);
   const [pairedDevices, setPairedDevices] = useState<PairedDeviceEntry[]>([]);
-  const [accounts, setAccounts] = useState<ConnectedCloudAccount[]>([]);
-  const [files, setFiles] = useState<UserFileEntry[]>([]);
+  const [deviceOnlineMap, setDeviceOnlineMap] = useState<Record<string, boolean>>({});
+  const [remoteDrives, setRemoteDrives] = useState<RemoteDriveItem[]>([]);
+  const [drivesRefreshing, setDrivesRefreshing] = useState(false);
+  const [drivesError, setDrivesError] = useState<string | null>(null);
+  const [syncedAccounts, setSyncedAccounts] = useState<ConnectedCloudAccount[]>([]);
   const [vaultVerifier, setVaultVerifierState] = useState<VaultVerifier | null>(null);
   const [vaultItems, setVaultItems] = useState<EncryptedVaultItem[]>([]);
   const [shares, setShares] = useState<MonitoredShareLink[]>([]);
@@ -128,7 +141,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => {
+      .then(async (raw) => {
         if (raw) {
           const d = JSON.parse(raw);
           setOnboardingDone(Boolean(d.onboardingDone));
@@ -140,9 +153,37 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           setSoundEnabledState(sfx);
           setSoundEffectsEnabled(sfx);
           setTelemetryEnabledState(d.telemetryEnabled !== false);
-          if (Array.isArray(d.pairedDevices)) setPairedDevices(d.pairedDevices);
-          if (Array.isArray(d.accounts)) setAccounts(d.accounts);
-          if (Array.isArray(d.files)) setFiles(d.files);
+          if (Array.isArray(d.pairedDevices)) {
+            setPairedDevices(d.pairedDevices);
+            // Load any real E2EE synced account metadata from SecureStore (never AsyncStorage!)
+            const loadedAccs: ConnectedCloudAccount[] = [];
+            for (const dev of d.pairedDevices as PairedDeviceEntry[]) {
+              try {
+                const rawAcc = await getSyncedAccounts(dev.id);
+                if (rawAcc) {
+                  const arr = JSON.parse(rawAcc);
+                  if (Array.isArray(arr)) {
+                    for (const a of arr) {
+                      if (a && a.Id) {
+                        loadedAccs.push({
+                          id: String(a.Id),
+                          providerId: String(a.ProviderId || 'cloud'),
+                          displayName: String(a.DisplayName || a.Id),
+                          sourceDeviceId: dev.id,
+                          totalBytes: Number(a.TotalBytes || 0),
+                          usedBytes: Number(a.UsedBytes || 0),
+                          addedAtUtc: dev.pairedAtUtc,
+                        });
+                      }
+                    }
+                  }
+                }
+              } catch {
+                // Skip corrupted secure record
+              }
+            }
+            setSyncedAccounts(loadedAccs);
+          }
           if (d.vaultVerifier && typeof d.vaultVerifier.saltHex === 'string') setVaultVerifierState(d.vaultVerifier);
           if (Array.isArray(d.vaultItems)) setVaultItems(d.vaultItems);
           if (Array.isArray(d.shares)) setShares(d.shares);
@@ -169,8 +210,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         soundEnabled,
         telemetryEnabled,
         pairedDevices,
-        accounts,
-        files,
         vaultVerifier,
         vaultItems,
         shares,
@@ -181,12 +220,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       })
     ).catch(() => {});
   }, [
-    accounts,
     bandwidthReceivedBytes,
     bandwidthSentBytes,
     cacheFolderLabel,
     dismissedUpdateVersion,
-    files,
     hydrated,
     notificationsEnabled,
     onboardingDone,
@@ -200,6 +237,54 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     vaultItems,
     vaultVerifier,
   ]);
+
+  const refreshRemoteDrives = useCallback(async () => {
+    if (pairedDevices.length === 0) {
+      setRemoteDrives([]);
+      setDeviceOnlineMap({});
+      setDrivesError(null);
+      return;
+    }
+    setDrivesRefreshing(true);
+    setDrivesError(null);
+    const nextDrives: RemoteDriveItem[] = [];
+    const nextOnline: Record<string, boolean> = {};
+    let lastErr: string | null = null;
+    for (const dev of pairedDevices) {
+      const token = await getDeviceToken(dev.id);
+      if (!token) {
+        nextOnline[dev.id] = false;
+        lastErr = `Missing secure token for ${dev.name}. Please pair again.`;
+        continue;
+      }
+      const client = new CompanionApiClient({ endpoint: dev.endpoint, bearerToken: token, timeoutMs: 6000 });
+      try {
+        const res = await client.listDrives();
+        nextOnline[dev.id] = true;
+        for (const d of res.drives ?? []) {
+          nextDrives.push({
+            ...d,
+            deviceId: dev.id,
+            deviceName: dev.name,
+            endpoint: dev.endpoint,
+          });
+        }
+      } catch (err) {
+        nextOnline[dev.id] = false;
+        lastErr = `${dev.name} offline (${err instanceof Error ? err.message : 'unreachable'})`;
+      }
+    }
+    setDeviceOnlineMap(nextOnline);
+    setRemoteDrives(nextDrives);
+    setDrivesError(nextDrives.length === 0 ? lastErr : null);
+    setDrivesRefreshing(false);
+  }, [pairedDevices]);
+
+  useEffect(() => {
+    if (hydrated && pairedDevices.length > 0) {
+      refreshRemoteDrives().catch(() => {});
+    }
+  }, [hydrated, pairedDevices.length, refreshRemoteDrives]);
 
   const refreshPublicStats = useCallback(() => {
     Promise.allSettled([
@@ -232,13 +317,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.2';
+    const appVer = Constants.expoConfig?.version ?? '2.2.3';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.2';
+    const appVer = Constants.expoConfig?.version ?? '2.2.3';
     let cancelled = false;
     checkForAppUpdate(appVer)
       .then((res) => {
@@ -251,6 +336,86 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [hydrated]);
+
+  const completeRealPairing = useCallback(
+    async (
+      device: PairedDeviceEntry,
+      bearerToken: string,
+      drives: CompanionDrive[],
+      syncedAccountsJson?: string
+    ) => {
+      await saveDeviceToken(device.id, bearerToken);
+      if (syncedAccountsJson) {
+        await saveSyncedAccounts(device.id, syncedAccountsJson);
+        try {
+          const parsed = JSON.parse(syncedAccountsJson);
+          if (Array.isArray(parsed)) {
+            const mapped: ConnectedCloudAccount[] = parsed
+              .filter((a) => a && a.Id)
+              .map((a) => ({
+                id: String(a.Id),
+                providerId: String(a.ProviderId || 'cloud'),
+                displayName: String(a.DisplayName || a.Id),
+                sourceDeviceId: device.id,
+                totalBytes: Number(a.TotalBytes || 0),
+                usedBytes: Number(a.UsedBytes || 0),
+                addedAtUtc: device.pairedAtUtc,
+              }));
+            setSyncedAccounts((prev) => [
+              ...mapped,
+              ...prev.filter((x) => x.sourceDeviceId !== device.id),
+            ]);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+      setPairedDevices((prev) => [device, ...prev.filter((x) => x.id !== device.id)]);
+      setDeviceOnlineMap((prev) => ({ ...prev, [device.id]: true }));
+      setRemoteDrives((prev) => [
+        ...drives.map((d) => ({
+          ...d,
+          deviceId: device.id,
+          deviceName: device.name,
+          endpoint: device.endpoint,
+        })),
+        ...prev.filter((d) => d.deviceId !== device.id),
+      ]);
+      setDrivesError(null);
+    },
+    []
+  );
+
+  const revokePairedDevice = useCallback(
+    async (id: string): Promise<{ ok: boolean; message: string }> => {
+      const dev = pairedDevices.find((d) => d.id === id);
+      let serverMsg = 'Removed locally.';
+      if (dev) {
+        const token = await getDeviceToken(id);
+        if (token) {
+          try {
+            const client = new CompanionApiClient({ endpoint: dev.endpoint, bearerToken: token, timeoutMs: 5000 });
+            await client.selfRevoke();
+            serverMsg = `Revoked on ${dev.name} and removed.`;
+          } catch {
+            serverMsg = `Could not reach ${dev.name} to confirm revoke; token deleted locally.`;
+          }
+        }
+      }
+      await deleteDeviceToken(id);
+      await deleteSyncedAccounts(id);
+      setPairedDevices((prev) => prev.filter((x) => x.id !== id));
+      setRemoteDrives((prev) => prev.filter((x) => x.deviceId !== id));
+      setSyncedAccounts((prev) => prev.filter((x) => x.sourceDeviceId !== id));
+      setDeviceOnlineMap((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      return { ok: true, message: serverMsg };
+    },
+    [pairedDevices]
+  );
 
   const value = useMemo<AppStateContextValue>(
     () => ({
@@ -274,57 +439,25 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       telemetryEnabled,
       setTelemetryEnabled: setTelemetryEnabledState,
       pairedDevices,
-      addPairedDevice: (d) =>
-        setPairedDevices((prev) => [d, ...prev.filter((x) => x.id !== d.id)]),
-      revokePairedDevice: (id) =>
-        setPairedDevices((prev) => prev.filter((x) => x.id !== id)),
-      accounts,
-      addAccount: (a) =>
-        setAccounts((prev) => [a, ...prev.filter((x) => x.id !== a.id)]),
-      removeAccount: (id) =>
-        setAccounts((prev) => prev.filter((x) => x.id !== id)),
-      files,
-      addFile: (f) => setFiles((prev) => [f, ...prev]),
-      markFileCached: (id) =>
-        setFiles((prev) =>
-          prev.map((f) => {
-            if (f.id === id && !f.cachedLocally) {
-              setTempCacheBytes((b) => b + Math.max(4096, f.sizeBytes));
-              setBandwidthReceivedBytes((b) => b + Math.max(4096, f.sizeBytes));
-              return { ...f, cachedLocally: true };
-            }
-            return f;
-          })
-        ),
+      completeRealPairing,
+      revokePairedDevice,
+      deviceOnlineMap,
+      remoteDrives,
+      drivesRefreshing,
+      drivesError,
+      refreshRemoteDrives,
+      syncedAccounts,
       vaultVerifier,
       setVaultVerifier: setVaultVerifierState,
       vaultItems,
       addVaultItem: (item) => setVaultItems((prev) => [item, ...prev]),
       shares,
-      createShare: (fileName, provider, ttlHours = 24) => {
-        const id = `sh-${Date.now().toString(36)}`;
-        const link: MonitoredShareLink = {
-          id,
-          fileName,
-          provider,
-          url: `https://share.nsclouddrive.local/${id}`,
-          expiresAtUtc: new Date(Date.now() + ttlHours * 3600 * 1000).toISOString(),
-          views: 0,
-          downloads: 0,
-          revoked: false,
-        };
-        setShares((prev) => [link, ...prev]);
-        return link;
-      },
       revokeShare: (id) =>
         setShares((prev) => prev.map((s) => (s.id === id ? { ...s, revoked: true } : s))),
       cacheFolderLabel,
       setCacheFolderLabel: setCacheFolderLabelState,
       tempCacheBytes,
-      clearMobileCache: () => {
-        setTempCacheBytes(0);
-        setFiles((prev) => prev.map((f) => ({ ...f, cachedLocally: false })));
-      },
+      clearMobileCache: () => setTempCacheBytes(0),
       bandwidthSentBytes,
       bandwidthReceivedBytes,
       recordBandwidth: (sent, received) => {
@@ -335,13 +468,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       refreshPublicStats,
     }),
     [
-      accounts,
       availableUpdate,
       bandwidthReceivedBytes,
       bandwidthSentBytes,
       cacheFolderLabel,
+      completeRealPairing,
+      deviceOnlineMap,
       dismissedUpdateVersion,
-      files,
+      drivesError,
+      drivesRefreshing,
       hydrated,
       notificationsEnabled,
       onboardingDone,
@@ -349,8 +484,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       privacyAccepted,
       publicStats,
       refreshPublicStats,
+      refreshRemoteDrives,
+      remoteDrives,
+      revokePairedDevice,
       shares,
       soundEnabled,
+      syncedAccounts,
       telemetryEnabled,
       tempCacheBytes,
       userName,

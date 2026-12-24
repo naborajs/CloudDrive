@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:UsageTelemetryEndpoint = 'https://api.naborajs.me/functions/v1/clouddrive-ping'
 $script:UsageTelemetryMinIntervalHours = 24
-$script:UsageTelemetryDefaultVersion = '2.2.2'
+$script:UsageTelemetryDefaultVersion = '2.2.3'
 
 function Get-UsageTelemetryStatePath {
     [CmdletBinding()]

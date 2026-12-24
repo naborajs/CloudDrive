@@ -159,11 +159,11 @@ def is_safe_relative_path(rel: str, allow_empty: bool = True) -> bool:
     return True
 
 
-def resolve_contained_path(base_root: str, rel_path: str) -> Optional[str]:
-    """Safely resolve rel_path inside base_root, blocking traversal and symlink escapes."""
+def resolve_contained_path(base_root: str, rel_path: str, full_access: bool = False) -> Optional[str]:
+    """Safely resolve rel_path inside base_root, blocking traversal, symlink escapes, and sensitive credential paths."""
     if not is_safe_relative_path(rel_path, allow_empty=True):
         return None
-    if is_forbidden_folder(base_root):
+    if not full_access and is_forbidden_folder(base_root):
         return None
     try:
         real_base = os.path.realpath(base_root)
@@ -171,7 +171,9 @@ def resolve_contained_path(base_root: str, rel_path: str) -> Optional[str]:
         real_target = os.path.realpath(target)
         if os.path.commonpath([real_base, real_target]) != real_base:
             return None
-        if is_forbidden_folder(real_target):
+        if _is_sensitive_subpath(target) or _is_sensitive_subpath(real_target):
+            return None
+        if not full_access and is_forbidden_folder(real_target):
             return None
         return real_target
     except (OSError, ValueError):
@@ -218,6 +220,62 @@ def decrypt_envelope(session_key: bytes, envelope: Dict[str, str], expected_purp
     return json.loads(raw.decode("utf-8"))
 
 
+def _is_sensitive_subpath(raw_path: str) -> bool:
+    norm_posix = raw_path.replace("\\", "/").lower()
+    parts = [p for p in norm_posix.split("/") if p]
+    if ".ssh" in parts:
+        return True
+    has_app = ("nsclouddrive" in parts) or ("ns-clouddrive" in parts)
+    if has_app and (("credentials" in parts) or ("config" in parts) or ("state" in parts)):
+        return True
+    return False
+
+
+def _detect_local_drives() -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    if os.name == "nt":
+        for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            root = f"{ch}:\\"
+            if os.path.isdir(root):
+                out.append((f"disk_{ch.lower()}", root))
+    else:
+        out.append(("disk_root", "/"))
+    return out
+
+
+def _register_code_relay_async(pairing_code_norm: str, pairing_id: str, server_pub_b64u: str, endpoints: List[str], pc_name: str, ttl_seconds: int) -> None:
+    relay_url = os.environ.get("NSCD_PAIR_RELAY_URL", "https://api.naborajs.me/functions/v1/clouddrive-pair").strip()
+    if not relay_url.startswith("https://"):
+        return
+
+    def _worker() -> None:
+        try:
+            import urllib.request
+
+            code_hash = _sha256_hex(f"nscd-pair-code:{pairing_code_norm}".encode("utf-8"))
+            payload = json.dumps({
+                "action": "register",
+                "codeHash": code_hash,
+                "pairingId": pairing_id,
+                "serverPubKey": server_pub_b64u,
+                "endpoints": endpoints,
+                "pcName": pc_name,
+                "ttlSeconds": ttl_seconds,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                relay_url,
+                data=payload,
+                method="POST",
+                headers={"Content-Type": "application/json", "User-Agent": "NSCloudDrive-Companion/2.2.3"},
+            )
+            with urllib.request.urlopen(req, timeout=6):
+                pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def detect_lan_endpoints(port: int, tunnel_url: str = "") -> List[str]:
     endpoints: List[str] = []
     seen = set()
@@ -228,20 +286,36 @@ def detect_lan_endpoints(port: int, tunnel_url: str = "") -> List[str]:
             seen.add(clean)
             endpoints.append(clean)
 
+    # 1. Prefer the real outbound Wi-Fi / Ethernet IP first (zero-packet UDP connect trick).
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("8.8.8.8", 80))
+            primary_ip = sock.getsockname()[0]
+            addr = ipaddress.ip_address(primary_ip)
+            if not addr.is_loopback and not addr.is_unspecified and not addr.is_link_local:
+                _add(f"http://{primary_ip}:{port}")
+        finally:
+            sock.close()
+    except OSError:
+        pass
+
+    # 2. Add any remaining non-loopback, non-APIPA IPv4 interfaces (e.g., Tailscale 100.x.x.x).
     try:
         hostname = socket.gethostname()
         for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
             ip = info[4][0]
             addr = ipaddress.ip_address(ip)
-            if addr.is_loopback or addr.is_unspecified:
+            if addr.is_loopback or addr.is_unspecified or addr.is_link_local:
                 continue
             _add(f"http://{ip}:{port}")
     except OSError:
         pass
 
-    _add(f"http://127.0.0.1:{port}")
     if tunnel_url and tunnel_url.strip().startswith(("https://", "http://")):
         _add(tunnel_url.strip())
+    if not endpoints:
+        _add(f"http://127.0.0.1:{port}")
     return endpoints
 
 
@@ -309,7 +383,7 @@ def _normalize_pairing_code(code: str) -> str:
 
 
 class PairingSession:
-    def __init__(self, pairing_id: str, pin: str, endpoints: List[str], ttl_sec: float = PAIRING_TTL_SECONDS, pairing_code: str = ""):
+    def __init__(self, pairing_id: str, pin: str, endpoints: List[str], ttl_sec: float = PAIRING_TTL_SECONDS, pairing_code: str = "", pc_name: str = "Desktop PC"):
         if not HAS_CRYPTOGRAPHY:
             raise RuntimeError("Python 'cryptography' package is required for X25519 QR pairing")
         self.pairing_id = pairing_id
@@ -317,6 +391,7 @@ class PairingSession:
         self.pairing_code = pairing_code or _generate_pairing_code()
         self.pairing_code_norm = _normalize_pairing_code(self.pairing_code)
         self.endpoints = endpoints
+        self.pc_name = re.sub(r"[\x00-\x1f\x7f]", "", str(pc_name or "Desktop PC")).strip()[:48] or "Desktop PC"
         self.created_at = time.monotonic()
         self.expires_at = self.created_at + ttl_sec
         self.expires_at_iso = (
@@ -350,6 +425,7 @@ class PairingSession:
             "pairingId": self.pairing_id,
             "serverPubKey": self.server_pub_b64u,
             "endpoints": self.endpoints,
+            "pcName": self.pc_name,
             "expiresAt": self.expires_at_iso,
         }
 
@@ -365,6 +441,9 @@ class CompanionState:
         tunnel_url: str = "",
         pairing_ttl_sec: float = PAIRING_TTL_SECONDS,
         admin_token: Optional[str] = None,
+        pc_name: str = "",
+        full_access: bool = False,
+        register_relay: bool = False,
     ):
         self.lock = threading.Lock()
         self.data_dir = data_dir
@@ -380,11 +459,20 @@ class CompanionState:
         self.admin_token: str = admin_token or _b64u_encode(os.urandom(32))
         self._write_admin_token()
 
+        raw_pc_name = pc_name or socket.gethostname() or "Desktop PC"
+        self.pc_name: str = re.sub(r"[\x00-\x1f\x7f]", "", str(raw_pc_name)).strip()[:48] or "Desktop PC"
+        self.full_access: bool = bool(full_access)
+        self.register_relay: bool = bool(register_relay)
+
         self.allowed_folders: Dict[str, str] = {}
+        self._full_access_drives: Dict[str, str] = {}
         for idx, folder in enumerate(allowed_folders or []):
             if folder and os.path.isdir(folder) and not is_forbidden_folder(folder):
                 drive_id = f"pc_{idx + 1}"
                 self.allowed_folders[drive_id] = os.path.realpath(folder)
+        if self.full_access:
+            for d_id, d_path in _detect_local_drives():
+                self._full_access_drives[d_id] = d_path
 
         self.accounts_provider = accounts_provider or (lambda: [])
         self.transfers_provider = transfers_provider or (lambda: [])
@@ -472,15 +560,47 @@ class CompanionState:
             pin = f"{secrets.randbelow(1000000):06d}"
             pairing_code = _generate_pairing_code()
             endpoints = detect_lan_endpoints(self.bound_port, self.tunnel_url)
-            session = PairingSession(pairing_id, pin, endpoints, ttl_sec=self.pairing_ttl_sec, pairing_code=pairing_code)
+            session = PairingSession(
+                pairing_id,
+                pin,
+                endpoints,
+                ttl_sec=self.pairing_ttl_sec,
+                pairing_code=pairing_code,
+                pc_name=self.pc_name,
+            )
             self.pairings[pairing_id] = session
+            qr_obj = session.qr_payload()
+            if self.register_relay:
+                _register_code_relay_async(
+                    session.pairing_code_norm,
+                    pairing_id,
+                    session.server_pub_b64u,
+                    endpoints,
+                    self.pc_name,
+                    int(self.pairing_ttl_sec),
+                )
             return {
                 "pairingId": pairing_id,
                 "pin": pin,
                 "pairingCode": pairing_code,
-                "qrPayload": session.qr_payload(),
+                "pcName": self.pc_name,
+                "qrPayload": qr_obj,
                 "expiresAt": session.expires_at_iso,
             }
+
+    def list_pending_pairings(self) -> List[Dict[str, Any]]:
+        with self.lock:
+            self._prune_expired_locked()
+            out: List[Dict[str, Any]] = []
+            for sess in self.pairings.values():
+                if sess.state == "pending_approval" and not sess.is_expired():
+                    out.append({
+                        "pairingId": sess.pairing_id,
+                        "deviceName": sess.device_name,
+                        "mode": sess.mode,
+                        "expiresAt": sess.expires_at_iso,
+                    })
+            return out
 
     def handshake_by_code(self, pairing_code: str, client_pub_b64u: str, device_name: str, mode: str) -> Tuple[int, Dict[str, Any]]:
         norm = _normalize_pairing_code(pairing_code)
@@ -789,6 +909,23 @@ class CompanionState:
                 "freeBytes": free,
                 "online": os.path.isdir(path),
             })
+        if self.full_access:
+            for drive_id, path in self._full_access_drives.items():
+                try:
+                    usage = shutil.disk_usage(path)
+                    total, used, free = usage.total, usage.used, usage.free
+                except OSError:
+                    total = used = free = 0
+                label = f"Local Disk ({path.rstrip(os.sep)})" if os.name == "nt" else "System Root (/)"
+                drives.append({
+                    "id": drive_id,
+                    "provider": "local-pc",
+                    "name": label,
+                    "totalBytes": total,
+                    "usedBytes": used,
+                    "freeBytes": free,
+                    "online": os.path.isdir(path),
+                })
         for acc in self.accounts_provider():
             if isinstance(acc, dict) and acc.get("Id"):
                 drives.append({
@@ -805,12 +942,22 @@ class CompanionState:
     def resolve_drive_root(self, drive_id: str) -> Optional[str]:
         if drive_id in self.allowed_folders:
             return self.allowed_folders[drive_id]
+        if self.full_access and drive_id in self._full_access_drives:
+            return self._full_access_drives[drive_id]
         for acc in self.accounts_provider():
             if isinstance(acc, dict) and str(acc.get("Id")) == drive_id:
                 mp = str(acc.get("MountPoint") or "")
-                if mp and os.path.isdir(mp) and not is_forbidden_folder(mp):
+                if mp and os.path.isdir(mp) and not _is_sensitive_subpath(mp):
                     return os.path.realpath(mp)
         return None
+
+    def is_full_access_drive(self, drive_id: str) -> bool:
+        if self.full_access and drive_id in self._full_access_drives:
+            return True
+        for acc in self.accounts_provider():
+            if isinstance(acc, dict) and str(acc.get("Id")) == drive_id:
+                return True
+        return False
 
     def _prune_expired_locked(self) -> None:
         now = time.monotonic()
@@ -911,8 +1058,16 @@ def make_companion_handler(state: CompanionState):
                     "ok": True,
                     "protocol": "v1",
                     "service": "NSCloudDrive Companion API",
+                    "pcName": state.pc_name,
+                    "fullAccess": state.full_access,
                     "cryptoAvailable": HAS_CRYPTOGRAPHY,
                 })
+                return
+
+            if path == "/api/v1/pair/pending":
+                if not self._require_loopback_admin():
+                    return
+                self._send_json({"pending": state.list_pending_pairings()})
                 return
 
             if path.startswith("/api/v1/pair/status/"):
@@ -960,15 +1115,17 @@ def make_companion_handler(state: CompanionState):
                 if not root:
                     self._send_json({"error": "Drive not found or not allowlisted"}, 404)
                     return
-                target = resolve_contained_path(root, rel)
-                if not target or not os.path.isdir(target):
+                target = resolve_contained_path(root, rel, full_access=state.is_full_access_drive(drive_id))
+                if not target or not os.path.isdir(target) or _is_sensitive_subpath(target):
                     self._send_json({"error": "Directory not accessible"}, 400)
                     return
                 entries = []
                 try:
                     with os.scandir(target) as it:
                         for entry in it:
-                            if is_forbidden_folder(entry.path):
+                            if _is_sensitive_subpath(entry.path):
+                                continue
+                            if not state.full_access and is_forbidden_folder(entry.path):
                                 continue
                             try:
                                 st = entry.stat(follow_symlinks=False)
@@ -996,8 +1153,8 @@ def make_companion_handler(state: CompanionState):
                 if not root:
                     self._send_json({"error": "Drive not found or not allowlisted"}, 404)
                     return
-                target = resolve_contained_path(root, rel)
-                if not target or not os.path.isfile(target):
+                target = resolve_contained_path(root, rel, full_access=state.is_full_access_drive(drive_id))
+                if not target or not os.path.isfile(target) or _is_sensitive_subpath(target):
                     self._send_json({"error": "File not found"}, 404)
                     return
                 file_size = os.path.getsize(target)
@@ -1143,6 +1300,9 @@ def make_companion_handler(state: CompanionState):
                 if not rel or not is_safe_relative_path(rel, allow_empty=False):
                     self._send_json({"error": "Invalid share path"}, 400)
                     return
+                if _is_sensitive_subpath(rel):
+                    self._send_json({"error": "Invalid share path"}, 400)
+                    return
                 try:
                     created = state.create_share_link(drive_id, rel, provider=provider, ttl_hours=ttl_hours)
                 except ValueError as exc:
@@ -1195,8 +1355,8 @@ def make_companion_handler(state: CompanionState):
                 if not root:
                     self._send_json({"error": "Drive not found or not allowlisted"}, 404)
                     return
-                dest = resolve_contained_path(root, rel)
-                if not dest or os.path.isdir(dest):
+                dest = resolve_contained_path(root, rel, full_access=state.is_full_access_drive(drive_id))
+                if not dest or os.path.isdir(dest) or _is_sensitive_subpath(dest):
                     self._send_json({"error": "Invalid destination path"}, 400)
                     return
                 with state.lock:
@@ -1264,8 +1424,8 @@ def make_companion_handler(state: CompanionState):
                             return
                         # Re-validate containment immediately prior to move to defeat TOCTOU symlink swaps.
                         root = state.resolve_drive_root(popped["driveId"])
-                        dest = resolve_contained_path(root, popped["rel"]) if root else None
-                        if not dest or os.path.isdir(dest):
+                        dest = resolve_contained_path(root, popped["rel"], full_access=state.is_full_access_drive(popped["driveId"])) if root else None
+                        if not dest or os.path.isdir(dest) or _is_sensitive_subpath(dest):
                             os.unlink(temp_path)
                             self._send_json({"error": "Destination path is no longer allowed"}, 400)
                             return
@@ -1390,9 +1550,32 @@ if __name__ == "__main__":
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--allow", action="append", default=[])
     parser.add_argument("--tunnel-url", default="")
+    parser.add_argument("--pc-name", default="")
+    parser.add_argument("--full-access", action="store_true")
+    parser.add_argument("--relay", action="store_true")
+    parser.add_argument("--accounts-json", default="")
     args = parser.parse_args()
 
-    st = CompanionState(args.data_dir, allowed_folders=args.allow, tunnel_url=args.tunnel_url)
+    def _load_accounts() -> List[Dict[str, Any]]:
+        if not args.accounts_json or not os.path.isfile(args.accounts_json):
+            return []
+        try:
+            with open(args.accounts_json, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    st = CompanionState(
+        args.data_dir,
+        allowed_folders=args.allow,
+        accounts_provider=_load_accounts,
+        sync_bundle_provider=lambda: {"accounts": _load_accounts()},
+        tunnel_url=args.tunnel_url,
+        pc_name=args.pc_name,
+        full_access=args.full_access,
+        register_relay=args.relay,
+    )
     srv = create_companion_server(st, args.host, args.port)
     print(f"COMPANION_LISTENING http://{args.host}:{st.bound_port}", flush=True)
     try:

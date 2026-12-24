@@ -144,6 +144,8 @@ function Get-DefaultSettings {
         CompanionPort = 0
         CompanionAllowedFolders = @()
         CompanionTunnelUrl = ''
+        CompanionPcName = ''
+        CompanionFullAccess = $false
 
         # UI Presentation Order
         CardDisplayOrder = @()
@@ -257,6 +259,8 @@ function Get-NSCloudDriveSettings {
             CompanionPort = if ($json.PSObject.Properties['CompanionPort'] -and $null -ne $json.CompanionPort -and [int]$json.CompanionPort -ge 0 -and [int]$json.CompanionPort -le 65535) { [int]$json.CompanionPort } else { $defaults.CompanionPort }
             CompanionAllowedFolders = if ($json.PSObject.Properties['CompanionAllowedFolders'] -and $json.CompanionAllowedFolders) { @($json.CompanionAllowedFolders | ForEach-Object { [string]$_ }) } else { @() }
             CompanionTunnelUrl = if ($json.PSObject.Properties['CompanionTunnelUrl'] -and -not [string]::IsNullOrEmpty($json.CompanionTunnelUrl) -and ([string]$json.CompanionTunnelUrl -match '^https?://')) { ([string]$json.CompanionTunnelUrl).Trim() } else { $defaults.CompanionTunnelUrl }
+            CompanionPcName = if ($json.PSObject.Properties['CompanionPcName'] -and -not [string]::IsNullOrWhiteSpace([string]$json.CompanionPcName)) { ([string]$json.CompanionPcName).Trim() } else { $defaults.CompanionPcName }
+            CompanionFullAccess = if ($json.PSObject.Properties['CompanionFullAccess'] -and $null -ne $json.CompanionFullAccess) { [bool]$json.CompanionFullAccess } else { $defaults.CompanionFullAccess }
 
             # UI Presentation Order
             CardDisplayOrder = if ($json.PSObject.Properties['CardDisplayOrder'] -and $json.CardDisplayOrder) { @($json.CardDisplayOrder | ForEach-Object { [string]$_ }) } else { @() }

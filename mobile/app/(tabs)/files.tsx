@@ -1,14 +1,31 @@
-import React, { useMemo, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Linking,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLocalSearchParams } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
+import { Image } from 'expo-image';
 import * as DocumentPicker from 'expo-document-picker';
-import * as Clipboard from 'expo-clipboard';
+import * as FileSystem from 'expo-file-system/legacy';
+import { File as ExpoFile } from 'expo-file-system';
+import * as Crypto from 'expo-crypto';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../../src/components/GlidingCaretInput';
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import { useAppState, UserFileEntry } from '../../src/components/AppStateContext';
+import { RemoteDriveItem, useAppState } from '../../src/components/AppStateContext';
+import { CompanionApiClient, CompanionFileEntry } from '../../src/lib/companionClient';
+import { getDeviceToken } from '../../src/lib/secureTokens';
 import {
   authenticateWithBiometrics,
   buildEncryptedVaultEntry,
@@ -18,6 +35,24 @@ import {
 } from '../../src/lib/vault';
 import { playSfx } from '../../src/lib/sfx';
 
+const PHONE_SOURCE_ID = '__this_phone__';
+const DOWNLOAD_CACHE_SUBDIR = 'nscd-downloads';
+const UPLOAD_CHUNK_BYTES = 512 * 1024;
+
+interface DisplayFileItem {
+  key: string;
+  name: string;
+  isDir: boolean;
+  sizeBytes?: number;
+  subtitle: string;
+  badge: string;
+  uri?: string;
+  mediaType?: MediaLibrary.MediaTypeValue;
+  modifiedLabel?: string;
+  rawPhone?: MediaLibrary.Asset;
+  rawRemote?: CompanionFileEntry;
+}
+
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -25,82 +60,401 @@ function formatBytes(v: number): string {
   return `${(v / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
 }
 
+function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.round(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function joinRelPath(base: string, name: string): string {
+  const cleanBase = base.replace(/^\/+|\/+$/g, '');
+  const cleanName = name.replace(/^\/+|\/+$/g, '');
+  return cleanBase ? `${cleanBase}/${cleanName}` : cleanName;
+}
+
+function parentRelPath(p: string): string {
+  const clean = p.replace(/^\/+|\/+$/g, '');
+  const idx = clean.lastIndexOf('/');
+  return idx === -1 ? '' : clean.slice(0, idx);
+}
+
+function safeCacheName(name: string): string {
+  return name.replace(/[^A-Za-z0-9._-]/g, '_') || 'download.bin';
+}
+
+function bytesToHex(buf: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function driveSourceKey(d: { deviceId: string; id: string }): string {
+  return `${d.deviceId}:${d.id}`;
+}
+
 export default function FilesScreen() {
   const { theme } = useAppTheme();
   const {
-    files,
-    addFile,
-    markFileCached,
+    remoteDrives,
     vaultVerifier,
     setVaultVerifier,
     vaultItems,
     addVaultItem,
-    createShare,
     recordBandwidth,
   } = useAppState();
+  const params = useLocalSearchParams<{ driveId?: string; deviceId?: string }>();
   const insets = useSafeAreaInsets();
   const c = theme.colors;
 
+  const findMatchingDrive = useCallback(
+    (driveId: string, deviceId: string): RemoteDriveItem | undefined => {
+      if (!driveId) return undefined;
+      if (deviceId) {
+        return remoteDrives.find((d) => d.deviceId === deviceId && d.id === driveId);
+      }
+      return remoteDrives.find((d) => d.id === driveId);
+    },
+    [remoteDrives]
+  );
+
+  const [selectedSourceKey, setSelectedSourceKey] = useState<string>(() => {
+    const requestedDrive = typeof params.driveId === 'string' ? params.driveId : '';
+    const requestedDevice = typeof params.deviceId === 'string' ? params.deviceId : '';
+    const match = findMatchingDrive(requestedDrive, requestedDevice);
+    return match ? driveSourceKey(match) : PHONE_SOURCE_ID;
+  });
+
+  // Auto-select drive passed from Drives tab
+  useEffect(() => {
+    const requestedDrive = typeof params.driveId === 'string' ? params.driveId : '';
+    const requestedDevice = typeof params.deviceId === 'string' ? params.deviceId : '';
+    const match = findMatchingDrive(requestedDrive, requestedDevice);
+    if (match) {
+      setSelectedSourceKey(driveSourceKey(match));
+      setCurrentPath('');
+    }
+  }, [findMatchingDrive, params.deviceId, params.driveId]);
+
+  // Fallback to This Phone if selected remote drive disappears
+  const activeDrive: RemoteDriveItem | null = useMemo(() => {
+    if (selectedSourceKey === PHONE_SOURCE_ID) return null;
+    return remoteDrives.find((d) => driveSourceKey(d) === selectedSourceKey) ?? null;
+  }, [remoteDrives, selectedSourceKey]);
+
+  const activeDriveId = activeDrive?.id ?? null;
+  const activeDriveDeviceId = activeDrive?.deviceId ?? null;
+  const activeDriveEndpoint = activeDrive?.endpoint ?? null;
+  const activeDriveName = activeDrive?.name ?? '';
+  const activeDriveDeviceName = activeDrive?.deviceName ?? '';
+
+  const isPhoneMode = activeDrive === null;
+
   const [query, setQuery] = useState('');
   const [gridView, setGridView] = useState(false);
-  const [previewFile, setPreviewFile] = useState<UserFileEntry | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Personal Encrypted Vault state
+  // Remote drive state
+  const [currentPath, setCurrentPath] = useState('');
+  const [remoteEntries, setRemoteEntries] = useState<CompanionFileEntry[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  // This Phone MediaLibrary state
+  const [phonePermission, setPhonePermission] = useState<MediaLibrary.PermissionResponse | null>(null);
+  const [phoneAssets, setPhoneAssets] = useState<MediaLibrary.Asset[]>([]);
+  const [phoneLoading, setPhoneLoading] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [selectedPhoneAsset, setSelectedPhoneAsset] = useState<MediaLibrary.Asset | null>(null);
+
+  // Personal Encrypted Vault state (Preview)
   const [vaultOpen, setVaultOpen] = useState(false);
   const [vaultUnlocked, setVaultUnlocked] = useState(false);
   const [vaultPassInput, setVaultPassInput] = useState('');
   const [vaultError, setVaultError] = useState('');
   const [vaultActivePass, setVaultActivePass] = useState('');
 
-  const flashToast = (msg: string) => {
+  const flashToast = useCallback((msg: string, durationMs = 3000) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 2400);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, durationMs);
+  }, []);
+
+  const loadPhoneAssets = useCallback(async (askPermission: boolean) => {
+    setPhoneLoading(true);
+    setPhoneError(null);
+    try {
+      const perm = askPermission
+        ? await MediaLibrary.requestPermissionsAsync()
+        : await MediaLibrary.getPermissionsAsync();
+      setPhonePermission(perm);
+      if (!perm.granted) {
+        setPhoneAssets([]);
+        return;
+      }
+      const page = await MediaLibrary.getAssetsAsync({
+        first: 60,
+        sortBy: [MediaLibrary.SortBy.creationTime],
+        mediaType: [
+          MediaLibrary.MediaType.photo,
+          MediaLibrary.MediaType.video,
+          MediaLibrary.MediaType.audio,
+        ],
+      });
+      setPhoneAssets(page.assets ?? []);
+    } catch (err) {
+      setPhoneError(err instanceof Error ? err.message : 'Could not read device media library.');
+    } finally {
+      setPhoneLoading(false);
+    }
+  }, []);
+
+  const loadRemoteFiles = useCallback(async (drive: RemoteDriveItem, relPath: string) => {
+    setRemoteLoading(true);
+    setRemoteError(null);
+    try {
+      const token = await getDeviceToken(drive.deviceId);
+      if (!token) {
+        setRemoteEntries([]);
+        setRemoteError(`Missing secure token for ${drive.deviceName}. Please pair again.`);
+        return;
+      }
+      const client = new CompanionApiClient({ endpoint: drive.endpoint, bearerToken: token });
+      const res = await client.listFiles(drive.id, relPath);
+      const sorted = [...(res.entries ?? [])].sort((a, b) => {
+        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      setRemoteEntries(sorted);
+    } catch (err) {
+      setRemoteEntries([]);
+      setRemoteError(err instanceof Error ? err.message : 'Could not list files from PC.');
+    } finally {
+      setRemoteLoading(false);
+    }
+  }, []);
+
+  // Load device media when This Phone tab is active
+  useEffect(() => {
+    if (isPhoneMode) {
+      loadPhoneAssets(false).catch(() => {});
+    }
+  }, [isPhoneMode, loadPhoneAssets]);
+
+  // Load remote directory when active drive identity or path changes
+  useEffect(() => {
+    if (activeDriveId && activeDriveDeviceId && activeDriveEndpoint) {
+      loadRemoteFiles(
+        {
+          id: activeDriveId,
+          deviceId: activeDriveDeviceId,
+          endpoint: activeDriveEndpoint,
+          deviceName: activeDriveDeviceName,
+          name: activeDriveName,
+          provider: activeDrive?.provider ?? '',
+          totalBytes: activeDrive?.totalBytes ?? 0,
+          usedBytes: activeDrive?.usedBytes ?? 0,
+          freeBytes: activeDrive?.freeBytes ?? 0,
+          online: activeDrive?.online ?? true,
+        },
+        currentPath
+      ).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDriveDeviceId, activeDriveEndpoint, activeDriveId, currentPath, loadRemoteFiles]);
+
+  const selectSource = (key: string) => {
+    if (key === selectedSourceKey) return;
+    playSfx('tap');
+    Haptics.selectionAsync().catch(() => {});
+    setSelectedSourceKey(key);
+    setCurrentPath('');
+    setRemoteError(null);
+    setPhoneError(null);
   };
 
-  const filtered = useMemo(() => {
+  const displayItems: DisplayFileItem[] = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return files;
-    return files.filter((f) => f.name.toLowerCase().includes(q) || f.provider.toLowerCase().includes(q));
-  }, [files, query]);
+    if (isPhoneMode) {
+      return phoneAssets
+        .filter((a) => !q || a.filename.toLowerCase().includes(q) || a.mediaType.toLowerCase().includes(q))
+        .map((a) => {
+          const ext = (a.filename.split('.').pop() || a.mediaType || 'FILE').slice(0, 4).toUpperCase();
+          const dur = formatDuration(a.duration);
+          const dims = a.width > 0 && a.height > 0 ? `${a.width}×${a.height}` : '';
+          const typeLabel = a.mediaType.toUpperCase();
+          const subtitle = [typeLabel, dur || dims].filter(Boolean).join(' · ');
+          return {
+            key: `phone:${a.id}`,
+            name: a.filename,
+            isDir: false,
+            subtitle: subtitle || 'Device media',
+            badge: ext,
+            uri: a.uri,
+            mediaType: a.mediaType,
+            rawPhone: a,
+          };
+        });
+    }
+
+    return remoteEntries
+      .filter((e) => !q || e.name.toLowerCase().includes(q))
+      .map((e) => {
+        const ext = e.isDir ? 'DIR' : (e.name.split('.').pop() || 'FILE').slice(0, 4).toUpperCase();
+        const modDate = e.modifiedUtc ? new Date(e.modifiedUtc) : null;
+        const modLabel =
+          modDate && !Number.isNaN(modDate.getTime()) ? modDate.toLocaleDateString() : undefined;
+        return {
+          key: `remote:${currentPath}/${e.name}`,
+          name: e.name,
+          isDir: e.isDir,
+          sizeBytes: e.sizeBytes,
+          subtitle: e.isDir
+            ? 'Folder'
+            : [formatBytes(e.sizeBytes), modLabel].filter(Boolean).join(' · '),
+          badge: ext,
+          modifiedLabel: modLabel,
+          rawRemote: e,
+        };
+      });
+  }, [currentPath, isPhoneMode, phoneAssets, query, remoteEntries]);
+
+  const handleDownloadRemoteFile = async (drive: RemoteDriveItem, entry: CompanionFileEntry) => {
+    if (busyAction) return;
+    const cacheRoot = FileSystem.cacheDirectory;
+    if (!cacheRoot) {
+      playSfx('error');
+      flashToast('App cache directory is unavailable.');
+      return;
+    }
+
+    playSfx('tap');
+    setBusyAction(`Downloading ${entry.name}...`);
+    const dirUri = `${cacheRoot}${DOWNLOAD_CACHE_SUBDIR}/`;
+    const destUri = `${dirUri}${safeCacheName(entry.name)}`;
+
+    try {
+      const token = await getDeviceToken(drive.deviceId);
+      if (!token) {
+        throw new Error(`Missing secure token for ${drive.deviceName}.`);
+      }
+      await FileSystem.makeDirectoryAsync(dirUri, { intermediates: true });
+      const client = new CompanionApiClient({ endpoint: drive.endpoint, bearerToken: token });
+      const fullPath = joinRelPath(currentPath, entry.name);
+      const resumable = FileSystem.createDownloadResumable(
+        client.downloadUrl(drive.id, fullPath),
+        destUri,
+        { headers: client.getAuthHeaders() },
+        (prog) => {
+          if (prog.totalBytesExpectedToWrite > 0) {
+            const pct = Math.min(100, Math.round((prog.totalBytesWritten / prog.totalBytesExpectedToWrite) * 100));
+            setBusyAction(`Downloading ${entry.name} (${pct}%)...`);
+          }
+        }
+      );
+      const result = await resumable.downloadAsync();
+      if (!result || result.status < 200 || result.status >= 300) {
+        await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
+        throw new Error(`Download failed (HTTP ${result?.status ?? 0}).`);
+      }
+      const dlInfo = await FileSystem.getInfoAsync(destUri);
+      const savedSize = dlInfo.exists && typeof dlInfo.size === 'number' ? dlInfo.size : entry.sizeBytes;
+      recordBandwidth(0, savedSize);
+      playSfx('success');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      flashToast(`Saved to app cache: ${entry.name}`, 4000);
+    } catch (err) {
+      await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
+      playSfx('error');
+      flashToast(err instanceof Error ? err.message : `Failed to download ${entry.name}.`, 4500);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleItemPress = (item: DisplayFileItem) => {
+    if (item.rawPhone) {
+      playSfx('tap');
+      setSelectedPhoneAsset(item.rawPhone);
+      return;
+    }
+    if (!activeDrive || !item.rawRemote) return;
+    if (item.isDir) {
+      playSfx('tap');
+      setCurrentPath((prev) => joinRelPath(prev, item.name));
+      return;
+    }
+    handleDownloadRemoteFile(activeDrive, item.rawRemote).catch(() => {});
+  };
 
   const handleUpload = async () => {
+    if (busyAction) return;
     playSfx('tap');
+
+    if (!activeDrive) {
+      flashToast(
+        remoteDrives.length > 0
+          ? 'Select a PC drive tab above to upload files.'
+          : 'Pair a PC first to upload files to your drives.',
+        3500
+      );
+      return;
+    }
+
     try {
       const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
       if (res.canceled || !res.assets || res.assets.length === 0) return;
       const asset = res.assets[0];
-      const sz = Number(asset.size ?? 0);
-      addFile({
-        id: `f-${Date.now().toString(36)}`,
-        name: asset.name,
-        provider: 'device',
-        sizeBytes: sz,
-        isDir: false,
-        cachedLocally: true,
-        addedAtUtc: new Date().toISOString(),
+      setBusyAction(`Preparing ${asset.name}...`);
+
+      const token = await getDeviceToken(activeDrive.deviceId);
+      if (!token) {
+        throw new Error(`Missing secure token for ${activeDrive.deviceName}.`);
+      }
+
+      const fileBytes = await new ExpoFile(asset.uri).bytes();
+      const digestBuf = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, fileBytes);
+      const sha256Hex = bytesToHex(digestBuf);
+      const remoteRelPath = joinRelPath(currentPath, asset.name);
+
+      const client = new CompanionApiClient({
+        endpoint: activeDrive.endpoint,
+        bearerToken: token,
+        timeoutMs: 30000,
       });
-      recordBandwidth(sz, 0);
+
+      const { uploadId } = await client.initUpload(
+        activeDrive.id,
+        remoteRelPath,
+        fileBytes.byteLength,
+        sha256Hex
+      );
+
+      let offset = 0;
+      while (offset < fileBytes.byteLength) {
+        const end = Math.min(offset + UPLOAD_CHUNK_BYTES, fileBytes.byteLength);
+        const chunk = fileBytes.subarray(offset, end);
+        const pct = Math.min(99, Math.round((end / Math.max(1, fileBytes.byteLength)) * 100));
+        setBusyAction(`Uploading ${asset.name} (${pct}%)...`);
+        await client.uploadChunk(uploadId, offset, chunk);
+        offset = end;
+      }
+
+      await client.completeUpload(uploadId);
+      recordBandwidth(fileBytes.byteLength, 0);
       playSfx('success');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      flashToast(`Added ${asset.name}`);
-    } catch {
+      flashToast(`Uploaded ${asset.name} (${formatBytes(fileBytes.byteLength)}).`, 4000);
+      await loadRemoteFiles(activeDrive, currentPath);
+    } catch (err) {
       playSfx('error');
-      flashToast('Could not pick file.');
+      flashToast(err instanceof Error ? err.message : 'Upload failed.', 4500);
+    } finally {
+      setBusyAction(null);
     }
-  };
-
-  const handleOpenPreview = (file: UserFileEntry) => {
-    playSfx('tap');
-    markFileCached(file.id);
-    setPreviewFile({ ...file, cachedLocally: true });
-  };
-
-  const handleShare = async (file: UserFileEntry) => {
-    const link = createShare(file.name, file.provider, 24);
-    await Clipboard.setStringAsync(link.url).catch(() => {});
-    playSfx('success');
-    flashToast('Secured share link copied (revocable in Activity).');
   };
 
   const openVault = async () => {
@@ -158,6 +512,10 @@ export default function FilesScreen() {
     }
   };
 
+  const isLoading = isPhoneMode ? phoneLoading : remoteLoading;
+  const activeError = isPhoneMode ? phoneError : remoteError;
+  const phoneNeedsPermission = isPhoneMode && !phoneLoading && !phonePermission?.granted;
+
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
       <View style={[styles.headerWrap, { paddingTop: Math.max(10, insets.top + 6) }]}>
@@ -165,6 +523,19 @@ export default function FilesScreen() {
           <View style={styles.titleRow}>
             <Text style={[styles.title, { color: c.foreground }]}>Files</Text>
             <View style={styles.toolbarActions}>
+              <Pressable
+                onPress={() => {
+                  playSfx('tap');
+                  if (isPhoneMode) {
+                    loadPhoneAssets(false).catch(() => {});
+                  } else if (activeDrive) {
+                    loadRemoteFiles(activeDrive, currentPath).catch(() => {});
+                  }
+                }}
+                style={[styles.iconPill, { backgroundColor: c.secondary, borderColor: c.border }]}
+              >
+                <Text style={{ color: c.foreground, fontSize: 12, fontWeight: '600' }}>Refresh</Text>
+              </Pressable>
               <Pressable
                 onPress={() => {
                   playSfx('tap');
@@ -177,148 +548,300 @@ export default function FilesScreen() {
                 </Text>
               </Pressable>
               <Pressable
+                disabled={Boolean(busyAction)}
                 onPress={handleUpload}
                 style={({ pressed }) => [
                   styles.uploadPill,
                   { backgroundColor: c.primary },
                   pressed && { transform: [{ scale: 0.95 }] },
+                  busyAction && { opacity: 0.6 },
                 ]}
               >
                 <Text style={{ color: c.primaryForeground, fontSize: 12.5, fontWeight: '600' }}>↑ Upload</Text>
               </Pressable>
             </View>
           </View>
+
           <GlidingCaretInput
             theme={theme}
             value={query}
             onChangeText={setQuery}
-            placeholder="Search files..."
+            placeholder={isPhoneMode ? 'Search phone media...' : `Search ${activeDrive.name}...`}
             autoCapitalize="none"
             autoCorrect={false}
           />
+
+          {/* Horizontal source selector pills */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.sourcePillsRow}
+          >
+            <Pressable
+              onPress={() => selectSource(PHONE_SOURCE_ID)}
+              style={[
+                styles.sourcePill,
+                {
+                  backgroundColor: isPhoneMode ? c.primary : c.secondary,
+                  borderColor: isPhoneMode ? 'transparent' : c.border,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: isPhoneMode ? c.primaryForeground : c.foreground,
+                  fontSize: 12,
+                  fontWeight: '600',
+                }}
+              >
+                This Phone
+              </Text>
+            </Pressable>
+            {remoteDrives.map((d) => {
+              const key = driveSourceKey(d);
+              const selected = selectedSourceKey === key;
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => selectSource(key)}
+                  style={[
+                    styles.sourcePill,
+                    {
+                      backgroundColor: selected ? c.primary : c.secondary,
+                      borderColor: selected ? 'transparent' : c.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: selected ? c.primaryForeground : c.foreground,
+                      fontSize: 12,
+                      fontWeight: '600',
+                    }}
+                  >
+                    {d.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </LiquidGlassSurface>
       </View>
 
+      {busyAction ? (
+        <View style={[styles.toastBar, styles.busyRow, { backgroundColor: c.card, borderColor: c.primary }]}>
+          <ActivityIndicator size="small" color={c.primary} />
+          <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 12.5, flex: 1 }}>
+            {busyAction}
+          </Text>
+        </View>
+      ) : null}
+
       {toast ? (
         <View style={[styles.toastBar, { backgroundColor: c.card, borderColor: c.border }]}>
-          <Text style={{ color: c.foreground, fontSize: 12.5 }}>{toast}</Text>
+          <Text style={{ color: c.foreground, fontSize: 12.5, lineHeight: 18 }}>{toast}</Text>
+        </View>
+      ) : null}
+
+      {activeDrive && currentPath ? (
+        <View style={[styles.breadcrumbBar, { backgroundColor: c.card, borderColor: c.border }]}>
+          <Pressable
+            onPress={() => {
+              playSfx('tap');
+              setCurrentPath((prev) => parentRelPath(prev));
+            }}
+            style={[styles.backBtn, { backgroundColor: c.secondary, borderColor: c.border }]}
+          >
+            <Text style={{ color: c.foreground, fontSize: 12, fontWeight: '600' }}>← Back</Text>
+          </Pressable>
+          <Text numberOfLines={1} style={[styles.breadcrumbText, { color: c.mutedForeground }]}>
+            {activeDrive.name} / {currentPath}
+          </Text>
         </View>
       ) : null}
 
       <FlashList
         key={gridView ? 'grid-2' : 'list-1'}
         numColumns={gridView ? 2 : 1}
-        data={filtered}
-        keyExtractor={(item) => item.id}
+        data={phoneNeedsPermission ? [] : displayItems}
+        keyExtractor={(item) => item.key}
         contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: insets.bottom + 104 }}
         ListHeaderComponent={
-          <Pressable
-            onPress={openVault}
-            style={({ pressed }) => [
-              styles.vaultCard,
-              { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card },
-              pressed && { transform: [{ scale: 0.98 }] },
-            ]}
-          >
-            <View style={[styles.vaultIcon, { backgroundColor: c.secondary, borderColor: c.border }]}>
-              <Text style={{ fontSize: 16 }}>🔒</Text>
-            </View>
-            <View style={styles.meta}>
-              <Text style={[styles.name, { color: c.foreground }]}>Personal Vault (Preview)</Text>
-              <Text style={[styles.sub, { color: c.mutedForeground }]}>
-                {vaultVerifier ? `Locked · ${vaultItems.length} encrypted file(s)` : 'Set password + fingerprint lock'}
-              </Text>
-            </View>
-            <Text style={{ color: c.mutedForeground, fontSize: 13, fontWeight: '600' }}>Open</Text>
-          </Pressable>
-        }
-        ListEmptyComponent={
-          <View style={[styles.emptyBox, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-            <Text style={[styles.name, { color: c.foreground }]}>No files yet</Text>
-            <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center', marginTop: 4 }]}>
-              Tap Upload to add files or pair your PC to browse synced folders.
-            </Text>
+          <View>
+            <Pressable
+              onPress={openVault}
+              style={({ pressed }) => [
+                styles.vaultCard,
+                { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card },
+                pressed && { transform: [{ scale: 0.98 }] },
+              ]}
+            >
+              <View style={[styles.vaultIcon, { backgroundColor: c.secondary, borderColor: c.border }]}>
+                <Text style={{ fontSize: 16 }}>🔒</Text>
+              </View>
+              <View style={styles.meta}>
+                <Text style={[styles.name, { color: c.foreground }]}>Personal Vault (Preview)</Text>
+                <Text style={[styles.sub, { color: c.mutedForeground }]}>
+                  {vaultVerifier ? `Locked · ${vaultItems.length} encrypted file(s)` : 'Set password + fingerprint lock'}
+                </Text>
+              </View>
+              <Text style={{ color: c.mutedForeground, fontSize: 13, fontWeight: '600' }}>Open</Text>
+            </Pressable>
+
+            {activeError ? (
+              <View style={[styles.errorBox, { backgroundColor: c.card, borderColor: c.destructive, borderRadius: theme.radius.card }]}>
+                <Text style={{ color: c.destructive, fontSize: 12.5, lineHeight: 18 }}>{activeError}</Text>
+              </View>
+            ) : null}
+
+            {isLoading ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator size="small" color={c.primary} />
+                <Text style={{ color: c.mutedForeground, fontSize: 12.5 }}>
+                  {isPhoneMode ? 'Loading phone media...' : `Loading ${activeDrive?.name ?? 'drive'}...`}
+                </Text>
+              </View>
+            ) : null}
           </View>
         }
-        renderItem={({ item }) => (
-          <Pressable
-            onPress={() => handleOpenPreview(item)}
-            style={({ pressed }) => [
-              gridView ? styles.gridCard : styles.rowCard,
-              { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card },
-              pressed && { transform: [{ scale: 0.98 }] },
-            ]}
-          >
-            <View style={[styles.glyph, { backgroundColor: c.muted, borderColor: c.border }]}>
-              <Text style={{ color: c.mutedForeground, fontSize: 10, fontWeight: '700' }}>
-                {item.isDir ? 'DIR' : (item.name.split('.').pop() || 'FILE').slice(0, 4).toUpperCase()}
+        ListEmptyComponent={
+          isLoading ? null : phoneNeedsPermission ? (
+            <View style={[styles.emptyBox, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+              <Text style={[styles.name, { color: c.foreground }]}>Allow storage access</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center', marginTop: 4 }]}>
+                Grant permission to browse your real photos, videos, and audio stored on this phone.
               </Text>
-            </View>
-            <View style={styles.meta}>
-              <Text numberOfLines={1} style={[styles.name, { color: c.foreground }]}>
-                {item.name}
-              </Text>
-              <Text numberOfLines={1} style={[styles.sub, { color: c.mutedForeground }]}>
-                {formatBytes(item.sizeBytes)} · {item.cachedLocally ? 'Cached' : item.provider.toUpperCase()}
-              </Text>
-            </View>
-            {!gridView ? (
               <Pressable
-                onPress={(e) => {
-                  e.stopPropagation();
-                  handleShare(item);
+                onPress={() => {
+                  playSfx('tap');
+                  if (phonePermission && !phonePermission.canAskAgain) {
+                    Linking.openSettings().catch(() => {});
+                    return;
+                  }
+                  loadPhoneAssets(true).catch(() => {});
                 }}
-                style={[styles.miniIcon, { backgroundColor: c.secondary, borderColor: c.border }]}
+                style={({ pressed }) => [
+                  styles.permBtn,
+                  { backgroundColor: c.primary, borderRadius: 12 },
+                  pressed && { transform: [{ scale: 0.96 }] },
+                ]}
               >
-                <Text style={{ color: c.foreground, fontSize: 12 }}>↗</Text>
+                <Text style={{ color: c.primaryForeground, fontSize: 13, fontWeight: '600' }}>
+                  {phonePermission && !phonePermission.canAskAgain
+                    ? 'Open App Settings'
+                    : 'Grant Storage Access'}
+                </Text>
               </Pressable>
-            ) : null}
-          </Pressable>
-        )}
+            </View>
+          ) : (
+            <View style={[styles.emptyBox, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+              <Text style={[styles.name, { color: c.foreground }]}>
+                {isPhoneMode ? 'No media files found' : 'Folder is empty'}
+              </Text>
+              <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center', marginTop: 4 }]}>
+                {query.trim()
+                  ? 'No files match your search.'
+                  : isPhoneMode
+                    ? 'Take a photo or add media to your phone, or pair your PC to browse cloud drives.'
+                    : 'Tap ↑ Upload to send a file to this folder.'}
+              </Text>
+            </View>
+          )
+        }
+        renderItem={({ item }) => {
+          const showThumb =
+            Boolean(item.uri) &&
+            (item.mediaType === MediaLibrary.MediaType.photo ||
+              item.mediaType === MediaLibrary.MediaType.video);
+
+          return (
+            <Pressable
+              onPress={() => handleItemPress(item)}
+              style={({ pressed }) => [
+                gridView ? styles.gridCard : styles.rowCard,
+                { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card },
+                pressed && { transform: [{ scale: 0.98 }] },
+              ]}
+            >
+              {showThumb ? (
+                <Image
+                  source={{ uri: item.uri }}
+                  style={gridView ? styles.gridThumb : styles.listThumb}
+                  contentFit="cover"
+                />
+              ) : (
+                <View style={[gridView ? styles.gridGlyph : styles.glyph, { backgroundColor: c.muted, borderColor: c.border }]}>
+                  <Text style={{ color: c.mutedForeground, fontSize: 10, fontWeight: '700' }}>
+                    {item.badge}
+                  </Text>
+                </View>
+              )}
+              <View style={styles.meta}>
+                <Text numberOfLines={1} style={[styles.name, { color: c.foreground }]}>
+                  {item.name}
+                </Text>
+                <Text numberOfLines={1} style={[styles.sub, { color: c.mutedForeground }]}>
+                  {item.subtitle}
+                </Text>
+              </View>
+              {!gridView && !isPhoneMode ? (
+                <Text style={{ color: c.mutedForeground, fontSize: 12, fontWeight: '600' }}>
+                  {item.isDir ? '›' : '↓'}
+                </Text>
+              ) : null}
+            </Pressable>
+          );
+        }}
       />
 
-      {/* In-App Temporary Preview Modal (with simple Save icon + Share) */}
-      <Modal visible={Boolean(previewFile)} transparent animationType="fade" onRequestClose={() => setPreviewFile(null)}>
+      {/* Device Media Preview Modal */}
+      <Modal
+        visible={Boolean(selectedPhoneAsset)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedPhoneAsset(null)}
+      >
         <View style={styles.modalBackdrop}>
           <LiquidGlassSurface theme={theme} borderRadius={26} contentStyle={styles.modalSheet}>
             <Text style={[styles.modalTitle, { color: c.foreground }]} numberOfLines={1}>
-              {previewFile?.name}
+              {selectedPhoneAsset?.filename}
             </Text>
+            {selectedPhoneAsset &&
+            (selectedPhoneAsset.mediaType === MediaLibrary.MediaType.photo ||
+              selectedPhoneAsset.mediaType === MediaLibrary.MediaType.video) ? (
+              <Image
+                source={{ uri: selectedPhoneAsset.uri }}
+                style={[styles.previewImage, { backgroundColor: c.muted }]}
+                contentFit="contain"
+              />
+            ) : null}
             <Text style={[styles.sub, { color: c.mutedForeground }]}>
-              Loaded into temporary in-app preview cache ({formatBytes(previewFile?.sizeBytes ?? 0)}). It will not consume permanent device storage unless you tap Save.
+              {selectedPhoneAsset
+                ? [
+                    selectedPhoneAsset.mediaType.toUpperCase(),
+                    selectedPhoneAsset.width > 0 && selectedPhoneAsset.height > 0
+                      ? `${selectedPhoneAsset.width}×${selectedPhoneAsset.height}`
+                      : '',
+                    formatDuration(selectedPhoneAsset.duration),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : ''}
             </Text>
             <View style={styles.modalActions}>
               <Pressable
-                onPress={() => {
-                  playSfx('success');
-                  flashToast(`Saved ${previewFile?.name} to device folder.`);
-                  setPreviewFile(null);
-                }}
+                onPress={() => setSelectedPhoneAsset(null)}
                 style={[styles.modalBtn, { backgroundColor: c.primary, borderRadius: 12 }]}
               >
-                <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>↓ Save</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  if (previewFile) handleShare(previewFile);
-                  setPreviewFile(null);
-                }}
-                style={[styles.modalBtn, { backgroundColor: c.secondary, borderRadius: 12 }]}
-              >
-                <Text style={{ color: c.foreground, fontWeight: '600' }}>↗ Share</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setPreviewFile(null)}
-                style={[styles.modalBtn, { backgroundColor: c.secondary, borderRadius: 12 }]}
-              >
-                <Text style={{ color: c.foreground, fontWeight: '600' }}>Close</Text>
+                <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>Close</Text>
               </Pressable>
             </View>
           </LiquidGlassSurface>
         </View>
       </Modal>
 
-      {/* Personal Encrypted Vault Modal */}
+      {/* Personal Encrypted Vault Modal (Preview) */}
       <Modal
         visible={vaultOpen}
         transparent
@@ -412,25 +935,53 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   headerWrap: { paddingHorizontal: 14, paddingBottom: 10 },
   headerBody: { padding: 14, gap: 10 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   title: { fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },
-  toolbarActions: { flexDirection: 'row', gap: 8 },
-  iconPill: { minHeight: 34, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, justifyContent: 'center' },
-  uploadPill: { minHeight: 34, paddingHorizontal: 13, borderRadius: 10, justifyContent: 'center' },
+  toolbarActions: { flexDirection: 'row', gap: 6 },
+  iconPill: { minHeight: 34, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, justifyContent: 'center' },
+  uploadPill: { minHeight: 34, paddingHorizontal: 12, borderRadius: 10, justifyContent: 'center' },
+  sourcePillsRow: { flexDirection: 'row', gap: 8, paddingTop: 2 },
+  sourcePill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    maxWidth: 180,
+  },
   toastBar: { marginHorizontal: 14, marginBottom: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
+  busyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  breadcrumbBar: {
+    marginHorizontal: 14,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  backBtn: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
+  breadcrumbText: { flex: 1, fontSize: 12, fontWeight: '500' },
   vaultCard: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, padding: 12, marginBottom: 10 },
   vaultIcon: { width: 40, height: 40, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  emptyBox: { borderWidth: 1, padding: 24, alignItems: 'center', marginTop: 6 },
+  errorBox: { borderWidth: 1, padding: 12, marginBottom: 10 },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12 },
+  emptyBox: { borderWidth: 1, padding: 24, alignItems: 'center', marginTop: 6, gap: 6 },
+  permBtn: { marginTop: 8, minHeight: 40, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
   rowCard: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, padding: 12, marginBottom: 8 },
-  gridCard: { flex: 1, margin: 4, borderWidth: 1, padding: 12, gap: 8 },
+  gridCard: { flex: 1, margin: 4, borderWidth: 1, padding: 10, gap: 8 },
   glyph: { width: 40, height: 40, borderRadius: 11, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  miniIcon: { width: 34, height: 34, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  gridGlyph: { width: '100%', height: 92, borderRadius: 11, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  listThumb: { width: 40, height: 40, borderRadius: 10 },
+  gridThumb: { width: '100%', height: 92, borderRadius: 10 },
   meta: { flex: 1, minWidth: 0 },
   name: { fontSize: 14, fontWeight: '600' },
   sub: { fontSize: 12, marginTop: 2, lineHeight: 17 },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 18 },
   modalSheet: { padding: 18, gap: 12 },
   modalTitle: { fontSize: 18, fontWeight: '700' },
+  previewImage: { width: '100%', height: 220, borderRadius: 14 },
   input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
   vaultItemRow: { borderWidth: 1, borderRadius: 12, padding: 10 },
   modalActions: { flexDirection: 'row', gap: 8, marginTop: 4 },

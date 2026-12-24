@@ -1,8 +1,11 @@
 {
   "name": "mobile",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "main": "expo-router/entry",
   "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@shopify/flash-list": "~2.3.2",
     "expo": "~58.1.5",
@@ -21,6 +24,7 @@
     "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.18",
     "expo-local-authentication": "~58.0.3",
+    "expo-media-library": "~58.0.0",
     "expo-router": "~58.1.2",
     "expo-secure-store": "~58.0.4",
     "expo-status-bar": "~58.0.6",

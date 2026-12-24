@@ -290,3 +290,211 @@ function New-CompanionPairingPreview {
         TailscaleIp = $tsIp
     }
 }
+
+$script:CompanionServerProcess = $null
+$script:CompanionServerPort = 0
+
+function ConvertTo-WinArg {
+    param([Parameter(Mandatory = $true)][string]$Value)
+    $escaped = ($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
+function Resolve-CompanionPythonExe {
+    foreach ($name in @('python', 'python3', 'py')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source) { return [string]$cmd.Source }
+    }
+    return $null
+}
+
+function Get-CompanionAdminToken {
+    param([string]$DataDirectoryOverride = '')
+    $dataDir = Get-CompanionDataDirectory -Override $DataDirectoryOverride
+    $tokFile = Join-Path (Join-Path $dataDir 'state') 'companion-admin.token'
+    if (-not (Test-Path -LiteralPath $tokFile -PathType Leaf)) { return '' }
+    try { return ([System.IO.File]::ReadAllText($tokFile, [System.Text.UTF8Encoding]::new($false))).Trim() } catch { return '' }
+}
+
+function Get-CompanionServerInfo {
+    $running = $false
+    if ($null -ne $script:CompanionServerProcess) {
+        try {
+            $running = (-not $script:CompanionServerProcess.HasExited)
+        } catch {
+            $running = $false
+        }
+    }
+    if (-not $running) {
+        $script:CompanionServerProcess = $null
+        $script:CompanionServerPort = 0
+    }
+    return [ordered]@{
+        Running = $running
+        Port = [int]$script:CompanionServerPort
+    }
+}
+
+function Stop-CompanionServer {
+    if ($null -ne $script:CompanionServerProcess) {
+        try {
+            if (-not $script:CompanionServerProcess.HasExited) {
+                $script:CompanionServerProcess.Kill()
+                [void]$script:CompanionServerProcess.WaitForExit(3000)
+            }
+        } catch { }
+        try { $script:CompanionServerProcess.Dispose() } catch { }
+        $script:CompanionServerProcess = $null
+    }
+    $script:CompanionServerPort = 0
+}
+
+function Start-CompanionServer {
+    [CmdletBinding()]
+    param(
+        [int]$Port = 0,
+        [string]$PcName = '',
+        [string[]]$AllowedFolders = @(),
+        [string]$TunnelUrl = '',
+        [switch]$FullAccess,
+        [switch]$EnableRelay,
+        [string]$AccountsJsonPath = '',
+        [string]$DataDirectoryOverride = ''
+    )
+
+    Stop-CompanionServer
+    $py = Resolve-CompanionPythonExe
+    if ([string]::IsNullOrWhiteSpace($py)) {
+        throw 'Python 3 is required to run the Companion API server.'
+    }
+    $repoSrc = Split-Path -Parent $PSScriptRoot
+    $serverScript = Join-Path (Join-Path $repoSrc 'companion') 'companion_server.py'
+    if (-not (Test-Path -LiteralPath $serverScript -PathType Leaf)) {
+        throw "Companion server script not found: $serverScript"
+    }
+    $dataDir = Get-CompanionDataDirectory -Override $DataDirectoryOverride
+    $argParts = New-Object 'System.Collections.Generic.List[string]'
+    [void]$argParts.Add((ConvertTo-WinArg $serverScript))
+    [void]$argParts.Add('--host 0.0.0.0')
+    [void]$argParts.Add("--port $Port")
+    [void]$argParts.Add('--data-dir')
+    [void]$argParts.Add((ConvertTo-WinArg $dataDir))
+    $cleanName = if ([string]::IsNullOrWhiteSpace($PcName)) { $env:COMPUTERNAME } else { $PcName.Trim() }
+    if ([string]::IsNullOrWhiteSpace($cleanName)) { $cleanName = 'Desktop PC' }
+    [void]$argParts.Add('--pc-name')
+    [void]$argParts.Add((ConvertTo-WinArg $cleanName))
+    if (-not [string]::IsNullOrWhiteSpace($TunnelUrl)) {
+        [void]$argParts.Add('--tunnel-url')
+        [void]$argParts.Add((ConvertTo-WinArg $TunnelUrl.Trim()))
+    }
+    foreach ($af in @($AllowedFolders)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$af) -and (Test-CompanionAllowedFolderSafe -FolderPath ([string]$af))) {
+            [void]$argParts.Add('--allow')
+            [void]$argParts.Add((ConvertTo-WinArg ([string]$af)))
+        }
+    }
+    if ($FullAccess) { [void]$argParts.Add('--full-access') }
+    if ($EnableRelay) { [void]$argParts.Add('--relay') }
+    if (-not [string]::IsNullOrWhiteSpace($AccountsJsonPath) -and (Test-Path -LiteralPath $AccountsJsonPath -PathType Leaf)) {
+        [void]$argParts.Add('--accounts-json')
+        [void]$argParts.Add((ConvertTo-WinArg $AccountsJsonPath))
+    }
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $py
+    $psi.Arguments = ($argParts.ToArray() -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    if ($null -eq $proc) { throw 'Failed to start Companion API server process.' }
+    $script:CompanionServerProcess = $proc
+
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    $boundPort = 0
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($proc.HasExited) {
+            $errTxt = try { $proc.StandardError.ReadToEnd() } catch { '' }
+            $script:CompanionServerProcess = $null
+            throw "Companion API server exited early: $errTxt"
+        }
+        $remMs = [int][Math]::Max(200, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        $readTask = $proc.StandardOutput.ReadLineAsync()
+        if ($readTask.Wait($remMs)) {
+            $line = $readTask.Result
+            if ($line -and $line -match 'COMPANION_LISTENING http://[^:]+:(\d+)') {
+                $boundPort = [int]$Matches[1]
+                break
+            }
+        }
+    }
+    if ($boundPort -le 0) {
+        Stop-CompanionServer
+        throw 'Companion API server did not report listening port in time.'
+    }
+    $script:CompanionServerPort = $boundPort
+    return [ordered]@{
+        Running = $true
+        Port = $boundPort
+        Pid = [int]$proc.Id
+        PcName = $cleanName
+    }
+}
+
+function Invoke-CompanionAdminRequest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Method,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [object]$Body = $null,
+        [int]$Port = 0,
+        [string]$DataDirectoryOverride = ''
+    )
+    $activePort = if ($Port -gt 0) { $Port } else { [int]$script:CompanionServerPort }
+    if ($activePort -le 0) { throw 'Companion server is not running.' }
+    $tok = Get-CompanionAdminToken -DataDirectoryOverride $DataDirectoryOverride
+    if ([string]::IsNullOrWhiteSpace($tok)) { throw 'Companion admin token not found.' }
+    $uri = "http://127.0.0.1:${activePort}${Path}"
+    $headers = @{ 'X-NSCD-Admin-Token' = $tok }
+    if ($null -ne $Body) {
+        $json = $Body | ConvertTo-Json -Compress -Depth 6
+        return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ContentType 'application/json' -Body $json -TimeoutSec 6 -ErrorAction Stop
+    }
+    return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -TimeoutSec 6 -ErrorAction Stop
+}
+
+function New-CompanionQrPng {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$PayloadJson,
+        [Parameter(Mandatory = $true)][string]$OutputPath
+    )
+    $py = Resolve-CompanionPythonExe
+    if ([string]::IsNullOrWhiteSpace($py)) { return $false }
+    $repoSrc = Split-Path -Parent $PSScriptRoot
+    $qrScript = Join-Path (Join-Path $repoSrc 'companion') 'qr_encoder.py'
+    if (-not (Test-Path -LiteralPath $qrScript -PathType Leaf)) { return $false }
+    $tmpPayload = Join-Path $env:TEMP ('nscd-qr-payload-' + [Guid]::NewGuid().ToString('N') + '.json')
+    try {
+        [System.IO.File]::WriteAllText($tmpPayload, $PayloadJson, [System.Text.UTF8Encoding]::new($false))
+        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+        $psi.FileName = $py
+        $psi.Arguments = ((ConvertTo-WinArg $qrScript) + ' --in-file ' + (ConvertTo-WinArg $tmpPayload) + ' ' + (ConvertTo-WinArg $OutputPath))
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        if ($null -eq $p) { return $false }
+        $exited = $p.WaitForExit(8000)
+        if (-not $exited) {
+            try { $p.Kill() } catch { }
+            return $false
+        }
+        return ($p.ExitCode -eq 0 -and (Test-Path -LiteralPath $OutputPath -PathType Leaf))
+    } finally {
+        if (Test-Path -LiteralPath $tmpPayload -PathType Leaf) {
+            Remove-Item -LiteralPath $tmpPayload -Force -ErrorAction SilentlyContinue
+        }
+    }
+}

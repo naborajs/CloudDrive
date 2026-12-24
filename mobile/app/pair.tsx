@@ -1,5 +1,14 @@
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -10,68 +19,216 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { useAppState } from '../src/components/AppStateContext';
 import {
   formatEightLetterCode,
+  isValidConfirmationPin,
   isValidEightLetterCode,
+  normalizeEndpoint,
   PairingMode,
+  QrPairingPayload,
   validateQrPairingPayload,
 } from '../src/lib/pairing';
+import {
+  CompanionApiClient,
+  findReachableEndpoint,
+  resolvePairingCodeViaRelay,
+} from '../src/lib/companionClient';
+import {
+  decryptEnvelope,
+  deriveSessionKey,
+  generateClientX25519KeyPair,
+} from '../src/lib/pairingCrypto';
 import { playSfx } from '../src/lib/sfx';
+
+interface DecryptedGrant {
+  deviceId: string;
+  token: string;
+  mode: PairingMode;
+  pairedAt: string;
+}
 
 export default function PairScreen() {
   const { theme } = useAppTheme();
-  const { pairedDevices, addPairedDevice, revokePairedDevice } = useAppState();
+  const { userName, pairedDevices, completeRealPairing, revokePairedDevice } = useAppState();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const c = theme.colors;
 
   const [permission, requestPermission] = useCameraPermissions();
-  const [tab, setTab] = useState<'code' | 'camera'>('code');
-  const [codeInput, setCodeInput] = useState('');
+  const [tab, setTab] = useState<'camera' | 'code'>('camera');
+  const [torch, setTorch] = useState(false);
   const [mode, setMode] = useState<PairingMode>('pc-bridge');
-  const [status, setStatus] = useState('Open Pair Phone on Desktop to activate a 2-minute 8-letter code.');
-  const [scanned, setScanned] = useState(false);
+  const [codeInput, setCodeInput] = useState('');
+  const [scannedPayload, setScannedPayload] = useState<QrPairingPayload | null>(null);
+  const [pinInput, setPinInput] = useState('');
+  const [manualEndpoint, setManualEndpoint] = useState('');
+  const [showManual, setShowManual] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('Open Pair Phone on your PC, then scan the QR code or enter the 8-letter code.');
+  const [statusKind, setStatusKind] = useState<'info' | 'ok' | 'err'>('info');
+  const cancelledRef = useRef(false);
 
-  const handleCodePair = () => {
-    if (!isValidEightLetterCode(codeInput)) {
-      playSfx('error');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-      setStatus('Enter a valid 8-letter code (letters A–Z, excluding I and O).');
+  useEffect(() => {
+    cancelledRef.current = false;
+    return () => {
+      cancelledRef.current = true;
+    };
+  }, []);
+
+  const deviceLabel = userName ? `${userName}'s Phone` : Platform.OS === 'ios' ? 'iPhone' : 'Android Phone';
+
+  const setErr = (msg: string) => {
+    setStatusKind('err');
+    setStatus(msg);
+    playSfx('error');
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+  };
+
+  const setInfo = (msg: string) => {
+    setStatusKind('info');
+    setStatus(msg);
+  };
+
+  const pollUntilApproved = async (
+    endpoint: string,
+    pcName: string,
+    pairingId: string,
+    sessionKey: Uint8Array,
+    chosenMode: PairingMode
+  ) => {
+    const client = new CompanionApiClient({ endpoint, timeoutMs: 8000 });
+    const deadline = Date.now() + 120_000;
+    while (!cancelledRef.current && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1400));
+      if (cancelledRef.current) return;
+      const st = await client.pairingStatus(pairingId);
+      if (st.status === 'approved' && st.envelope) {
+        const grant = decryptEnvelope<DecryptedGrant>(sessionKey, st.envelope, 'grant');
+        const authed = new CompanionApiClient({ endpoint, bearerToken: grant.token, timeoutMs: 10000 });
+        const drivesRes = await authed.listDrives();
+        let syncedJson: string | undefined;
+        if (chosenMode === 'e2ee-sync') {
+          try {
+            const syncRes = await authed.syncAccounts();
+            const bundle = decryptEnvelope<{ accounts?: unknown[] }>(sessionKey, syncRes.envelope, 'sync');
+            syncedJson = JSON.stringify(bundle.accounts ?? []);
+          } catch {
+            // PC-bridge still succeeds if sync bundle unavailable
+          }
+        }
+        await completeRealPairing(
+          {
+            id: grant.deviceId,
+            name: pcName,
+            mode: grant.mode,
+            endpoint,
+            pairedAtUtc: grant.pairedAt || new Date().toISOString(),
+          },
+          grant.token,
+          drivesRes.drives ?? [],
+          syncedJson
+        );
+        setStatusKind('ok');
+        setStatus(`Connected to ${pcName}! Loaded ${(drivesRes.drives ?? []).length} drive(s).`);
+        playSfx('success');
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setScannedPayload(null);
+        setPinInput('');
+        setCodeInput('');
+        setTimeout(() => {
+          if (!cancelledRef.current) router.back();
+        }, 900);
+        return;
+      }
+      if (st.status === 'denied') {
+        throw new Error(`Pairing request was denied on ${pcName}.`);
+      }
+      if (st.status === 'expired') {
+        throw new Error('Pairing session expired. Click Start Pairing again on your PC.');
+      }
+    }
+    if (cancelledRef.current) return;
+    throw new Error(`Timed out waiting for approval on ${pcName}.`);
+  };
+
+  const handleQrScanned = (raw: string) => {
+    if (scannedPayload || busy) return;
+    try {
+      const payload = validateQrPairingPayload(raw);
+      setScannedPayload(payload);
+      playSfx('tap');
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      setInfo(`QR detected for ${payload.pcName || 'Desktop PC'}. Enter the 6-digit PIN shown on your PC and tap Connect.`);
+    } catch (err) {
+      setErr(err instanceof Error ? err.message : 'Invalid QR code.');
+    }
+  };
+
+  const handleQrHandshake = async () => {
+    if (!scannedPayload || busy) return;
+    if (!isValidConfirmationPin(pinInput)) {
+      setErr('Enter the exact 6-digit PIN shown on your PC.');
       return;
     }
-    const formatted = formatEightLetterCode(codeInput);
-    addPairedDevice({
-      id: `pc-${Date.now().toString(36)}`,
-      name: `Desktop (${formatted})`,
-      mode,
-      endpoint: 'Active Pairing Window',
-      pairedAtUtc: new Date().toISOString(),
-    });
-    playSfx('success');
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setStatus(`Code ${formatted} validated locally (preview mode — live X25519 pairing connects once Desktop Companion Server is reachable).`);
-    setCodeInput('');
-  };
-
-  const handleQrScanned = (data: string) => {
-    if (scanned) return;
-    setScanned(true);
+    setBusy(true);
     try {
-      const payload = validateQrPairingPayload(data);
-      addPairedDevice({
-        id: payload.pairingId,
-        name: 'Paired Desktop PC',
+      const targets = manualEndpoint.trim()
+        ? [normalizeEndpoint(manualEndpoint.trim()), ...scannedPayload.endpoints]
+        : scannedPayload.endpoints;
+      setInfo(`Connecting to ${scannedPayload.pcName || 'Desktop PC'}...`);
+      const reachable = await findReachableEndpoint(targets);
+      const kp = generateClientX25519KeyPair();
+      const sessionKey = deriveSessionKey(kp.privateKey, scannedPayload.serverPubKey, scannedPayload.pairingId);
+      const client = new CompanionApiClient({ endpoint: reachable.endpoint, timeoutMs: 10000 });
+      await client.handshake({
+        pairingId: scannedPayload.pairingId,
+        clientPubKey: kp.publicKeyB64u,
+        pin: pinInput.trim(),
+        deviceName: deviceLabel,
         mode,
-        endpoint: payload.endpoints[0],
-        pairedAtUtc: new Date().toISOString(),
       });
-      playSfx('success');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setStatus(`QR validated locally for ${payload.endpoints[0]} (preview mode — live X25519 handshake connects once reachable).`);
+      setInfo(`Waiting for you to click Allow on ${reachable.pcName}...`);
+      await pollUntilApproved(reachable.endpoint, reachable.pcName, scannedPayload.pairingId, sessionKey, mode);
     } catch (err) {
-      playSfx('error');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-      setStatus(err instanceof Error ? err.message : 'Invalid QR code.');
+      setErr(err instanceof Error ? err.message : 'Pairing failed.');
+    } finally {
+      setBusy(false);
     }
   };
+
+  const handleCodePair = async () => {
+    if (busy) return;
+    if (!isValidEightLetterCode(codeInput)) {
+      setErr('Enter a valid 8-letter code (letters A–Z, excluding I and O).');
+      return;
+    }
+    setBusy(true);
+    try {
+      const formatted = formatEightLetterCode(codeInput);
+      setInfo(`Looking up pairing code ${formatted}...`);
+      const resolved = await resolvePairingCodeViaRelay(codeInput);
+      const targets = manualEndpoint.trim()
+        ? [normalizeEndpoint(manualEndpoint.trim()), ...resolved.endpoints]
+        : resolved.endpoints;
+      setInfo(`Reaching ${resolved.pcName} on your network...`);
+      const reachable = await findReachableEndpoint(targets);
+      const kp = generateClientX25519KeyPair();
+      const client = new CompanionApiClient({ endpoint: reachable.endpoint, timeoutMs: 10000 });
+      const hs = await client.handshakeByCode({
+        pairingCode: codeInput,
+        clientPubKey: kp.publicKeyB64u,
+        deviceName: deviceLabel,
+        mode,
+      });
+      const sessionKey = deriveSessionKey(kp.privateKey, hs.serverPubKey, hs.pairingId);
+      setInfo(`Waiting for you to click Allow on ${reachable.pcName}...`);
+      await pollUntilApproved(reachable.endpoint, reachable.pcName, hs.pairingId, sessionKey, mode);
+    } catch (err) {
+      setErr(err instanceof Error ? err.message : 'Could not pair with that code.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const statusColor = statusKind === 'err' ? c.destructive : statusKind === 'ok' ? c.success : c.foreground;
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
@@ -84,8 +241,22 @@ export default function PairScreen() {
         </LiquidGlassSurface>
       </View>
 
-      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 24 }]}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 28 }]}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={[styles.segRow, { backgroundColor: c.muted, borderColor: c.border }]}>
+          <Pressable
+            onPress={() => {
+              playSfx('tap');
+              setTab('camera');
+            }}
+            style={[styles.segBtn, tab === 'camera' && { backgroundColor: c.card }]}
+          >
+            <Text style={{ color: tab === 'camera' ? c.foreground : c.mutedForeground, fontWeight: '600', fontSize: 13 }}>
+              Scan QR
+            </Text>
+          </Pressable>
           <Pressable
             onPress={() => {
               playSfx('tap');
@@ -97,61 +268,140 @@ export default function PairScreen() {
               8-Letter Code
             </Text>
           </Pressable>
-          <Pressable
-            onPress={() => {
-              playSfx('tap');
-              setTab('camera');
-            }}
-            style={[styles.segBtn, tab === 'camera' && { backgroundColor: c.card }]}
-          >
-            <Text style={{ color: tab === 'camera' ? c.foreground : c.mutedForeground, fontWeight: '600', fontSize: 13 }}>
-              Open Camera
-            </Text>
-          </Pressable>
         </View>
 
-        {tab === 'code' ? (
+        <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+          <Text style={[styles.label, { color: c.mutedForeground }]}>Connection Mode</Text>
+          <View style={styles.modeRow}>
+            {(['pc-bridge', 'e2ee-sync'] as PairingMode[]).map((m) => (
+              <Pressable
+                key={m}
+                onPress={() => {
+                  playSfx('tap');
+                  setMode(m);
+                }}
+                style={[
+                  styles.modePill,
+                  {
+                    backgroundColor: mode === m ? c.primary : c.muted,
+                    borderColor: c.border,
+                    borderRadius: 12,
+                  },
+                ]}
+              >
+                <Text style={{ color: mode === m ? c.primaryForeground : c.foreground, fontSize: 12.5, fontWeight: '600' }}>
+                  {m === 'pc-bridge' ? 'PC-Bridge' : 'PC + Sync Keys'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={{ color: c.mutedForeground, fontSize: 11.5 }}>
+            {mode === 'pc-bridge'
+              ? 'Live access to your PC & mounted clouds. Zero keys leave the PC.'
+              : 'Also syncs encrypted cloud accounts into phone Keystore for PC-off access.'}
+          </Text>
+        </View>
+
+        {tab === 'camera' ? (
           <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-            <Text style={[styles.label, { color: c.mutedForeground }]}>8-Letter Pairing Code</Text>
+            {!scannedPayload ? (
+              permission?.granted ? (
+                <View style={[styles.camBox, { borderColor: c.border }]}>
+                  <CameraView
+                    style={StyleSheet.absoluteFill}
+                    enableTorch={torch}
+                    barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                    onBarcodeScanned={({ data }) => handleQrScanned(data)}
+                  />
+                  {/* Crisp Viewfinder Reticle Overlay */}
+                  <View pointerEvents="none" style={styles.reticleWrap}>
+                    <View style={styles.reticle}>
+                      <View style={[styles.corner, styles.cTL]} />
+                      <View style={[styles.corner, styles.cTR]} />
+                      <View style={[styles.corner, styles.cBL]} />
+                      <View style={[styles.corner, styles.cBR]} />
+                    </View>
+                  </View>
+                  <Pressable
+                    onPress={() => setTorch((t) => !t)}
+                    style={styles.torchBtn}
+                  >
+                    <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>
+                      {torch ? 'Flash On' : 'Flash'}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={() => requestPermission()}
+                  style={[styles.submitBtn, { backgroundColor: c.primary, borderRadius: 14 }]}
+                >
+                  <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>Allow Camera Access</Text>
+                </Pressable>
+              )
+            ) : (
+              <>
+                <Text style={{ color: c.foreground, fontSize: 14, fontWeight: '600' }}>
+                  PC: {scannedPayload.pcName || 'Desktop PC'}
+                </Text>
+                <Text style={{ color: c.mutedForeground, fontSize: 12 }}>
+                  {scannedPayload.endpoints[0]}
+                </Text>
+                <Text style={[styles.label, { color: c.mutedForeground, marginTop: 4 }]}>6-Digit PIN from PC</Text>
+                <GlidingCaretInput
+                  theme={theme}
+                  value={pinInput}
+                  onChangeText={(txt) => setPinInput(txt.replace(/[^0-9]/g, '').slice(0, 6))}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  mono
+                  placeholder="000000"
+                />
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Pressable
+                    disabled={busy}
+                    onPress={() => {
+                      setScannedPayload(null);
+                      setPinInput('');
+                      setInfo('Ready to scan a new QR code.');
+                    }}
+                    style={[styles.submitBtn, { flex: 1, backgroundColor: c.secondary, borderRadius: 12 }]}
+                  >
+                    <Text style={{ color: c.foreground, fontWeight: '600' }}>Rescan</Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={busy}
+                    onPress={handleQrHandshake}
+                    style={[styles.submitBtn, { flex: 2, backgroundColor: c.primary, borderRadius: 12 }]}
+                  >
+                    {busy ? (
+                      <ActivityIndicator color={c.primaryForeground} />
+                    ) : (
+                      <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>Connect to PC</Text>
+                    )}
+                  </Pressable>
+                </View>
+              </>
+            )}
+          </View>
+        ) : (
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+            <Text style={[styles.label, { color: c.mutedForeground }]}>Enter 8-Letter Code</Text>
             <GlidingCaretInput
               theme={theme}
               value={codeInput}
-              onChangeText={(txt) => setCodeInput(formatEightLetterCode(txt))}
+              onChangeText={(txt) => {
+                const raw = txt.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 8);
+                setCodeInput(raw.length > 4 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw);
+              }}
+              placeholder="ABCD-EFGH"
               autoCapitalize="characters"
               autoCorrect={false}
               maxLength={9}
               mono
-              charWidth={11.5}
-              placeholder="ABCD-EFGH"
-              style={{ letterSpacing: 2, fontWeight: '600' }}
             />
-            <Text style={[styles.cardSub, { color: c.mutedForeground }]}>
-              Only works while the pairing window is actively open on your Desktop (2-minute limit, random guesses blocked).
-            </Text>
-            <View style={styles.modeRow}>
-              {(['pc-bridge', 'e2ee-sync'] as PairingMode[]).map((m) => (
-                <Pressable
-                  key={m}
-                  onPress={() => {
-                    playSfx('tap');
-                    setMode(m);
-                  }}
-                  style={[
-                    styles.modePill,
-                    {
-                      backgroundColor: mode === m ? c.primary : c.secondary,
-                      borderColor: c.border,
-                      borderRadius: 12,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: mode === m ? c.primaryForeground : c.foreground, fontSize: 12.5, fontWeight: '600' }}>
-                    {m === 'pc-bridge' ? 'PC-Bridge' : 'E2EE Sync'}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
             <Pressable
+              disabled={busy}
               onPress={handleCodePair}
               style={({ pressed }) => [
                 styles.submitBtn,
@@ -159,55 +409,52 @@ export default function PairScreen() {
                 pressed && { transform: [{ scale: 0.96 }] },
               ]}
             >
-              <Text style={{ color: c.primaryForeground, fontSize: 14.5, fontWeight: '600' }}>Connect</Text>
+              {busy ? (
+                <ActivityIndicator color={c.primaryForeground} />
+              ) : (
+                <Text style={{ color: c.primaryForeground, fontSize: 14.5, fontWeight: '600' }}>Connect to PC</Text>
+              )}
             </Pressable>
-          </View>
-        ) : (
-          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-            {permission?.granted ? (
-              <View style={[styles.camBox, { borderColor: c.border }]}>
-                <CameraView
-                  style={StyleSheet.absoluteFill}
-                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                  onBarcodeScanned={({ data }) => handleQrScanned(data)}
-                />
-              </View>
-            ) : (
-              <Pressable
-                onPress={() => requestPermission()}
-                style={[styles.submitBtn, { backgroundColor: c.primary, borderRadius: 14 }]}
-              >
-                <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>Allow Camera Access</Text>
-              </Pressable>
-            )}
-            {scanned ? (
-              <Pressable
-                onPress={() => setScanned(false)}
-                style={[styles.submitBtn, { backgroundColor: c.secondary, borderRadius: 12 }]}
-              >
-                <Text style={{ color: c.foreground, fontWeight: '600' }}>Rescan QR</Text>
-              </Pressable>
-            ) : null}
           </View>
         )}
 
-        <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-          <Text style={[styles.cardSub, { color: c.foreground }]}>{status}</Text>
+        <Pressable onPress={() => setShowManual((s) => !s)} style={{ paddingHorizontal: 4 }}>
+          <Text style={{ color: c.mutedForeground, fontSize: 12, fontWeight: '600' }}>
+            {showManual ? '▾ Hide custom PC URL override' : '▸ Optional: custom LAN / Tailscale URL'}
+          </Text>
+        </Pressable>
+        {showManual ? (
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+            <TextInput
+              value={manualEndpoint}
+              onChangeText={setManualEndpoint}
+              placeholder="http://192.168.1.10:54321"
+              placeholderTextColor={c.subtleForeground}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[styles.rawInput, { color: c.foreground, backgroundColor: c.input, borderColor: c.border }]}
+            />
+          </View>
+        ) : null}
+
+        <View style={[styles.card, { backgroundColor: c.card, borderColor: statusKind === 'err' ? c.destructive : statusKind === 'ok' ? c.success : c.border, borderRadius: theme.radius.card }]}>
+          <Text style={[styles.cardSub, { color: statusColor }]}>{status}</Text>
         </View>
 
         {pairedDevices.length > 0 ? (
           <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-            <Text style={[styles.label, { color: c.mutedForeground }]}>Connected Devices</Text>
+            <Text style={[styles.label, { color: c.mutedForeground }]}>Connected PCs</Text>
             {pairedDevices.map((d) => (
               <View key={d.id} style={styles.devRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: c.foreground, fontSize: 14, fontWeight: '600' }}>{d.name}</Text>
-                  <Text style={{ color: c.mutedForeground, fontSize: 12 }}>{d.mode}</Text>
+                  <Text style={{ color: c.mutedForeground, fontSize: 11.5 }}>{d.mode} · {d.endpoint}</Text>
                 </View>
                 <Pressable
-                  onPress={() => {
+                  onPress={async () => {
                     playSfx('lock');
-                    revokePairedDevice(d.id);
+                    const res = await revokePairedDevice(d.id);
+                    setInfo(res.message);
                   }}
                   style={[styles.revokeBtn, { borderColor: c.destructive }]}
                 >
@@ -233,7 +480,24 @@ const styles = StyleSheet.create({
   segRow: { flexDirection: 'row', borderWidth: 1, borderRadius: 14, padding: 3, gap: 4 },
   segBtn: { flex: 1, minHeight: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   card: { borderWidth: 1, padding: 14, gap: 10 },
-  camBox: { height: 250, borderRadius: 14, overflow: 'hidden', borderWidth: 1 },
+  camBox: { height: 280, borderRadius: 14, overflow: 'hidden', borderWidth: 1, position: 'relative' },
+  reticleWrap: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
+  reticle: { width: 196, height: 196, position: 'relative' },
+  corner: { position: 'absolute', width: 28, height: 28, borderColor: '#FFFFFF' },
+  cTL: { top: 0, left: 0, borderTopWidth: 3.5, borderLeftWidth: 3.5, borderTopLeftRadius: 8 },
+  cTR: { top: 0, right: 0, borderTopWidth: 3.5, borderRightWidth: 3.5, borderTopRightRadius: 8 },
+  cBL: { bottom: 0, left: 0, borderBottomWidth: 3.5, borderLeftWidth: 3.5, borderBottomLeftRadius: 8 },
+  cBR: { bottom: 0, right: 0, borderBottomWidth: 3.5, borderRightWidth: 3.5, borderBottomRightRadius: 8 },
+  torchBtn: {
+    position: 'absolute',
+    bottom: 12,
+    right: 12,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  rawInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
   cardSub: { fontSize: 12.5, lineHeight: 18 },
   label: { fontSize: 12, fontWeight: '600' },
   modeRow: { flexDirection: 'row', gap: 8 },

@@ -57,3 +57,5 @@ Shared REST + optional WebSocket-ready event contract consumed by both the **Liq
 | `GET` / `POST` | `/api/v1/shares` | Device Bearer | List or create monitored revocable share links |
 | `DELETE` | `/api/v1/shares/<shareId>` | Device Bearer | Instantly revokes a share link |
 | `POST` | `/api/v1/sync/accounts` | Device Bearer (`e2ee-sync`) | Returns AES-256-GCM encrypted account bundle once |
+| `GET` | `/api/v1/pair/pending` | Loopback Admin | Lists active `pending_approval` sessions for Desktop Allow/Deny modal |
+| `POST` | `https://api.naborajs.me/functions/v1/clouddrive-pair` | Public (rate-limited) | Zero-secret 2-min rendezvous for 8-letter code lookup (`codeHash`, `pairingId`, `serverPubKey`, `endpoints`, `pcName`) |
