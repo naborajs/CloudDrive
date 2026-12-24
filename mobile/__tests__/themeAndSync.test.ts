@@ -1,6 +1,12 @@
 import fs from 'fs';
 import path from 'path';
-import { listMobileThemes, resolveMobileTheme, THEME_REGISTRY } from '../src/theme/registry';
+import {
+  listMobileThemes,
+  listThemeFamilies,
+  resolveMobileTheme,
+  resolveThemeByFamilyAndMode,
+  THEME_REGISTRY,
+} from '../src/theme/registry';
 
 describe('Mobile ThemeRegistry', () => {
   it('stays byte-synced with shared src/themes/registry.json', () => {
@@ -29,5 +35,16 @@ describe('Mobile ThemeRegistry', () => {
     expect(resolveMobileTheme('System', 'dark').id).toBe('GraphiteMonoDark');
     expect(resolveMobileTheme('NonExistentTheme').id).toBe('GraphiteMonoDark');
     expect(resolveMobileTheme('signal-ember-light').colors.primary).toBe('#FF3D00');
+  });
+
+  it('groups themes by family name with independent light/dark/system polarity toggle', () => {
+    const names = listThemeFamilies().map((f) => f.familyName);
+    expect(names).toEqual(expect.arrayContaining(['Graphite Mono', 'Signal Ember', 'Pure']));
+    expect(resolveThemeByFamilyAndMode('graphite-mono', 'light').id).toBe('GraphiteMonoLight');
+    expect(resolveThemeByFamilyAndMode('graphite-mono', 'dark').id).toBe('GraphiteMonoDark');
+    expect(resolveThemeByFamilyAndMode('signal-ember', 'light').id).toBe('SignalEmberLight');
+    expect(resolveThemeByFamilyAndMode('signal-ember', 'dark').id).toBe('SignalEmberDark');
+    expect(resolveThemeByFamilyAndMode('pure-mono', 'light').id).toBe('PureWhite');
+    expect(resolveThemeByFamilyAndMode('pure-mono', 'dark').id).toBe('PureBlack');
   });
 });

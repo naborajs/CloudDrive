@@ -50,8 +50,10 @@ except ImportError:
 
 
 PAIRING_TTL_SECONDS = 120
+PAIRING_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # Unambiguous 24-letter uppercase alphabet (8 chars = ~110B states)
 SYNC_KEY_TTL_SECONDS = 300
 MAX_PIN_ATTEMPTS = 5
+MAX_CODE_ATTEMPTS = 5
 MAX_JSON_BYTES = 1024 * 1024
 MAX_CHUNK_BYTES = 16 * 1024 * 1024
 MAX_ACTIVE_UPLOADS = 32
@@ -297,12 +299,23 @@ def _safe_replace_file(src_path: str, dest_path: str) -> None:
                 pass
 
 
+def _generate_pairing_code() -> str:
+    raw = "".join(secrets.choice(PAIRING_CODE_ALPHABET) for _ in range(8))
+    return f"{raw[:4]}-{raw[4:]}"
+
+
+def _normalize_pairing_code(code: str) -> str:
+    return re.sub(r"[^A-Za-z]", "", str(code or "")).upper()
+
+
 class PairingSession:
-    def __init__(self, pairing_id: str, pin: str, endpoints: List[str], ttl_sec: float = PAIRING_TTL_SECONDS):
+    def __init__(self, pairing_id: str, pin: str, endpoints: List[str], ttl_sec: float = PAIRING_TTL_SECONDS, pairing_code: str = ""):
         if not HAS_CRYPTOGRAPHY:
             raise RuntimeError("Python 'cryptography' package is required for X25519 QR pairing")
         self.pairing_id = pairing_id
         self.pin = pin
+        self.pairing_code = pairing_code or _generate_pairing_code()
+        self.pairing_code_norm = _normalize_pairing_code(self.pairing_code)
         self.endpoints = endpoints
         self.created_at = time.monotonic()
         self.expires_at = self.created_at + ttl_sec
@@ -331,7 +344,7 @@ class PairingSession:
         self.encrypted_grant = None
 
     def qr_payload(self) -> Dict[str, Any]:
-        # Strictly zero tokens, cookies, passwords, or PIN inside QR payload.
+        # Strictly zero tokens, cookies, passwords, PIN, or 8-letter code inside QR payload.
         return {
             "v": 1,
             "pairingId": self.pairing_id,
@@ -382,6 +395,9 @@ class CompanionState:
 
         self.pairings: Dict[str, PairingSession] = {}
         self.uploads: Dict[str, Dict[str, Any]] = {}
+        self.shares: Dict[str, Dict[str, Any]] = {}
+        self.bytes_sent: int = 0
+        self.bytes_received: int = 0
         self._devices_sig: Tuple[int, int] = (-1, -1)
         self.devices: Dict[str, Dict[str, Any]] = self._load_devices_locked()
         # Ephemeral session keys for approved e2ee-sync devices: device_id -> (key, expires_at_mono)
@@ -454,14 +470,160 @@ class CompanionState:
             self._prune_expired_locked()
             pairing_id = str(uuid.uuid4())
             pin = f"{secrets.randbelow(1000000):06d}"
+            pairing_code = _generate_pairing_code()
             endpoints = detect_lan_endpoints(self.bound_port, self.tunnel_url)
-            session = PairingSession(pairing_id, pin, endpoints, ttl_sec=self.pairing_ttl_sec)
+            session = PairingSession(pairing_id, pin, endpoints, ttl_sec=self.pairing_ttl_sec, pairing_code=pairing_code)
             self.pairings[pairing_id] = session
             return {
                 "pairingId": pairing_id,
                 "pin": pin,
+                "pairingCode": pairing_code,
                 "qrPayload": session.qr_payload(),
                 "expiresAt": session.expires_at_iso,
+            }
+
+    def handshake_by_code(self, pairing_code: str, client_pub_b64u: str, device_name: str, mode: str) -> Tuple[int, Dict[str, Any]]:
+        norm = _normalize_pairing_code(pairing_code)
+        if len(norm) != 8:
+            return 400, {"error": "Pairing code must be 8 letters"}
+        with self.lock:
+            self._prune_expired_locked()
+            matched: Optional[PairingSession] = None
+            active_waiting = 0
+            for sess in self.pairings.values():
+                if sess.state == "waiting" and not sess.is_expired():
+                    active_waiting += 1
+                    if hmac.compare_digest(norm, sess.pairing_code_norm):
+                        matched = sess
+            if active_waiting == 0:
+                return 404, {"error": "No active pairing window is open on Desktop"}
+            if matched is None:
+                # Penalize active waiting sessions to block random 8-letter code guessing.
+                for sess in self.pairings.values():
+                    if sess.state == "waiting" and not sess.is_expired():
+                        sess.attempts += 1
+                        if sess.attempts >= MAX_CODE_ATTEMPTS:
+                            sess.state = "denied"
+                            sess.wipe_secrets()
+                return 403, {"error": "Invalid or expired 8-letter pairing code"}
+            if matched._priv is None:
+                return 409, {"error": "Pairing session already used"}
+            if mode not in ("pc-bridge", "e2ee-sync"):
+                return 400, {"error": "Invalid pairing mode"}
+            try:
+                shared_key = derive_session_key(matched._priv, client_pub_b64u, matched.pairing_id)
+            except Exception:
+                return 400, {"error": "Invalid X25519 client public key"}
+            clean_name = re.sub(r"[\x00-\x1f\x7f]", "", str(device_name or "Mobile Device")).strip()[:64]
+            matched.client_pub_b64u = client_pub_b64u
+            matched.device_name = clean_name or "Mobile Device"
+            matched.mode = mode
+            matched.session_key = shared_key
+            matched.state = "pending_approval"
+            qr_info = matched.qr_payload()
+            return 200, {
+                "status": "pending_approval",
+                "pairingId": matched.pairing_id,
+                "mode": mode,
+                "serverPubKey": qr_info["serverPubKey"],
+                "endpoints": qr_info["endpoints"],
+            }
+
+    def clear_cache(self, scope: str = "pc") -> Tuple[int, Dict[str, Any]]:
+        if scope not in ("pc", "server"):
+            raise ValueError("Invalid cache scope")
+        if scope == "server":
+            return 501, {
+                "ok": False,
+                "scope": scope,
+                "clearedBytes": 0,
+                "error": "Remote server cache clearing is not configured on this companion node.",
+            }
+        cleared = 0
+        skipped_active = 0
+        with self.lock:
+            active_paths = set()
+            for up in self.uploads.values():
+                if isinstance(up, dict):
+                    tmp_p = up.get("tempPath")
+                    if tmp_p:
+                        active_paths.add(os.path.realpath(str(tmp_p)))
+            for entry in os.scandir(self.upload_dir):
+                if entry.is_file(follow_symlinks=False):
+                    try:
+                        if os.path.realpath(entry.path) in active_paths:
+                            skipped_active += 1
+                            continue
+                        cleared += entry.stat(follow_symlinks=False).st_size
+                        os.unlink(entry.path)
+                    except OSError:
+                        pass
+        return 200, {"ok": True, "scope": scope, "clearedBytes": cleared, "skippedActive": skipped_active}
+
+    def create_share_link(self, drive_id: str, rel_path: str, provider: str = "companion", ttl_hours: int = 24) -> Dict[str, Any]:
+        allowed_providers = {"companion", "google", "terabox", "vps", "proton", "mega", "s3"}
+        clean_provider = str(provider or "companion").strip().lower()
+        if clean_provider not in allowed_providers:
+            raise ValueError("Unsupported share provider")
+        clean_drive = str(drive_id or "").strip()
+        if clean_drive:
+            with self.lock:
+                valid_drives = set(self.allowed_folders.keys())
+            if clean_drive not in valid_drives:
+                raise ValueError("Unknown or disallowed driveId")
+        share_id = str(uuid.uuid4())
+        token = _b64u_encode(os.urandom(18))
+        expires_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=max(1, min(720, int(ttl_hours))))).isoformat().replace("+00:00", "Z")
+        rec = {
+            "id": share_id,
+            "driveId": clean_drive,
+            "path": rel_path,
+            "provider": clean_provider,
+            "shareTokenHash": _sha256_hex(token.encode("utf-8")),
+            "previewUrl": f"/share/{share_id}#k={token}",
+            "previewOnly": True,
+            "createdAt": _now_iso(),
+            "expiresAt": expires_at,
+            "views": 0,
+            "downloads": 0,
+            "revoked": False,
+        }
+        with self.lock:
+            self.shares[share_id] = rec
+        return {k: v for k, v in rec.items() if k != "shareTokenHash"}
+
+    def list_shares_public(self) -> List[Dict[str, Any]]:
+        with self.lock:
+            return [{k: v for k, v in s.items() if k != "shareTokenHash"} for s in self.shares.values()]
+
+    def revoke_share(self, share_id: str) -> bool:
+        with self.lock:
+            s = self.shares.get(share_id)
+            if not s:
+                return False
+            s["revoked"] = True
+            return True
+
+    def get_stats(self) -> Dict[str, Any]:
+        cache_bytes = 0
+        try:
+            for entry in os.scandir(self.upload_dir):
+                if entry.is_file(follow_symlinks=False):
+                    cache_bytes += entry.stat(follow_symlinks=False).st_size
+        except OSError:
+            pass
+        drives = self.get_drives()
+        total_bytes = sum(int(d.get("totalBytes") or 0) for d in drives)
+        free_bytes = sum(int(d.get("freeBytes") or 0) for d in drives)
+        with self.lock:
+            return {
+                "bytesSent": self.bytes_sent,
+                "bytesReceived": self.bytes_received,
+                "cacheBytes": cache_bytes,
+                "totalStorageBytes": total_bytes,
+                "freeStorageBytes": free_bytes,
+                "pairedDeviceCount": len(self.devices),
+                "activeShareCount": sum(1 for s in self.shares.values() if not s.get("revoked")),
             }
 
     def handshake(self, pairing_id: str, client_pub_b64u: str, pin: str, device_name: str, mode: str) -> Tuple[int, Dict[str, Any]]:
@@ -777,6 +939,18 @@ def make_companion_handler(state: CompanionState):
                 self._send_json({"transfers": state.transfers_provider()})
                 return
 
+            if path == "/api/v1/stats":
+                if not self._require_device():
+                    return
+                self._send_json(state.get_stats())
+                return
+
+            if path == "/api/v1/shares":
+                if not self._require_device():
+                    return
+                self._send_json({"shares": state.list_shares_public()})
+                return
+
             if path == "/api/v1/files":
                 if not self._require_device():
                     return
@@ -885,6 +1059,8 @@ def make_companion_handler(state: CompanionState):
                                 break
                             self.wfile.write(chunk)
                             remaining -= len(chunk)
+                            with state.lock:
+                                state.bytes_sent += len(chunk)
                 return
 
             self._send_json({"error": "Not found"}, 404)
@@ -914,6 +1090,65 @@ def make_companion_handler(state: CompanionState):
                     str(body.get("mode", "pc-bridge")),
                 )
                 self._send_json(res, code)
+                return
+
+            if path == "/api/v1/pair/code":
+                body = self._read_json()
+                if body is None:
+                    return
+                code, res = state.handshake_by_code(
+                    str(body.get("pairingCode", "")),
+                    str(body.get("clientPubKey", "")),
+                    str(body.get("deviceName", "Mobile Device")),
+                    str(body.get("mode", "pc-bridge")),
+                )
+                self._send_json(res, code)
+                return
+
+            if path == "/api/v1/devices/self/revoke":
+                dev = self._require_device()
+                if not dev:
+                    return
+                state.revoke_device(dev["id"])
+                self._send_json({"ok": True, "revoked": dev["id"]})
+                return
+
+            if path == "/api/v1/cache/clear":
+                if not self._require_device():
+                    return
+                body = self._read_json()
+                if body is None:
+                    return
+                scope = str(body.get("scope", "pc")).lower()
+                try:
+                    code, res = state.clear_cache(scope)
+                except ValueError:
+                    self._send_json({"error": "Invalid cache scope"}, 400)
+                    return
+                self._send_json(res, code)
+                return
+
+            if path == "/api/v1/shares":
+                if not self._require_device():
+                    return
+                body = self._read_json()
+                if body is None:
+                    return
+                drive_id = str(body.get("drive", ""))
+                rel = str(body.get("path", ""))
+                provider = str(body.get("provider", "companion"))
+                ttl_hours = body.get("ttlHours", 24)
+                if not isinstance(ttl_hours, int) or isinstance(ttl_hours, bool):
+                    ttl_hours = 24
+                if not rel or not is_safe_relative_path(rel, allow_empty=False):
+                    self._send_json({"error": "Invalid share path"}, 400)
+                    return
+                try:
+                    created = state.create_share_link(drive_id, rel, provider=provider, ttl_hours=ttl_hours)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                    return
+                self._send_json({"share": created})
                 return
 
             if path == "/api/v1/pair/approve":
@@ -1109,11 +1344,21 @@ def make_companion_handler(state: CompanionState):
                     f.write(chunk)
                 with state.lock:
                     info["bytesWritten"] = max(info["bytesWritten"], offset + len(chunk))
+                    state.bytes_received += len(chunk)
                 bw = info["bytesWritten"]
             self._send_json({"ok": True, "bytesWritten": bw})
 
         def do_DELETE(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path.startswith("/api/v1/shares/"):
+                if not self._require_device():
+                    return
+                share_id = parsed.path[len("/api/v1/shares/"):].strip()
+                if state.revoke_share(share_id):
+                    self._send_json({"ok": True, "revoked": share_id})
+                else:
+                    self._send_json({"error": "Share link not found"}, 404)
+                return
             if parsed.path.startswith("/api/v1/devices/"):
                 if not self._require_loopback_admin():
                     return

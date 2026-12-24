@@ -66,6 +66,13 @@ export interface ThemeDefinition {
   colors: GlassThemeTokens;
 }
 
+export interface ThemeFamilyOption {
+  familyId: string;
+  familyName: string;
+}
+
+export type ThemeModePreference = 'light' | 'dark' | 'system';
+
 export interface ThemeRegistryFile {
   schemaVersion: number;
   defaultWebTheme: string;
@@ -78,6 +85,34 @@ export const THEME_REGISTRY = registryData as unknown as ThemeRegistryFile;
 
 export function listMobileThemes(): ThemeDefinition[] {
   return THEME_REGISTRY.themes.filter((t) => t.id !== 'Translucent');
+}
+
+export function listThemeFamilies(): ThemeFamilyOption[] {
+  const seen = new Set<string>();
+  const families: ThemeFamilyOption[] = [];
+  for (const t of listMobileThemes()) {
+    if (!seen.has(t.familyId)) {
+      seen.add(t.familyId);
+      families.push({ familyId: t.familyId, familyName: t.familyName });
+    }
+  }
+  return families;
+}
+
+export function resolveThemeByFamilyAndMode(
+  familyId: string,
+  mode: ThemeModePreference,
+  systemScheme: 'light' | 'dark' | null | undefined = 'dark'
+): ThemeDefinition {
+  const polarity: 'light' | 'dark' =
+    mode === 'system' ? (systemScheme === 'light' ? 'light' : 'dark') : mode;
+  const candidates = listMobileThemes();
+  return (
+    candidates.find((t) => t.familyId === familyId && t.polarity === polarity) ??
+    candidates.find((t) => t.familyId === familyId) ??
+    candidates.find((t) => t.id === (polarity === 'light' ? 'GraphiteMonoLight' : 'GraphiteMonoDark')) ??
+    THEME_REGISTRY.themes[0]
+  );
 }
 
 export function resolveMobileTheme(

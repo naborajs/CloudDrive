@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:UsageTelemetryEndpoint = 'https://api.naborajs.me/functions/v1/clouddrive-ping'
 $script:UsageTelemetryMinIntervalHours = 24
-$script:UsageTelemetryDefaultVersion = '2.1.3'
+$script:UsageTelemetryDefaultVersion = '2.2.0'
 
 function Get-UsageTelemetryStatePath {
     [CmdletBinding()]
@@ -166,20 +166,26 @@ function Invoke-UsageTelemetryPing {
     $targetUrl = if ([string]::IsNullOrWhiteSpace($Endpoint)) { $script:UsageTelemetryEndpoint } else { $Endpoint }
 
     $sentOk = $false
-    try {
-        if ($null -ne $Transport) {
-            $resp = & $Transport $targetUrl $jsonBody
-            $sentOk = ($resp -eq $true)
-        } else {
-            $null = Invoke-RestMethod -Uri $targetUrl -Method Post -ContentType 'application/json' -Body $jsonBody -TimeoutSec 5 -ErrorAction Stop
-            $sentOk = $true
+    $lastReason = 'network_error'
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        try {
+            if ($null -ne $Transport) {
+                $resp = & $Transport $targetUrl $jsonBody
+                $sentOk = ($resp -eq $true)
+                if (-not $sentOk) { $lastReason = 'rejected' }
+            } else {
+                $null = Invoke-RestMethod -Uri $targetUrl -Method Post -ContentType 'application/json' -Body $jsonBody -TimeoutSec 6 -ErrorAction Stop
+                $sentOk = $true
+            }
+            if ($sentOk) { break }
+        } catch {
+            $lastReason = 'network_error'
         }
-    } catch {
-        return [ordered]@{ Sent = $false; Reason = 'network_error' }
+        if ($attempt -lt 2) { Start-Sleep -Milliseconds 350 }
     }
 
     if (-not $sentOk) {
-        return [ordered]@{ Sent = $false; Reason = 'rejected' }
+        return [ordered]@{ Sent = $false; Reason = $lastReason }
     }
 
     try {

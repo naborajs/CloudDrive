@@ -9,7 +9,7 @@ $script:UpdateRepoOwner = 'naborajs'
 $script:UpdateRepoName = 'CloudDrive'
 $script:UpdateRepoHtmlUrl = 'https://github.com/naborajs/CloudDrive'
 $script:UpdateLatestApiUrl = 'https://api.github.com/repos/naborajs/CloudDrive/releases/latest'
-$script:UpdateDefaultVersion = '2.1.3'
+$script:UpdateDefaultVersion = '2.2.0'
 $script:UpdateCheckMinIntervalHours = 12
 $script:UpdateAllowedHosts = @(
     'api.github.com',
@@ -205,74 +205,136 @@ function Invoke-TrustedHttpsGet {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
         [string]$Accept = '',
-        [string]$UserAgent = 'NSCloudDrive/2.1.3',
-        [int]$TimeoutSec = 10,
-        [string]$OutFile = ''
+        [string]$UserAgent = 'NSCloudDrive/2.2.0',
+        [int]$TimeoutSec = 15,
+        [string]$OutFile = '',
+        [string]$ProgressFile = '',
+        [int]$MaxRetries = 3
     )
 
-    $currentUrl = $Url
-    for ($hop = 0; $hop -le 5; $hop++) {
-        if (-not (Test-TrustedUpdateUrl -Url $currentUrl)) {
-            throw 'untrusted_redirect_url'
-        }
-        $req = [System.Net.HttpWebRequest]::Create($currentUrl)
-        $req.Method = 'GET'
-        $req.AllowAutoRedirect = $false
-        $req.UserAgent = $UserAgent
-        if (-not [string]::IsNullOrWhiteSpace($Accept)) { $req.Accept = $Accept }
-        $req.Timeout = ($TimeoutSec * 1000)
-        $req.ReadWriteTimeout = ($TimeoutSec * 1000)
+    # TLS 1.2 is configured by the compiled launcher (Program.cs) and OS/.NET 4.8+ defaults.
+    $lastErr = $null
+    for ($attempt = 1; $attempt -le [Math]::Max(1, $MaxRetries); $attempt++) {
+        $currentUrl = $Url
+        $shouldRetry = $false
+        for ($hop = 0; $hop -le 5; $hop++) {
+            if (-not (Test-TrustedUpdateUrl -Url $currentUrl)) {
+                throw 'untrusted_redirect_url'
+            }
+            $req = [System.Net.HttpWebRequest]::Create($currentUrl)
+            $req.Method = 'GET'
+            $req.AllowAutoRedirect = $false
+            $req.KeepAlive = $false
+            $req.UserAgent = $UserAgent
+            if (-not [string]::IsNullOrWhiteSpace($Accept)) { $req.Accept = $Accept }
+            $req.Timeout = ($TimeoutSec * 1000)
+            $req.ReadWriteTimeout = ($TimeoutSec * 1000)
 
-        $resp = $null
-        try {
-            $resp = [System.Net.HttpWebResponse]$req.GetResponse()
-            $code = [int]$resp.StatusCode
-            if ($code -in @(301, 302, 303, 307, 308)) {
-                $loc = [string]$resp.Headers['Location']
-                if ([string]::IsNullOrWhiteSpace($loc)) { throw 'invalid_redirect' }
-                $resolved = [System.Uri]::new([System.Uri]$currentUrl, $loc).AbsoluteUri
-                $resp.Close()
-                $resp = $null
-                $currentUrl = $resolved
-                continue
-            }
-            if ($code -lt 200 -or $code -ge 300) {
-                throw "http_$code"
-            }
-            if (-not [string]::IsNullOrWhiteSpace($OutFile)) {
-                $fs = [System.IO.File]::Open($OutFile, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-                try {
-                    $resp.GetResponseStream().CopyTo($fs)
-                } finally {
-                    $fs.Dispose()
-                }
-                return $OutFile
-            }
-            $sr = [System.IO.StreamReader]::new($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+            $resp = $null
             try {
-                return $sr.ReadToEnd()
-            } finally {
-                $sr.Dispose()
-            }
-        } catch [System.Net.WebException] {
-            if ($_.Exception.Response) {
-                $errResp = [System.Net.HttpWebResponse]$_.Exception.Response
-                $code = [int]$errResp.StatusCode
+                $resp = [System.Net.HttpWebResponse]$req.GetResponse()
+                $code = [int]$resp.StatusCode
                 if ($code -in @(301, 302, 303, 307, 308)) {
-                    $loc = [string]$errResp.Headers['Location']
-                    $resolved = if (-not [string]::IsNullOrWhiteSpace($loc)) { [System.Uri]::new([System.Uri]$currentUrl, $loc).AbsoluteUri } else { '' }
-                    $errResp.Close()
-                    if ([string]::IsNullOrWhiteSpace($resolved)) { throw 'invalid_redirect' }
+                    $loc = [string]$resp.Headers['Location']
+                    if ([string]::IsNullOrWhiteSpace($loc)) { throw 'invalid_redirect' }
+                    $resolved = [System.Uri]::new([System.Uri]$currentUrl, $loc).AbsoluteUri
+                    $resp.Close()
+                    $resp = $null
                     $currentUrl = $resolved
                     continue
                 }
-                $errResp.Close()
+                if ($code -in @(429, 500, 502, 503, 504) -and $attempt -lt $MaxRetries) {
+                    $shouldRetry = $true
+                    break
+                }
+                if ($code -lt 200 -or $code -ge 300) {
+                    throw "http_$code"
+                }
+                if (-not [string]::IsNullOrWhiteSpace($OutFile)) {
+                    $totalBytes = [int64]$resp.ContentLength
+                    $bytesReadTotal = [int64]0
+                    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                    $lastWriteMs = [int64]0
+                    $buf = New-Object byte[] 65536
+                    $inStream = $resp.GetResponseStream()
+                    $fs = [System.IO.File]::Open($OutFile, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+                    try {
+                        while ($true) {
+                            $n = $inStream.Read($buf, 0, $buf.Length)
+                            if ($n -le 0) { break }
+                            $fs.Write($buf, 0, $n)
+                            $bytesReadTotal += $n
+                            if (-not [string]::IsNullOrWhiteSpace($ProgressFile) -and (($sw.ElapsedMilliseconds - $lastWriteMs) -ge 200 -or ($totalBytes -gt 0 -and $bytesReadTotal -ge $totalBytes))) {
+                                $lastWriteMs = $sw.ElapsedMilliseconds
+                                $pct = if ($totalBytes -gt 0) { [Math]::Min(100, [int][Math]::Floor(($bytesReadTotal * 100.0) / $totalBytes)) } else { -1 }
+                                try {
+                                    $pObj = [ordered]@{ BytesRead = $bytesReadTotal; TotalBytes = $totalBytes; Percent = $pct; Attempt = $attempt }
+                                    [System.IO.File]::WriteAllText($ProgressFile, ($pObj | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
+                                } catch { }
+                            }
+                        }
+                        if ($totalBytes -gt 0 -and $bytesReadTotal -ne $totalBytes) {
+                            throw 'incomplete_download'
+                        }
+                    } finally {
+                        $fs.Dispose()
+                        if ($null -ne $inStream) { $inStream.Dispose() }
+                    }
+                    return $OutFile
+                }
+                $sr = [System.IO.StreamReader]::new($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+                try {
+                    return $sr.ReadToEnd()
+                } finally {
+                    $sr.Dispose()
+                }
+            } catch [System.Net.WebException] {
+                if ($_.Exception.Response) {
+                    $errResp = [System.Net.HttpWebResponse]$_.Exception.Response
+                    $code = [int]$errResp.StatusCode
+                    if ($code -in @(301, 302, 303, 307, 308)) {
+                        $loc = [string]$errResp.Headers['Location']
+                        $resolved = if (-not [string]::IsNullOrWhiteSpace($loc)) { [System.Uri]::new([System.Uri]$currentUrl, $loc).AbsoluteUri } else { '' }
+                        $errResp.Close()
+                        if ([string]::IsNullOrWhiteSpace($resolved)) { throw 'invalid_redirect' }
+                        $currentUrl = $resolved
+                        continue
+                    }
+                    $errResp.Close()
+                    if ($code -in @(429, 500, 502, 503, 504) -and $attempt -lt $MaxRetries) {
+                        $lastErr = $_.Exception
+                        $shouldRetry = $true
+                        break
+                    }
+                    throw
+                }
+                $lastErr = $_.Exception
+                if ($attempt -lt $MaxRetries) {
+                    $shouldRetry = $true
+                    break
+                }
+                throw
+            } catch {
+                $lastErr = $_.Exception
+                if ($_.Exception.Message -eq 'untrusted_redirect_url' -or $_.Exception.Message -eq 'invalid_redirect' -or $_.Exception.Message -match '^http_') {
+                    throw
+                }
+                if ($attempt -lt $MaxRetries) {
+                    $shouldRetry = $true
+                    break
+                }
+                throw
+            } finally {
+                if ($null -ne $resp) { try { $resp.Close() } catch { } }
             }
-            throw
-        } finally {
-            if ($null -ne $resp) { try { $resp.Close() } catch { } }
         }
+        if ($shouldRetry -and $attempt -lt $MaxRetries) {
+            Start-Sleep -Milliseconds (400 * $attempt * $attempt)
+            continue
+        }
+        break
     }
+    if ($null -ne $lastErr) { throw $lastErr }
     throw 'too_many_redirects'
 }
 
@@ -526,6 +588,7 @@ function Install-VerifiedWindowsUpdate {
         [string]$InstallDirectory = '',
         [string]$StagingRootOverride = '',
         [int[]]$WaitProcessIds = @(),
+        [string]$ProgressFile = '',
         [switch]$SkipRelaunch,
         [scriptblock]$DownloadTransport = $null
     )
@@ -571,8 +634,8 @@ function Install-VerifiedWindowsUpdate {
             $origProg = $ProgressPreference
             try {
                 $ProgressPreference = 'SilentlyContinue'
-                $null = Invoke-TrustedHttpsGet -Url $Sha256Url -UserAgent "NSCloudDrive-Updater/$($parsedVer.Normalized)" -TimeoutSec 20 -OutFile $shaPath
-                $null = Invoke-TrustedHttpsGet -Url $AssetUrl -UserAgent "NSCloudDrive-Updater/$($parsedVer.Normalized)" -TimeoutSec 180 -OutFile $zipPath
+                $null = Invoke-TrustedHttpsGet -Url $Sha256Url -UserAgent "NSCloudDrive-Updater/$($parsedVer.Normalized)" -TimeoutSec 20 -OutFile $shaPath -MaxRetries 3
+                $null = Invoke-TrustedHttpsGet -Url $AssetUrl -UserAgent "NSCloudDrive-Updater/$($parsedVer.Normalized)" -TimeoutSec 30 -OutFile $zipPath -ProgressFile $ProgressFile -MaxRetries 3
             } finally {
                 $ProgressPreference = $origProg
             }

@@ -34,6 +34,8 @@ mobile/.expo/
 mobile/dist/
 mobile/web-build/
 mobile/coverage/
+mobile/android/
+mobile/ios/
 mobile/*.jks
 mobile/*.keystore
 mobile/*.p8

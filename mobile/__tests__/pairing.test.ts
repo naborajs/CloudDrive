@@ -1,4 +1,9 @@
-import { isValidConfirmationPin, validateQrPairingPayload } from '../src/lib/pairing';
+import {
+  formatEightLetterCode,
+  isValidConfirmationPin,
+  isValidEightLetterCode,
+  validateQrPairingPayload,
+} from '../src/lib/pairing';
 
 describe('X25519 QR Pairing Validator', () => {
   const validPayload = {
@@ -49,9 +54,14 @@ describe('X25519 QR Pairing Validator', () => {
     ).toThrow(/expired/);
   });
 
-  it('validates 6-digit numeric PINs strictly', () => {
+  it('validates 6-digit numeric PINs and 8-letter pairing codes strictly', () => {
     expect(isValidConfirmationPin('042819')).toBe(true);
     expect(isValidConfirmationPin('12345')).toBe(false);
     expect(isValidConfirmationPin('12345a')).toBe(false);
+    expect(formatEightLetterCode('abcdefgh')).toBe('ABCD-EFGH');
+    expect(isValidEightLetterCode('ABCD-EFGH')).toBe(true);
+    expect(isValidEightLetterCode('ABCI-EFGH')).toBe(false); // I excluded
+    expect(isValidEightLetterCode('ABCO-EFGH')).toBe(false); // O excluded
+    expect(isValidEightLetterCode('ABC-DEF')).toBe(false);
   });
 });

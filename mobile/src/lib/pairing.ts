@@ -116,6 +116,22 @@ export function isValidConfirmationPin(pin: string): boolean {
   return /^[0-9]{6}$/.test(pin.trim());
 }
 
+const PAIRING_CODE_RE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/;
+
+export function normalizeEightLetterCode(raw: string): string {
+  return raw.replace(/[^A-Za-z]/g, '').toUpperCase();
+}
+
+export function formatEightLetterCode(raw: string): string {
+  const clean = raw.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 8);
+  if (clean.length <= 4) return clean;
+  return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+}
+
+export function isValidEightLetterCode(raw: string): boolean {
+  return PAIRING_CODE_RE.test(normalizeEightLetterCode(raw));
+}
+
 export function normalizeEndpoint(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }

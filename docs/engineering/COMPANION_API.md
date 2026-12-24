@@ -36,13 +36,15 @@ Shared REST + optional WebSocket-ready event contract consumed by both the **Liq
 | Method | Path | Auth | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | Public | Server version, protocol `v1`, pairing enabled |
-| `POST` | `/api/v1/pair/start` | Desktop loopback | Start 2-min X25519 pairing session; returns QR payload + PIN |
+| `POST` | `/api/v1/pair/start` | Desktop loopback | Start 2-min X25519 pairing session; returns QR payload, 8-letter code & PIN |
 | `POST` | `/api/v1/pair/handshake` | Pairing ID + PIN | Mobile submits ephemeral X25519 public key + device name |
+| `POST` | `/api/v1/pair/code` | Active 8-letter code | Mobile pairs via 8-letter code (only valid while Desktop window is open) |
 | `POST` | `/api/v1/pair/approve` | Desktop loopback | User approves pairing session (`pc-bridge` or `e2ee-sync`) |
 | `POST` | `/api/v1/pair/deny` | Desktop loopback | User denies & burns pairing session |
 | `GET` | `/api/v1/pair/status/<pairingId>` | Pairing ID | Mobile polls approval; receives encrypted session token once |
 | `GET` | `/api/v1/devices` | Desktop loopback | Lists paired devices (never returns raw token hashes) |
 | `DELETE` | `/api/v1/devices/<deviceId>` | Desktop loopback | Instantly revokes a paired device |
+| `POST` | `/api/v1/devices/self/revoke` | Device Bearer | Mobile device revokes itself immediately |
 | `GET` | `/api/v1/drives` | Device Bearer | Lists allowlisted PC roots + configured cloud accounts |
 | `GET` | `/api/v1/files?drive=<id>&path=<rel>` | Device Bearer | Lists directory entries (strict traversal + allowlist check) |
 | `GET` | `/api/v1/download?drive=<id>&path=<rel>` | Device Bearer | Streams file with HTTP `Range` (`206 Partial Content`) support |
@@ -50,4 +52,8 @@ Shared REST + optional WebSocket-ready event contract consumed by both the **Liq
 | `PUT` | `/api/v1/upload/chunk?uploadId=<id>&offset=<n>` | Device Bearer | Appends/writes verified byte chunk |
 | `POST` | `/api/v1/upload/complete` | Device Bearer | Verifies final byte size & SHA-256 before atomic move |
 | `GET` | `/api/v1/transfers` | Device Bearer | Returns live transfer queue summary |
+| `GET` | `/api/v1/stats` | Device Bearer | Returns bandwidth totals, cache size, storage summary & share count |
+| `POST` | `/api/v1/cache/clear` | Device Bearer | Clears temporary PC/server cache (`scope`: `pc` \| `server`) |
+| `GET` / `POST` | `/api/v1/shares` | Device Bearer | List or create monitored revocable share links |
+| `DELETE` | `/api/v1/shares/<shareId>` | Device Bearer | Instantly revokes a share link |
 | `POST` | `/api/v1/sync/accounts` | Device Bearer (`e2ee-sync`) | Returns AES-256-GCM encrypted account bundle once |

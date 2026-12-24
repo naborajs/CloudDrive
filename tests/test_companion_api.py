@@ -296,6 +296,79 @@ class CompanionApiTests(unittest.TestCase):
         code, _, _ = self.req("GET", f"/api/v1/pair/status/{st['pairingId']}")
         self.assertEqual(code, 410)
 
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_eight_letter_code_pairing_self_revoke_cache_stats_and_shares(self):
+        cpriv = X25519PrivateKey.generate()
+        cpub = cs._b64u_encode(cpriv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+
+        # No active pairing session open -> random 8-letter code MUST fail closed (404)
+        code, _, _ = self.req(
+            "POST", "/api/v1/pair/code",
+            json.dumps({"pairingCode": "ABCD-EFGH", "clientPubKey": cpub, "deviceName": "Rogue"}).encode("utf-8"),
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(code, 404)
+
+        # Open pairing session on Desktop -> valid 8-letter code succeeds (pending_approval)
+        _, _, raw = self.req("POST", "/api/v1/pair/start", b"{}", self.admin_headers())
+        start = json.loads(raw)
+        self.assertRegex(start["pairingCode"], r"^[A-Z]{4}-[A-Z]{4}$")
+        self.assertNotIn("pairingCode", start["qrPayload"])
+
+        code, _, hs_raw = self.req(
+            "POST", "/api/v1/pair/code",
+            json.dumps({"pairingCode": start["pairingCode"].lower(), "clientPubKey": cpub, "deviceName": "My Phone", "mode": "pc-bridge"}).encode("utf-8"),
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(code, 200)
+        hs = json.loads(hs_raw)
+        self.assertEqual(hs["status"], "pending_approval")
+        self.assertEqual(hs["serverPubKey"], start["qrPayload"]["serverPubKey"])
+        self.assertEqual(hs["endpoints"], start["qrPayload"]["endpoints"])
+
+        # Approve on Desktop and retrieve grant
+        code, _, _ = self.req("POST", "/api/v1/pair/approve", json.dumps({"pairingId": start["pairingId"]}).encode("utf-8"), self.admin_headers())
+        self.assertEqual(code, 200)
+        _, _, st_raw = self.req("GET", f"/api/v1/pair/status/{start['pairingId']}")
+        shared_key = cs.derive_session_key(cpriv, hs["serverPubKey"], start["pairingId"])
+        grant = cs.decrypt_envelope(shared_key, json.loads(st_raw)["envelope"], expected_purpose="grant")
+        auth = {"Authorization": f"Bearer {grant['token']}"}
+
+        # Stats, cache clear, and monitored revocable share links
+        code, _, stats_raw = self.req("GET", "/api/v1/stats", headers=auth)
+        self.assertEqual(code, 200)
+        self.assertIn("bytesSent", json.loads(stats_raw))
+
+        code, _, clr_raw = self.req("POST", "/api/v1/cache/clear", json.dumps({"scope": "pc"}).encode("utf-8"), {**auth, "Content-Type": "application/json"})
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(clr_raw)["ok"])
+
+        code, _, srv_raw = self.req("POST", "/api/v1/cache/clear", json.dumps({"scope": "server"}).encode("utf-8"), {**auth, "Content-Type": "application/json"})
+        self.assertEqual(code, 501)
+        self.assertFalse(json.loads(srv_raw)["ok"])
+
+        code, _, _ = self.req("POST", "/api/v1/shares", json.dumps({"drive": "evil_drive", "path": "hello.txt", "provider": "companion"}).encode("utf-8"), {**auth, "Content-Type": "application/json"})
+        self.assertEqual(code, 400)
+        code, _, _ = self.req("POST", "/api/v1/shares", json.dumps({"drive": "pc_1", "path": "hello.txt", "provider": "unknown_cloud"}).encode("utf-8"), {**auth, "Content-Type": "application/json"})
+        self.assertEqual(code, 400)
+
+        code, _, sh_raw = self.req("POST", "/api/v1/shares", json.dumps({"drive": "pc_1", "path": "hello.txt", "provider": "companion", "ttlHours": 12}).encode("utf-8"), {**auth, "Content-Type": "application/json"})
+        self.assertEqual(code, 200)
+        share_obj = json.loads(sh_raw)["share"]
+        self.assertIn("#k=", share_obj["previewUrl"])
+        self.assertNotIn("?k=", share_obj["previewUrl"])
+        self.assertTrue(share_obj["previewOnly"])
+        share_id = share_obj["id"]
+        code, _, del_raw = self.req("DELETE", f"/api/v1/shares/{share_id}", headers=auth)
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(del_raw)["ok"])
+
+        # Mobile self-revocation must invalidate token immediately
+        code, _, _ = self.req("POST", "/api/v1/devices/self/revoke", b"{}", auth)
+        self.assertEqual(code, 200)
+        code, _, _ = self.req("GET", "/api/v1/stats", headers=auth)
+        self.assertEqual(code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

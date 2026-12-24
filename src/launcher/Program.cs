@@ -2165,30 +2165,40 @@ try {
             };
             byte[] bodyBytes = Encoding.UTF8.GetBytes(ser.Serialize(payload));
 
-            try
+            bool sentOk = false;
+            for (int attempt = 1; attempt <= 2; attempt++)
             {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                var req = (HttpWebRequest)WebRequest.Create(EndpointUrl);
-                req.Method = "POST";
-                req.ContentType = "application/json; charset=utf-8";
-                req.Timeout = 5000;
-                req.ReadWriteTimeout = 5000;
-                req.ContentLength = bodyBytes.Length;
-                req.UserAgent = "NSCloudDrive/" + payload["version"];
-                using (Stream reqStream = req.GetRequestStream())
+                try
                 {
-                    reqStream.Write(bodyBytes, 0, bodyBytes.Length);
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                    var req = (HttpWebRequest)WebRequest.Create(EndpointUrl);
+                    req.Method = "POST";
+                    req.ContentType = "application/json; charset=utf-8";
+                    req.Timeout = 6000;
+                    req.ReadWriteTimeout = 6000;
+                    req.KeepAlive = false;
+                    req.ContentLength = bodyBytes.Length;
+                    req.UserAgent = "NSCloudDrive/" + payload["version"];
+                    using (Stream reqStream = req.GetRequestStream())
+                    {
+                        reqStream.Write(bodyBytes, 0, bodyBytes.Length);
+                    }
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        int code = (int)resp.StatusCode;
+                        if (code >= 200 && code < 300)
+                        {
+                            sentOk = true;
+                            break;
+                        }
+                    }
                 }
-                using (var resp = (HttpWebResponse)req.GetResponse())
+                catch
                 {
-                    int code = (int)resp.StatusCode;
-                    if (code < 200 || code >= 300) return;
+                    if (attempt < 2) Thread.Sleep(400);
                 }
             }
-            catch
-            {
-                return;
-            }
+            if (!sentOk) return;
 
             try
             {
@@ -2278,7 +2288,7 @@ try {
                 }
             }
             catch { }
-            return "2.1.3";
+            return "2.2.0";
         }
 
         private static bool IsTrustedUrl(string url)

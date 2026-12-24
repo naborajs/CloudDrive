@@ -58,6 +58,14 @@ The repository has synthetic and structural regression tests, but no penetration
 - **Opt-out controls:** Users may disable telemetry at any time via **Options -> General -> Share anonymous usage count**, by setting `"AnonymousTelemetry": false` in `settings.json`, or by setting `NSCD_NO_TELEMETRY=1` / `DO_NOT_TRACK=1`.
 - **Public stats exposure:** `GET https://api.naborajs.me/functions/v1/clouddrive-stats` returns only aggregate integer counts (`total_installs`, `active_7d`, `active_30d`, `windows_installs`, `linux_installs`). Download totals come directly from GitHub's Releases API.
 
+### H. Mobile Companion, 8-Letter Pairing, Personal Vault & Temporary Cache
+- **8-Letter Code & QR Pairing:** Pairing codes (`ABCD-EFGH`, 24-letter unambiguous uppercase alphabet) and QR payloads work **only** while the user actively opens a pairing session on Desktop (2-minute TTL, single-use replay rejection, max 5 wrong guesses across waiting sessions, explicit Desktop Allow/Deny still required). Random codes cannot connect to idle devices.
+- **Bidirectional Revocation:** Both Desktop (`DELETE /api/v1/devices/<id>` or live `paired-devices.json` reload) and Mobile (`POST /api/v1/devices/self/revoke`) can revoke access immediately.
+- **Personal Vault Lock (Mobile Preview):** Current mobile builds include a password/biometric-locked local Vault index preview (salted multi-round SHA-256 verifier, 8+ char minimum password, no plaintext passwords stored). Full authenticated client-side file-byte encryption (AES-256-GCM / XChaCha20-Poly1305) and encrypted cloud upload are planned for a future release and are not yet active.
+- **Monitored & Revocable Share Links:** Share links record aggregate view/download counters and expiration timestamps and can be revoked instantly.
+- **Temporary Mobile Preview Cache & SD Card Option:** Viewing a file downloads it into a temporary in-app preview cache (clearable in one tap from Settings, alongside PC and server cache controls). Files are saved permanently to the device or user-selected folder/SD card only when the user taps Save.
+- **Optional Sound Effects & Camera/Biometric Permissions:** Camera permission is used solely for scanning Desktop QR pairing codes; biometrics unlock only the local Vault; subtle UI sound effects can be disabled at any time in Settings.
+
 ---
 
 ## 2. Multi-Account Isolation Architecture
