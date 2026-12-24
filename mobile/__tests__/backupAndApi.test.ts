@@ -5,7 +5,13 @@ import {
   planBackupBatch,
 } from '../src/lib/backupEngine';
 import { CompanionApiClient } from '../src/lib/companionClient';
-import { compareSemver, verifyDigestMatch } from '../src/lib/updateChecker';
+import {
+  checkForAppUpdate,
+  compareSemver,
+  isTrustedReleaseUrl,
+  parseSha256Sidecar,
+  verifyDigestMatch,
+} from '../src/lib/updateChecker';
 
 describe('Backup Engine & Deduplication Ledger', () => {
   const sha = 'a'.repeat(64);
@@ -41,7 +47,6 @@ describe('Backup Engine & Deduplication Ledger', () => {
     expect(ledger.canFreeLocalSpace(item, 'gdrive', { wifiOnly: true, chargingOnly: false, freeUpAfterVerifiedUpload: true })).toBe(true);
     expect(ledger.canFreeLocalSpace(item, 'gdrive', { wifiOnly: true, chargingOnly: false, freeUpAfterVerifiedUpload: false })).toBe(false);
 
-    // Multi-provider key isolation: recording terabox must NOT overwrite gdrive entry
     ledger.recordVerified({
       sha256: sha,
       sizeBytes: 1000,
@@ -93,5 +98,38 @@ describe('CompanionApiClient & UpdateChecker', () => {
     expect(verifyDigestMatch('a'.repeat(64), 'A'.repeat(64))).toBe(true);
     expect(verifyDigestMatch('a'.repeat(64), 'b'.repeat(64))).toBe(false);
     expect(verifyDigestMatch(undefined, 'a'.repeat(64))).toBe(false);
+  });
+
+  it('matches APK and .sha256 sidecar assets from GitHub Releases and enforces trusted hosts', async () => {
+    const shaHex = 'b'.repeat(64);
+    expect(parseSha256Sidecar(`${shaHex} *NSCloudDrive-v2.2.0-Android.apk\n`)).toBe(shaHex);
+    expect(isTrustedReleaseUrl('https://github.com/naborajs/CloudDrive/releases/download/v2.2.0/app.apk')).toBe(true);
+    expect(isTrustedReleaseUrl('http://github.com/naborajs/CloudDrive/releases/download/v2.2.0/app.apk')).toBe(false);
+    expect(isTrustedReleaseUrl('https://evil.example/app.apk')).toBe(false);
+
+    const mockFetch = (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: 'v2.2.0',
+        html_url: 'https://github.com/naborajs/CloudDrive/releases/tag/v2.2.0',
+        assets: [
+          {
+            name: 'NSCloudDrive-v2.2.0-Android.apk',
+            browser_download_url: 'https://github.com/naborajs/CloudDrive/releases/download/v2.2.0/NSCloudDrive-v2.2.0-Android.apk',
+            size: 123456,
+          },
+          {
+            name: 'NSCloudDrive-v2.2.0-Android.apk.sha256',
+            browser_download_url: 'https://github.com/naborajs/CloudDrive/releases/download/v2.2.0/NSCloudDrive-v2.2.0-Android.apk.sha256',
+          },
+        ],
+      }),
+    })) as unknown as typeof fetch;
+
+    const info = await checkForAppUpdate('2.1.3', mockFetch);
+    expect(info.hasUpdate).toBe(true);
+    expect(info.apkName).toBe('NSCloudDrive-v2.2.0-Android.apk');
+    expect(info.sha256Url).toContain('.apk.sha256');
   });
 });

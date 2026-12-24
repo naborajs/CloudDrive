@@ -264,9 +264,26 @@ function New-CompanionPairingPreview {
         $rng.Dispose()
     }
     $pinNum = ($rawVal % [uint32]1000000).ToString('D6')
+    # Unambiguous 24-letter uppercase 8-character pairing code (ABCD-EFGH), rejection-sampled to avoid modulo bias
+    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+    $codeChars = New-Object char[] 8
+    $oneByte = New-Object byte[] 1
+    $rng2 = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        for ($i = 0; $i -lt 8; $i++) {
+            do {
+                $rng2.GetBytes($oneByte)
+            } while ($oneByte[0] -ge 240)
+            $codeChars[$i] = $alphabet[$oneByte[0] % $alphabet.Length]
+        }
+    } finally {
+        $rng2.Dispose()
+    }
+    $codeStr = (-join $codeChars[0..3]) + '-' + (-join $codeChars[4..7])
     return [ordered]@{
         PairingId = [Guid]::NewGuid().ToString('D')
         Pin = $pinNum
+        PairingCode = $codeStr
         ExpiresAtUtc = [DateTime]::UtcNow.AddMinutes(2).ToString('o')
         Endpoints = $endpoints
         AllowedFolders = $safeFolders

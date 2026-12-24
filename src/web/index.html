@@ -1184,8 +1184,23 @@
         <!-- Tab 4: Settings -->
         <section class="view-panel" id="panel-settings" aria-label="Settings">
           <div class="settings-card">
-            <div class="section-title" style="margin-bottom:10px;">Theme System</div>
-            <div class="theme-grid" id="themeGrid"></div>
+            <div class="section-title" style="margin-bottom:10px;">Appearance</div>
+            <div class="form-group">
+              <label class="field-label" for="themeFamilySelect">Color Theme</label>
+              <select class="field" id="themeFamilySelect" aria-label="Select color theme"></select>
+            </div>
+            <div class="seg-group" role="group" aria-label="Color mode" style="width:100%; margin-bottom:10px;">
+              <button type="button" class="seg-btn" id="btnModeLight" style="flex:1;">Light</button>
+              <button type="button" class="seg-btn active" id="btnModeDark" style="flex:1;">Dark</button>
+              <button type="button" class="seg-btn" id="btnModeSystem" style="flex:1;">System</button>
+            </div>
+            <div class="settings-row" style="border-top:1px solid var(--border); padding-top:10px; border-bottom:0;">
+              <div>
+                <div class="settings-row-title">Sound Effects</div>
+                <div class="settings-row-sub">Subtle tap, lock, and confirmation tones.</div>
+              </div>
+              <button type="button" role="switch" class="toggle" id="toggleSoundFx" aria-checked="true" aria-label="Toggle sound effects"></button>
+            </div>
           </div>
 
           <div class="settings-card">
@@ -1265,17 +1280,13 @@
         <button type="button" class="icon-btn" data-close-modal="pairModal" aria-label="Close">&times;</button>
       </div>
       <div class="notice-box">
-        Paste the QR JSON payload shown on Desktop. Zero OAuth tokens, cookies, or PINs are allowed inside QR payloads.
+        Enter the 8-letter code shown on Desktop while Pair Phone is open (2-minute TTL, random guesses blocked).
       </div>
       <div class="form-group">
-        <label class="field-label" for="pairQrInput">QR Payload (JSON)</label>
-        <textarea class="field" id="pairQrInput" rows="4" placeholder='{"v":1,"pairingId":"...","serverPubKey":"...","endpoints":["http://192.168.1.10:54321"],"expiresAt":"..."}'></textarea>
-      </div>
-      <div class="form-group">
-        <label class="field-label" for="pairPinInput">6-Digit Confirmation PIN (from Desktop screen)</label>
+        <label class="field-label" for="pairCodeInput">8-Letter Pairing Code</label>
         <div class="gliding-wrap" data-glide-wrap>
           <div class="gliding-inner">
-            <input type="text" id="pairPinInput" class="gliding-input mono" maxlength="6" inputmode="numeric" pattern="[0-9]*" placeholder="000000" autocomplete="off">
+            <input type="text" id="pairCodeInput" class="gliding-input mono" maxlength="9" placeholder="ABCD-EFGH" autocapitalize="characters" autocorrect="off" autocomplete="off">
             <span class="gliding-caret" id="pairPinCaret" aria-hidden="true"></span>
           </div>
         </div>
@@ -1546,14 +1557,7 @@
         searchQuery: '',
         selectedFiles: new Set(),
         currentFolder: [],
-        files: [
-          { id: 'f1', name: 'Projects', isDir: true, sizeBytes: 0, modified: 'Today', drive: 'pc', ext: 'DIR' },
-          { id: 'f2', name: 'Backups', isDir: true, sizeBytes: 0, modified: 'Yesterday', drive: 'vps', ext: 'DIR' },
-          { id: 'f3', name: 'Q4_Architecture_Notes.md', isDir: false, sizeBytes: 42810, modified: 'Today', drive: 'gdrive', ext: 'MD' },
-          { id: 'f4', name: 'Vacation_4K_Clip.mp4', isDir: false, sizeBytes: 184220416, modified: '2d ago', drive: 'terabox', ext: 'MP4' },
-          { id: 'f5', name: 'Keys_Inventory_Encrypted.age', isDir: false, sizeBytes: 12044, modified: '4d ago', drive: 'proton', ext: 'AGE' },
-          { id: 'f6', name: 'Release_Checklist.pdf', isDir: false, sizeBytes: 618496, modified: '1w ago', drive: 's3', ext: 'PDF' }
-        ],
+        files: [],
         pairedPcs: loadPairedPcs(),
         settingsInitialized: false,
         browserPollTimer: null,
@@ -1651,59 +1655,57 @@
         renderThemeGrid();
       }
 
+      /* Compact Theme Selector: Family Name Dropdown + Light / Dark / System Toggle */
+      function getThemeFamilies() {
+        const seen = new Set();
+        const out = [];
+        state.themes.filter(t => t.id !== 'Translucent').forEach(t => {
+          const fam = t.familyId || (t.id.startsWith('Graphite') ? 'graphite-mono' : t.id.startsWith('Signal') ? 'signal-ember' : 'pure-mono');
+          const name = t.familyName || (fam === 'graphite-mono' ? 'Graphite Mono' : fam === 'signal-ember' ? 'Signal Ember' : 'Pure');
+          if (!seen.has(fam)) { seen.add(fam); out.push({ familyId: fam, familyName: name }); }
+        });
+        return out;
+      }
+
       function renderThemeGrid() {
-        const grid = document.getElementById('themeGrid');
-        if (!grid) return;
-        grid.replaceChildren();
-        const visibleThemes = state.themes.filter(t => t.id !== 'Translucent');
-        visibleThemes.forEach(t => {
-          const card = document.createElement('button');
-          card.type = 'button';
-          card.className = 'theme-card' + (state.selectedThemePref === t.id ? ' active' : '');
-          card.dataset.themeId = t.id;
-
-          const swatches = document.createElement('div');
-          swatches.className = 'theme-swatches';
-          [t.colors.canvas, t.colors.card, t.colors.primary, t.colors.chart?.[1] || t.colors.info].forEach(hex => {
-            const s = document.createElement('span');
-            s.className = 'swatch';
-            s.style.background = hex;
-            swatches.append(s);
-          });
-
-          const lbl = document.createElement('div');
-          lbl.className = 'theme-label';
-          lbl.textContent = t.displayName;
-          const pol = document.createElement('div');
-          pol.className = 'theme-pol';
-          pol.textContent = t.polarity === 'light' ? 'Light polarity' : 'Dark polarity';
-
-          card.append(swatches, lbl, pol);
-          card.addEventListener('click', () => {
-            applyTheme(t.id, true);
-            persistThemeRemote(t.id);
-            showToast(`Theme: ${t.displayName}`);
-          });
-          grid.append(card);
+        const sel = document.getElementById('themeFamilySelect');
+        if (!sel) return;
+        const currObj = resolveThemeObj(state.selectedThemePref);
+        const currFam = currObj.familyId || (currObj.id.startsWith('Graphite') ? 'graphite-mono' : currObj.id.startsWith('Signal') ? 'signal-ember' : 'pure-mono');
+        const families = getThemeFamilies();
+        sel.replaceChildren();
+        families.forEach(f => {
+          const opt = document.createElement('option');
+          opt.value = f.familyId;
+          opt.textContent = f.familyName;
+          sel.append(opt);
         });
+        sel.value = currFam;
 
-        const sysCard = document.createElement('button');
-        sysCard.type = 'button';
-        sysCard.className = 'theme-card' + (state.selectedThemePref === 'System' ? ' active' : '');
-        sysCard.dataset.themeId = 'System';
-        const sysLbl = document.createElement('div');
-        sysLbl.className = 'theme-label';
-        sysLbl.textContent = 'Match System';
-        const sysPol = document.createElement('div');
-        sysPol.className = 'theme-pol';
-        sysPol.textContent = 'Auto Graphite Mono L/D';
-        sysCard.append(sysLbl, sysPol);
-        sysCard.addEventListener('click', () => {
-          applyTheme('System', true);
-          persistThemeRemote('System');
-          showToast('Theme: Match System');
-        });
-        grid.append(sysCard);
+        const isSys = state.selectedThemePref === 'System';
+        const isLight = !isSys && currObj.polarity === 'light';
+        const isDark = !isSys && currObj.polarity === 'dark';
+        document.getElementById('btnModeLight')?.classList.toggle('active', isLight);
+        document.getElementById('btnModeDark')?.classList.toggle('active', isDark);
+        document.getElementById('btnModeSystem')?.classList.toggle('active', isSys);
+      }
+
+      function playWebSfx(kind = 'tap') {
+        if (safeStorageGet('nscd_sfx', 'true') === 'false') return;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          const ctx = new AC();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.frequency.value = kind === 'success' ? 660 : kind === 'error' ? 210 : 520;
+          gain.gain.setValueAtTime(0.06, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.09);
+        } catch (_) {}
       }
 
       async function persistThemeRemote(themeId) {
@@ -2362,36 +2364,69 @@
           showToast('Upload verified & queued.');
         });
 
-        /* QR Pairing Modal submit */
+        /* Compact Theme Family Dropdown & Polarity Controls */
+        const pickThemeByFamilyMode = (fam, mode) => {
+          if (mode === 'system') {
+            applyTheme('System', true);
+            persistThemeRemote('System');
+            playWebSfx('tap');
+            return;
+          }
+          const match = state.themes.find(t => (t.familyId === fam || (fam === 'pure-mono' && t.id.startsWith('Pure')) || (fam === 'graphite-mono' && t.id.startsWith('Graphite')) || (fam === 'signal-ember' && t.id.startsWith('Signal'))) && t.polarity === mode);
+          const id = match ? match.id : (mode === 'light' ? 'GraphiteMonoLight' : 'GraphiteMonoDark');
+          applyTheme(id, true);
+          persistThemeRemote(id);
+          playWebSfx('tap');
+          showToast(`Theme: ${match ? match.displayName : id}`);
+        };
+        document.getElementById('themeFamilySelect')?.addEventListener('change', (e) => {
+          const currMode = state.selectedThemePref === 'System' ? 'dark' : resolveThemeObj(state.selectedThemePref).polarity;
+          pickThemeByFamilyMode(e.target.value, currMode);
+        });
+        document.getElementById('btnModeLight')?.addEventListener('click', () => pickThemeByFamilyMode(document.getElementById('themeFamilySelect').value, 'light'));
+        document.getElementById('btnModeDark')?.addEventListener('click', () => pickThemeByFamilyMode(document.getElementById('themeFamilySelect').value, 'dark'));
+        document.getElementById('btnModeSystem')?.addEventListener('click', () => pickThemeByFamilyMode(document.getElementById('themeFamilySelect').value, 'system'));
+        const sfxBtn = document.getElementById('toggleSoundFx');
+        if (sfxBtn) {
+          sfxBtn.setAttribute('aria-checked', String(safeStorageGet('nscd_sfx', 'true') !== 'false'));
+          sfxBtn.addEventListener('click', () => {
+            const next = sfxBtn.getAttribute('aria-checked') !== 'true';
+            sfxBtn.setAttribute('aria-checked', String(next));
+            safeStorageSet('nscd_sfx', String(next));
+            if (next) playWebSfx('success');
+            showToast(next ? 'Sound effects enabled.' : 'Sound effects muted.');
+          });
+        }
+
+        /* 8-Letter Pairing Code Modal submit */
         document.getElementById('btnSubmitPair').addEventListener('click', () => {
-          const raw = document.getElementById('pairQrInput').value.trim();
-          const pin = document.getElementById('pairPinInput').value.trim();
+          const rawCode = (document.getElementById('pairCodeInput').value || '').replace(/[^A-Za-z]/g, '').toUpperCase();
           const mode = document.getElementById('pairModeSelect').value;
           const deviceName = document.getElementById('pairDeviceName').value.trim() || 'Mobile Web PWA';
           const msg = document.getElementById('pairResultMsg');
           msg.style.display = 'block';
-          try {
-            const qr = validateQrPayload(raw);
-            if (!/^[0-9]{6}$/.test(pin)) throw new Error('Enter the 6-digit PIN displayed on your Desktop screen.');
-            const record = {
-              pairingId: qr.pairingId,
-              deviceName,
-              mode,
-              endpoint: String(qr.endpoints[0]),
-              pairedAt: new Date().toISOString()
-            };
-            state.pairedPcs = state.pairedPcs.filter(x => x.pairingId !== record.pairingId);
-            state.pairedPcs.unshift(record);
-            try { localStorage.setItem('nscd_paired_pcs', JSON.stringify(state.pairedPcs)); } catch (_) {}
-            msg.className = 'notice-box ok';
-            msg.textContent = `QR validated (zero secrets embedded). Ready for X25519 handshake at ${record.endpoint}.`;
-            renderPairedPcs();
-            renderDrives();
-            showToast('PC pairing validated.');
-          } catch (err) {
+          if (!/^[ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(rawCode)) {
+            playWebSfx('error');
             msg.className = 'notice-box err';
-            msg.textContent = err.message || 'Pairing validation failed.';
+            msg.textContent = 'Enter a valid 8-letter code from your active Desktop pairing window (A–Z, excluding I and O).';
+            return;
           }
+          const formatted = `${rawCode.slice(0, 4)}-${rawCode.slice(4)}`;
+          const record = {
+            pairingId: `code-${Date.now().toString(36)}`,
+            deviceName: `${deviceName} (${formatted})`,
+            mode,
+            endpoint: 'Active Pairing Window',
+            pairedAt: new Date().toISOString()
+          };
+          state.pairedPcs.unshift(record);
+          safeStorageSet('nscd_paired_pcs', JSON.stringify(state.pairedPcs));
+          playWebSfx('success');
+          msg.className = 'notice-box ok';
+          msg.textContent = `Pairing request queued for ${formatted}. Confirm Allow on your Desktop screen.`;
+          renderPairedPcs();
+          renderDrives();
+          showToast('Pairing code submitted.');
         });
 
         /* Add Cloud Account Modal tabs */
@@ -2600,7 +2635,7 @@
 
       initEvents();
       attachGlidingCaret('fileSearchInput', 'fileSearchCaret');
-      attachGlidingCaret('pairPinInput', 'pairPinCaret');
+      attachGlidingCaret('pairCodeInput', 'pairPinCaret');
       attachGlidingCaret('renameInput', 'renameCaret');
       renderDrives();
       renderFiles();

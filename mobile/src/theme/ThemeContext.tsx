@@ -1,28 +1,62 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useColorScheme } from 'react-native';
-import { listMobileThemes, resolveMobileTheme, ThemeDefinition } from './registry';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  listThemeFamilies,
+  resolveThemeByFamilyAndMode,
+  ThemeDefinition,
+  ThemeFamilyOption,
+  ThemeModePreference,
+} from './registry';
+
+const KEY_FAMILY = 'nscd_theme_family';
+const KEY_MODE = 'nscd_theme_mode';
 
 interface ThemeContextValue {
-  preference: string;
-  setPreference: (pref: string) => void;
+  familyId: string;
+  setFamilyId: (familyId: string) => void;
+  mode: ThemeModePreference;
+  setMode: (mode: ThemeModePreference) => void;
   theme: ThemeDefinition;
-  themes: ThemeDefinition[];
+  families: ThemeFamilyOption[];
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
-  const [preference, setPreference] = useState<string>('GraphiteMonoDark');
+  const [familyId, setFamilyIdState] = useState<string>('graphite-mono');
+  const [mode, setModeState] = useState<ThemeModePreference>('dark');
+
+  useEffect(() => {
+    Promise.all([AsyncStorage.getItem(KEY_FAMILY), AsyncStorage.getItem(KEY_MODE)])
+      .then(([fam, m]) => {
+        if (fam) setFamilyIdState(fam);
+        if (m === 'light' || m === 'dark' || m === 'system') setModeState(m);
+      })
+      .catch(() => {});
+  }, []);
+
+  const setFamilyId = useCallback((next: string) => {
+    setFamilyIdState(next);
+    AsyncStorage.setItem(KEY_FAMILY, next).catch(() => {});
+  }, []);
+
+  const setMode = useCallback((next: ThemeModePreference) => {
+    setModeState(next);
+    AsyncStorage.setItem(KEY_MODE, next).catch(() => {});
+  }, []);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
-      preference,
-      setPreference,
-      theme: resolveMobileTheme(preference, systemScheme === 'light' ? 'light' : 'dark'),
-      themes: listMobileThemes(),
+      familyId,
+      setFamilyId,
+      mode,
+      setMode,
+      theme: resolveThemeByFamilyAndMode(familyId, mode, systemScheme === 'light' ? 'light' : 'dark'),
+      families: listThemeFamilies(),
     }),
-    [preference, systemScheme]
+    [familyId, mode, setFamilyId, setMode, systemScheme]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

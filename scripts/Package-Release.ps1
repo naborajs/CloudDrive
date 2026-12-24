@@ -17,7 +17,7 @@
          - assets/, docs/, config/, README.md, LICENSE
 #>
 param(
-    [string]$Version = '2.1.3'
+    [string]$Version = '2.2.0'
 )
 
 Set-StrictMode -Version Latest

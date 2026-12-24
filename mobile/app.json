@@ -2,7 +2,7 @@
   "expo": {
     "name": "NS Cloud Drive",
     "slug": "ns-cloud-drive",
-    "version": "3.0.0-alpha.1",
+    "version": "2.2.0",
     "scheme": "nsclouddrive",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -25,7 +25,8 @@
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.INTERNET",
-        "android.permission.ACCESS_NETWORK_STATE"
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.REQUEST_INSTALL_PACKAGES"
       ],
       "intentFilters": [
         {
@@ -65,7 +66,8 @@
           "cameraPermission": "Scan the Desktop QR code to pair your phone safely."
         }
       ],
-      "expo-image"
+      "expo-image",
+      "expo-audio"
     ]
   }
 }

@@ -1410,9 +1410,9 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $pairCard.Margin = [System.Windows.Thickness]::new(0, 0, 0, 12)
     $pairInner = [System.Windows.Controls.StackPanel]::new()
     $pairCard.Child = $pairInner
-    $pairPinLbl = New-Label 'PIN: ------' 22 $mp.TextPrimary $true
+    $pairPinLbl = New-Label 'Code: ----  |  PIN: ------' 18 $mp.TextPrimary $true
     $pairPinLbl.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
-    $pairMetaLbl = New-Label 'Click Generate Pairing Session to create a 2-minute one-time PIN and pairing ID (no credentials embedded).' 11 $mp.TextMuted
+    $pairMetaLbl = New-Label 'Click Generate Pairing Session to create a 2-minute one-time 8-letter code and PIN (works only while open; zero credentials in QR).' 11 $mp.TextMuted
     $pairMetaLbl.TextWrapping = 'Wrap'
     $pairInner.Children.Add($pairPinLbl) | Out-Null
     $pairInner.Children.Add($pairMetaLbl) | Out-Null
@@ -1423,9 +1423,9 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $genPairBtn.HorizontalAlignment = 'Left'
     $genPairBtn.Add_Click({
         $preview = New-CompanionPairingPreview -Port ([int]$script:Settings.CompanionPort) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -AllowedFolders @($script:Settings.CompanionAllowedFolders)
-        $pairPinLbl.Text = "PIN: $($preview.Pin)"
+        $pairPinLbl.Text = "Code: $($preview.PairingCode)  |  PIN: $($preview.Pin)"
         $epText = if (@($preview.Endpoints).Count -gt 0) { (@($preview.Endpoints) -join ', ') } else { 'Start companion_server.py to bind LAN port' }
-        $pairMetaLbl.Text = "Pairing ID: $($preview.PairingId)`nExpires (UTC): $($preview.ExpiresAtUtc)`nEndpoints: $epText"
+        $pairMetaLbl.Text = "8-letter code works only while this pairing window is open (2 min TTL).`nPairing ID: $($preview.PairingId)`nExpires (UTC): $($preview.ExpiresAtUtc)`nEndpoints: $epText"
     })
     $pairInner.Children.Add($genPairBtn) | Out-Null
     $stack.Children.Add($pairCard) | Out-Null
@@ -1882,9 +1882,10 @@ $updateNowBtn.Add_Click({
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
     $updateNowBtn.IsEnabled = $false
     $updateNowBtn.Content = 'Downloading...'
-    $updateBannerSubtitle.Text = 'Downloading package and verifying SHA-256 checksum...'
+    $updateBannerSubtitle.Text = 'Connecting to GitHub Releases...'
     $sourceRoot = $PSScriptRoot
     $installRoot = Split-Path -Parent $PSScriptRoot
+    $dlProgressFile = Join-Path ([System.IO.Path]::GetTempPath()) ('nscd_upd_prog_' + [Guid]::NewGuid().ToString('N') + '.json')
     $waitPids = @($PID)
     try {
         foreach ($procName in @('NSCloudDrive', 'NSCloudDrive.TeraBoxBridge')) {
@@ -1894,51 +1895,88 @@ $updateNowBtn.Add_Click({
         }
     } catch { }
     $dlWorker = Start-NSBackgroundOperation -ScriptBlock {
-        param($rootPath, $ver, $assetUrl, $shaUrl, $installDir, $pidsToWait)
+        param($rootPath, $ver, $assetUrl, $shaUrl, $installDir, $pidsToWait, $progressPath)
         . (Join-Path $rootPath 'services\UpdateCheckerService.ps1')
-        return (Install-VerifiedWindowsUpdate -Version $ver -AssetUrl $assetUrl -Sha256Url $shaUrl -InstallDirectory $installDir -WaitProcessIds $pidsToWait)
-    } -ArgumentList @($sourceRoot, [string]$info.LatestVersion, [string]$info.AssetUrl, [string]$info.Sha256Url, $installRoot, $waitPids)
+        return (Install-VerifiedWindowsUpdate -Version $ver -AssetUrl $assetUrl -Sha256Url $shaUrl -InstallDirectory $installDir -WaitProcessIds $pidsToWait -ProgressFile $progressPath)
+    } -ArgumentList @($sourceRoot, [string]$info.LatestVersion, [string]$info.AssetUrl, [string]$info.Sha256Url, $installRoot, $waitPids, $dlProgressFile)
     $dlTimer = [System.Windows.Threading.DispatcherTimer]::new()
-    $dlTimer.Interval = [TimeSpan]::FromMilliseconds(400)
+    $dlTimer.Interval = [TimeSpan]::FromMilliseconds(350)
     [void]$script:ActiveUpdateTimers.Add($dlTimer)
+    $dlState = @{
+        Worker = $dlWorker
+        Timer = $dlTimer
+        ProgressFile = $dlProgressFile
+        StartedAt = [DateTime]::UtcNow
+        LastBytes = [int64]-1
+        LastProgressAt = [DateTime]::UtcNow
+    }
     $dlTimer.Add_Tick({
         $btn = Get-Variable -Name 'updateNowBtn' -ValueOnly -ErrorAction SilentlyContinue
         $sub = Get-Variable -Name 'updateBannerSubtitle' -ValueOnly -ErrorAction SilentlyContinue
         try {
-            if (Test-NSBackgroundOperationCompleted $dlWorker) {
-                $dlTimer.Stop()
-                $null = $script:ActiveUpdateTimers.Remove($dlTimer)
-                $completed = Complete-NSBackgroundOperation $dlWorker
-                $resObj = $completed.Output
-                $res = if ($resObj -and @($resObj).Count -gt 0) { @($resObj)[-1] } else { $null }
-                if ($res -and $res.Ok -and $res.UpdaterScript) {
-                    if ($sub) { $sub.Text = 'Checksum verified! Restarting to apply update...' }
+            if (-not (Test-NSBackgroundOperationCompleted $dlState.Worker)) {
+                if (Test-Path -LiteralPath $dlState.ProgressFile -PathType Leaf) {
                     try {
-                        $quotedUpdater = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ([string]$res.UpdaterScript).Replace('"', '\"') + '"'
-                        Start-Process -FilePath 'powershell.exe' -ArgumentList $quotedUpdater -WindowStyle Hidden | Out-Null
-                    } catch {
-                        if ($sub) { $sub.Text = 'Could not launch updater script. Opening release page instead.' }
-                        if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Update Now' }
-                        return
-                    }
-                    try {
-                        $exitEvt = $null
-                        if ([System.Threading.EventWaitHandle]::TryOpenExisting('Local\NSCloudDrive_DaemonExit_Event', [ref]$exitEvt)) {
-                            $exitEvt.Set() | Out-Null
-                            $exitEvt.Dispose()
+                        $pJson = (Get-Content -LiteralPath $dlState.ProgressFile -Raw -ErrorAction SilentlyContinue) | ConvertFrom-Json
+                        if ($pJson -and $null -ne $pJson.BytesRead) {
+                            $br = [int64]$pJson.BytesRead
+                            $tb = [int64]$pJson.TotalBytes
+                            $pct = [int]$pJson.Percent
+                            if ($br -ne $dlState.LastBytes) {
+                                $dlState.LastBytes = $br
+                                $dlState.LastProgressAt = [DateTime]::UtcNow
+                            }
+                            $mbRead = [Math]::Round($br / 1MB, 1)
+                            if ($tb -gt 0 -and $pct -ge 0) {
+                                $mbTotal = [Math]::Round($tb / 1MB, 1)
+                                if ($sub) { $sub.Text = "Downloading update: $mbRead / $mbTotal MB ($pct%)..." }
+                                if ($btn) { $btn.Content = "$pct%" }
+                            } else {
+                                if ($sub) { $sub.Text = "Downloading update: $mbRead MB..." }
+                            }
                         }
                     } catch { }
-                    try { [System.Windows.Application]::Current.Shutdown() } catch { [Environment]::Exit(0) }
-                } else {
-                    $reason = if ($res -and $res.Reason) { [string]$res.Reason } else { 'unknown_error' }
-                    if ($sub) { $sub.Text = "Update stopped ($reason). No local files were modified." }
-                    if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Retry Update' }
+                } elseif ((([DateTime]::UtcNow - $dlState.StartedAt).TotalSeconds) -ge 8) {
+                    if ($sub) { $sub.Text = 'Still connecting to GitHub Releases (retrying automatically if stalled)...' }
                 }
+                return
+            }
+            $dlState.Timer.Stop()
+            $null = $script:ActiveUpdateTimers.Remove($dlState.Timer)
+            try { if (Test-Path -LiteralPath $dlState.ProgressFile) { Remove-Item -LiteralPath $dlState.ProgressFile -Force -ErrorAction SilentlyContinue } } catch { }
+            $completed = Complete-NSBackgroundOperation $dlState.Worker
+            $resObj = $completed.Output
+            $res = if ($resObj -and @($resObj).Count -gt 0) { @($resObj)[-1] } else { $null }
+            if ($res -and $res.Ok -and $res.UpdaterScript) {
+                if ($sub) { $sub.Text = 'Checksum verified! Restarting to apply update...' }
+                try {
+                    $quotedUpdater = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ([string]$res.UpdaterScript).Replace('"', '\"') + '"'
+                    Start-Process -FilePath 'powershell.exe' -ArgumentList $quotedUpdater -WindowStyle Hidden | Out-Null
+                } catch {
+                    if ($sub) { $sub.Text = 'Could not launch updater script. Opening release page instead.' }
+                    try { Start-Process 'https://github.com/naborajs/CloudDrive/releases/latest' | Out-Null } catch { }
+                    if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Update Now' }
+                    return
+                }
+                try {
+                    $exitEvt = $null
+                    if ([System.Threading.EventWaitHandle]::TryOpenExisting('Local\NSCloudDrive_DaemonExit_Event', [ref]$exitEvt)) {
+                        $exitEvt.Set() | Out-Null
+                        $exitEvt.Dispose()
+                    }
+                } catch { }
+                try { [System.Windows.Application]::Current.Shutdown() } catch { [Environment]::Exit(0) }
+            } else {
+                $reason = if ($res -and $res.Reason) { [string]$res.Reason } else { 'unknown_error' }
+                if ($sub) { $sub.Text = "Update stopped ($reason). Click Retry Update or Release Notes to download manually." }
+                if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Retry Update' }
             }
         } catch {
-            try { $dlTimer.Stop() } catch { }
-            try { Stop-NSBackgroundOperation $dlWorker } catch { }
-            if ($sub) { $sub.Text = 'Update failed unexpectedly. No local files were modified.' }
+            try { $dlState.Timer.Stop() } catch { }
+            try { $null = $script:ActiveUpdateTimers.Remove($dlState.Timer) } catch { }
+            try { Stop-NSBackgroundOperation $dlState.Worker } catch { }
+            try { if (Test-Path -LiteralPath $dlState.ProgressFile) { Remove-Item -LiteralPath $dlState.ProgressFile -Force -ErrorAction SilentlyContinue } } catch { }
+            if ($sub) { $sub.Text = 'Update failed unexpectedly. Click Retry Update or download from GitHub Releases.' }
             if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Retry Update' }
         }
     }.GetNewClosure())
@@ -2826,78 +2864,154 @@ $themeCard.Child = $themeStack
 $themeTitle = New-Label 'Appearance & Themes' 15 $script:Palette.TextPrimary $true
 $themeStack.Children.Add($themeTitle) | Out-Null
 
-$themeDesc = New-Label 'Select your preferred visual style. All themes are lightweight and native.' 11 $script:Palette.TextSecondary
+$themeDesc = New-Label 'Choose a color theme name and toggle Light, Dark, or System mode.' 11 $script:Palette.TextSecondary
 $themeDesc.Margin = [System.Windows.Thickness]::new(0, 4, 0, 12)
 $themeStack.Children.Add($themeDesc) | Out-Null
 
+# Compact selector row: Theme Name dropdown + Light / Dark / System toggle
+$themeCompactRow = [System.Windows.Controls.WrapPanel]::new()
+$themeCompactRow.Orientation = 'Horizontal'
+$themeCompactRow.VerticalAlignment = 'Center'
+$themeCompactRow.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+
+$themeFamilyCombo = [System.Windows.Controls.ComboBox]::new()
+$themeFamilyCombo.Width = 190
+$themeFamilyCombo.Height = 34
+$themeFamilyCombo.Margin = [System.Windows.Thickness]::new(0, 0, 12, 0)
+$themeFamilyCombo.VerticalContentAlignment = 'Center'
+[void]$themeFamilyCombo.Items.Add('Pure')
+[void]$themeFamilyCombo.Items.Add('Graphite Mono')
+[void]$themeFamilyCombo.Items.Add('Signal Ember')
+
+$themeModeLightBtn = [System.Windows.Controls.RadioButton]::new()
+$themeModeLightBtn.GroupName = 'ThemePolarityMode'
+$themeModeLightBtn.Content = 'Light'
+$themeModeLightBtn.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+$themeModeLightBtn.VerticalAlignment = 'Center'
+$themeModeLightBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+
+$themeModeDarkBtn = [System.Windows.Controls.RadioButton]::new()
+$themeModeDarkBtn.GroupName = 'ThemePolarityMode'
+$themeModeDarkBtn.Content = 'Dark'
+$themeModeDarkBtn.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+$themeModeDarkBtn.VerticalAlignment = 'Center'
+$themeModeDarkBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+
+$themeModeSystemBtn = [System.Windows.Controls.RadioButton]::new()
+$themeModeSystemBtn.GroupName = 'ThemePolarityMode'
+$themeModeSystemBtn.Content = 'System'
+$themeModeSystemBtn.VerticalAlignment = 'Center'
+$themeModeSystemBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+
+$themeCompactRow.Children.Add($themeFamilyCombo) | Out-Null
+$themeCompactRow.Children.Add($themeModeLightBtn) | Out-Null
+$themeCompactRow.Children.Add($themeModeDarkBtn) | Out-Null
+$themeCompactRow.Children.Add($themeModeSystemBtn) | Out-Null
+$themeStack.Children.Add($themeCompactRow) | Out-Null
+
+# Underlying hidden radios preserve compatibility with existing Options/Theme state contracts
 $rbThemePureBlack = [System.Windows.Controls.RadioButton]::new()
 $rbThemePureBlack.GroupName = 'ThemeSelection'
-$rbThemePureBlack.Content = 'Pure Black (Deep black surfaces, maximum contrast)'
-$rbThemePureBlack.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
-$rbThemePureBlack.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$rbThemePureBlack.Content = 'Pure Black'
+$rbThemePureBlack.Visibility = 'Collapsed'
 $themeStack.Children.Add($rbThemePureBlack) | Out-Null
 
 $rbThemeTranslucent = $null
 
 $rbThemePureWhite = [System.Windows.Controls.RadioButton]::new()
 $rbThemePureWhite.GroupName = 'ThemeSelection'
-$rbThemePureWhite.Content = 'Pure White (Clean light theme with subtle separators)'
-$rbThemePureWhite.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
-$rbThemePureWhite.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$rbThemePureWhite.Content = 'Pure White'
+$rbThemePureWhite.Visibility = 'Collapsed'
 $themeStack.Children.Add($rbThemePureWhite) | Out-Null
 
 $rbThemeGraphiteMonoLight = [System.Windows.Controls.RadioButton]::new()
 $rbThemeGraphiteMonoLight.GroupName = 'ThemeSelection'
-$rbThemeGraphiteMonoLight.Content = 'Graphite Mono - Light (Minimal neutral white with cobalt accents)'
-$rbThemeGraphiteMonoLight.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
-$rbThemeGraphiteMonoLight.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$rbThemeGraphiteMonoLight.Content = 'Graphite Mono Light'
+$rbThemeGraphiteMonoLight.Visibility = 'Collapsed'
 $themeStack.Children.Add($rbThemeGraphiteMonoLight) | Out-Null
 
 $rbThemeGraphiteMonoDark = [System.Windows.Controls.RadioButton]::new()
 $rbThemeGraphiteMonoDark.GroupName = 'ThemeSelection'
-$rbThemeGraphiteMonoDark.Content = 'Graphite Mono - Dark (Refined graphite dark with cobalt accents)'
-$rbThemeGraphiteMonoDark.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
-$rbThemeGraphiteMonoDark.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$rbThemeGraphiteMonoDark.Content = 'Graphite Mono Dark'
+$rbThemeGraphiteMonoDark.Visibility = 'Collapsed'
 $themeStack.Children.Add($rbThemeGraphiteMonoDark) | Out-Null
 
 $rbThemeSignalEmberLight = [System.Windows.Controls.RadioButton]::new()
 $rbThemeSignalEmberLight.GroupName = 'ThemeSelection'
-$rbThemeSignalEmberLight.Content = 'Signal Ember - Light (Crisp slate white with orange primary)'
-$rbThemeSignalEmberLight.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
-$rbThemeSignalEmberLight.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$rbThemeSignalEmberLight.Content = 'Signal Ember Light'
+$rbThemeSignalEmberLight.Visibility = 'Collapsed'
 $themeStack.Children.Add($rbThemeSignalEmberLight) | Out-Null
 
 $rbThemeSignalEmberDark = [System.Windows.Controls.RadioButton]::new()
 $rbThemeSignalEmberDark.GroupName = 'ThemeSelection'
-$rbThemeSignalEmberDark.Content = 'Signal Ember - Dark (Deep slate charcoal with orange primary)'
-$rbThemeSignalEmberDark.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
-$rbThemeSignalEmberDark.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$rbThemeSignalEmberDark.Content = 'Signal Ember Dark'
+$rbThemeSignalEmberDark.Visibility = 'Collapsed'
 $themeStack.Children.Add($rbThemeSignalEmberDark) | Out-Null
 
 $rbThemeSystem = [System.Windows.Controls.RadioButton]::new()
 $rbThemeSystem.GroupName = 'ThemeSelection'
-$rbThemeSystem.Content = 'Match System (Follows OS light/dark using Graphite Mono)'
-$rbThemeSystem.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
-$rbThemeSystem.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+$rbThemeSystem.Content = 'Match System'
+$rbThemeSystem.Visibility = 'Collapsed'
 $themeStack.Children.Add($rbThemeSystem) | Out-Null
 
 $savedRawTheme = ([string]$script:Settings.Theme).Trim()
 $currResolvedTheme = Resolve-AppTheme $savedRawTheme
+$script:SuppressThemeSync = $true
 if ($savedRawTheme -match '(?i)^system$') {
+    $themeFamilyCombo.SelectedItem = 'Graphite Mono'
+    $themeModeSystemBtn.IsChecked = $true
     $rbThemeSystem.IsChecked = $true
 } elseif ($currResolvedTheme -eq 'PureWhite') {
+    $themeFamilyCombo.SelectedItem = 'Pure'
+    $themeModeLightBtn.IsChecked = $true
     $rbThemePureWhite.IsChecked = $true
 } elseif ($currResolvedTheme -eq 'GraphiteMonoLight') {
+    $themeFamilyCombo.SelectedItem = 'Graphite Mono'
+    $themeModeLightBtn.IsChecked = $true
     $rbThemeGraphiteMonoLight.IsChecked = $true
 } elseif ($currResolvedTheme -eq 'GraphiteMonoDark') {
+    $themeFamilyCombo.SelectedItem = 'Graphite Mono'
+    $themeModeDarkBtn.IsChecked = $true
     $rbThemeGraphiteMonoDark.IsChecked = $true
 } elseif ($currResolvedTheme -eq 'SignalEmberLight') {
+    $themeFamilyCombo.SelectedItem = 'Signal Ember'
+    $themeModeLightBtn.IsChecked = $true
     $rbThemeSignalEmberLight.IsChecked = $true
 } elseif ($currResolvedTheme -eq 'SignalEmberDark') {
+    $themeFamilyCombo.SelectedItem = 'Signal Ember'
+    $themeModeDarkBtn.IsChecked = $true
     $rbThemeSignalEmberDark.IsChecked = $true
 } else {
+    $themeFamilyCombo.SelectedItem = 'Pure'
+    $themeModeDarkBtn.IsChecked = $true
     $rbThemePureBlack.IsChecked = $true
 }
+$script:SuppressThemeSync = $false
+
+$applyCompactThemeSelection = {
+    if ($script:SuppressThemeSync) { return }
+    $fam = [string]$themeFamilyCombo.SelectedItem
+    if ($themeModeSystemBtn.IsChecked -eq $true) {
+        $rbThemeSystem.IsChecked = $true
+        return
+    }
+    $isLight = ($themeModeLightBtn.IsChecked -eq $true)
+    switch ($fam) {
+        'Graphite Mono' {
+            if ($isLight) { $rbThemeGraphiteMonoLight.IsChecked = $true } else { $rbThemeGraphiteMonoDark.IsChecked = $true }
+        }
+        'Signal Ember' {
+            if ($isLight) { $rbThemeSignalEmberLight.IsChecked = $true } else { $rbThemeSignalEmberDark.IsChecked = $true }
+        }
+        default {
+            if ($isLight) { $rbThemePureWhite.IsChecked = $true } else { $rbThemePureBlack.IsChecked = $true }
+        }
+    }
+}
+$themeFamilyCombo.Add_SelectionChanged({ & $applyCompactThemeSelection })
+$themeModeLightBtn.Add_Checked({ & $applyCompactThemeSelection })
+$themeModeDarkBtn.Add_Checked({ & $applyCompactThemeSelection })
+$themeModeSystemBtn.Add_Checked({ & $applyCompactThemeSelection })
 
 $rbThemePureBlack.Add_Checked({
     $script:Settings.Theme = 'PureBlack'
@@ -7233,7 +7347,7 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
             $chk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
         }
     }
-    foreach ($rb in @($rbThemePureBlack, $rbThemePureWhite, $rbThemeGraphiteMonoLight, $rbThemeGraphiteMonoDark, $rbThemeSignalEmberLight, $rbThemeSignalEmberDark, $rbThemeSystem, $rbBwUnlimited, $rbBwLimited, $rbBwMinimal, $rbBwAdaptive)) {
+    foreach ($rb in @($themeModeLightBtn, $themeModeDarkBtn, $themeModeSystemBtn, $rbThemePureBlack, $rbThemePureWhite, $rbThemeGraphiteMonoLight, $rbThemeGraphiteMonoDark, $rbThemeSignalEmberLight, $rbThemeSignalEmberDark, $rbThemeSystem, $rbBwUnlimited, $rbBwLimited, $rbBwMinimal, $rbBwAdaptive)) {
         if ($rb) {
             $rb.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
         }
