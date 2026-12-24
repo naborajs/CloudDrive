@@ -75,7 +75,6 @@ export default function PairScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
-      <View pointerEvents="none" style={[styles.orbA, { backgroundColor: c.ambientA }]} />
       <View style={[styles.headerWrap, { paddingTop: Math.max(12, insets.top + 8) }]}>
         <LiquidGlassSurface theme={theme} borderRadius={22} contentStyle={styles.headerRow}>
           <Text style={[styles.title, { color: c.foreground }]}>Pair with PC</Text>
@@ -225,7 +224,6 @@ export default function PairScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  orbA: { position: 'absolute', width: 280, height: 280, borderRadius: 140, top: -80, right: -70 },
   headerWrap: { paddingHorizontal: 14, paddingBottom: 8 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14 },
   title: { fontSize: 18, fontWeight: '700' },

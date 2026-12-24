@@ -42,13 +42,11 @@ export default function ActivityScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
-      <View pointerEvents="none" style={[styles.orbA, { backgroundColor: c.ambientB }]} />
-
       <View style={[styles.headerWrap, { paddingTop: Math.max(10, insets.top + 6) }]}>
         <LiquidGlassSurface theme={theme} borderRadius={22} contentStyle={styles.headerBody}>
-          <Text style={[styles.title, { color: c.foreground }]}>Activity</Text>
+          <Text style={[styles.title, { color: c.foreground }]}>Photos &amp; Auto-Backup</Text>
           <Text style={[styles.sub, { color: c.mutedForeground }]}>
-            Transfers, bandwidth, auto-backup &amp; shared links
+            SHA-256 deduplicated · Per-folder cloud routing
           </Text>
         </LiquidGlassSurface>
       </View>
@@ -154,7 +152,6 @@ export default function ActivityScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  orbA: { position: 'absolute', width: 280, height: 280, borderRadius: 140, top: -80, right: -80 },
   headerWrap: { paddingHorizontal: 14, paddingBottom: 8 },
   headerBody: { padding: 14 },
   title: { fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },

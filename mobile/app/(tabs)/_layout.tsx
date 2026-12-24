@@ -5,20 +5,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { useAppTheme } from '../../src/theme/ThemeContext';
+import { useAppState } from '../../src/components/AppStateContext';
 import { playSfx } from '../../src/lib/sfx';
 
 const TAB_LABELS: Record<string, string> = {
   index: 'Drives',
   files: 'Files',
-  backup: 'Activity',
+  backup: 'Backup',
   settings: 'Settings',
-};
-
-const TAB_ICONS: Record<string, string> = {
-  index: '◉',
-  files: '▤',
-  backup: '⇅',
-  settings: '⚙',
 };
 
 function GlassTabBar({
@@ -29,11 +23,22 @@ function GlassTabBar({
   navigateToTab: (routeKey: string) => void;
 }) {
   const { theme } = useAppTheme();
+  const { availableUpdate, dismissedUpdateVersion, notificationsEnabled } = useAppState();
   const insets = useSafeAreaInsets();
+  const hasUpdateDot =
+    notificationsEnabled &&
+    Boolean(availableUpdate?.hasUpdate) &&
+    dismissedUpdateVersion !== availableUpdate?.latestVersion;
 
   return (
-    <View style={[styles.tabWrap, { bottom: Math.max(10, insets.bottom + 4) }]}>
-      <LiquidGlassSurface theme={theme} borderRadius={30} isInteractive contentStyle={styles.tabRow}>
+    <View pointerEvents="box-none" style={[styles.tabWrap, { bottom: Math.max(10, insets.bottom + 4) }]}>
+      <LiquidGlassSurface
+        theme={theme}
+        borderRadius={28}
+        isInteractive
+        style={styles.tabGlass}
+        contentStyle={styles.tabRow}
+      >
         {state.routes.map((route, idx) => {
           const active = state.index === idx;
           return (
@@ -50,31 +55,24 @@ function GlassTabBar({
               }}
               style={({ pressed }) => [
                 styles.tabBtn,
-                active && {
-                  backgroundColor:
-                    theme.polarity === 'light'
-                      ? 'rgba(0,0,0,0.08)'
-                      : 'rgba(255,255,255,0.16)',
-                },
-                pressed && { transform: [{ scale: 0.95 }] },
+                active && { backgroundColor: theme.colors.accentSurface },
+                pressed && { transform: [{ scale: 0.96 }] },
               ]}
             >
-              <Text
-                style={[
-                  styles.tabIcon,
-                  { color: active ? theme.colors.foreground : theme.colors.mutedForeground },
-                ]}
-              >
-                {TAB_ICONS[route.name] ?? '•'}
-              </Text>
-              <Text
-                style={[
-                  styles.tabText,
-                  { color: active ? theme.colors.foreground : theme.colors.mutedForeground },
-                ]}
-              >
-                {TAB_LABELS[route.name] ?? route.name}
-              </Text>
+              <View style={styles.tabLabelWrap}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.tabText,
+                    { color: active ? theme.colors.foreground : theme.colors.mutedForeground },
+                  ]}
+                >
+                  {TAB_LABELS[route.name] ?? route.name}
+                </Text>
+                {route.name === 'settings' && hasUpdateDot ? (
+                  <View style={[styles.dot, { backgroundColor: theme.colors.primary }]} />
+                ) : null}
+              </View>
             </Pressable>
           );
         })}
@@ -94,7 +92,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="index" options={{ title: 'Drives' }} />
       <Tabs.Screen name="files" options={{ title: 'Files' }} />
-      <Tabs.Screen name="backup" options={{ title: 'Activity' }} />
+      <Tabs.Screen name="backup" options={{ title: 'Backup' }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
     </Tabs>
   );
@@ -107,21 +105,35 @@ const styles = StyleSheet.create({
     right: 14,
     alignItems: 'center',
   },
+  tabGlass: {
+    width: '100%',
+    maxWidth: 460,
+  },
   tabRow: {
     flexDirection: 'row',
     padding: 6,
     gap: 4,
     width: '100%',
-    maxWidth: 460,
   },
   tabBtn: {
     flex: 1,
-    minHeight: 50,
-    borderRadius: 24,
+    minHeight: 48,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
   },
-  tabIcon: { fontSize: 15, lineHeight: 17 },
-  tabText: { fontSize: 11, fontWeight: '600' },
+  tabLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  tabText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
 });
