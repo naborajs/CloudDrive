@@ -1525,8 +1525,16 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $fullAccessChk.Content = 'Share all local drives (Full System Access; credentials and .ssh stay blocked)'
     $fullAccessChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.TextPrimary)
     $fullAccessChk.IsChecked = if ($script:Settings.Contains('CompanionFullAccess')) { [bool]$script:Settings.CompanionFullAccess } else { $false }
-    $fullAccessChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $fullAccessChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
     $panelFolders.Children.Add($fullAccessChk) | Out-Null
+
+    $allowCtrlChk = [System.Windows.Controls.CheckBox]::new()
+    $allowCtrlChk.Content = 'Allow mobile to Connect, Disconnect, Pause, and Resume cloud drives'
+    $allowCtrlChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#10B981')
+    $allowCtrlChk.FontWeight = 'SemiBold'
+    $allowCtrlChk.IsChecked = if ($script:Settings.Contains('CompanionAllowDriveControl')) { [bool]$script:Settings.CompanionAllowDriveControl } else { $true }
+    $allowCtrlChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $panelFolders.Children.Add($allowCtrlChk) | Out-Null
 
     $foldersTitle = New-Label 'Additional Allowlisted Folders' 12 $mp.TextPrimary $true
     $foldersTitle.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
@@ -1827,6 +1835,7 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
             $script:Settings['CompanionPcName'] = $cleanPcName
             $script:Settings['CompanionEnabled'] = ($enableChk.IsChecked -eq $true)
             $script:Settings['CompanionFullAccess'] = ($fullAccessChk.IsChecked -eq $true)
+            $script:Settings['CompanionAllowDriveControl'] = ($allowCtrlChk.IsChecked -eq $true)
             $script:Settings['CompanionTunnelUrl'] = $cleanTunnel
             Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 
@@ -1834,12 +1843,13 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
             $accJsonPath = Export-CompanionAccountsMetadata
 
             $desiredPort = if ($script:Settings.Contains('CompanionPort') -and [int]$script:Settings.CompanionPort -gt 0) { [int]$script:Settings.CompanionPort } else { 0 }
+            $allowCtrlFlag = ($allowCtrlChk.IsChecked -eq $true)
             $srvStarted = $null
             try {
-                $srvStarted = Start-CompanionServer -Port $desiredPort -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl $cleanTunnel -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AccountsJsonPath $accJsonPath
+                $srvStarted = Start-CompanionServer -Port $desiredPort -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl $cleanTunnel -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AllowDriveControl:$allowCtrlFlag -AccountsJsonPath $accJsonPath
             } catch {
                 if ($desiredPort -gt 0) {
-                    $srvStarted = Start-CompanionServer -Port 0 -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl $cleanTunnel -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AccountsJsonPath $accJsonPath
+                    $srvStarted = Start-CompanionServer -Port 0 -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl $cleanTunnel -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AllowDriveControl:$allowCtrlFlag -AccountsJsonPath $accJsonPath
                 } else {
                     throw
                 }
@@ -13135,6 +13145,52 @@ $script:BackgroundTickCount = 0
 $script:LastTransferQueueProcess = [DateTime]::MinValue
 $timer = [System.Windows.Threading.DispatcherTimer]::new()
 $timer.Interval = [TimeSpan]::FromSeconds(1)
+$script:LastCompanionCardDiskCheck = [DateTime]::MinValue
+$script:LastCompanionControlPoll = [DateTime]::MinValue
+
+function Invoke-CompanionControlQueue {
+    try {
+        $allowCtrl = if ($script:Settings.Contains('CompanionAllowDriveControl')) { [bool]$script:Settings.CompanionAllowDriveControl } else { $true }
+        if (-not $allowCtrl) { return }
+        if (-not (Get-CompanionServerInfo).Running) { return }
+        $res = Invoke-CompanionAdminRequest -Method 'GET' -Path '/api/v1/admin/control-queue'
+        $cmds = @(if ($res -and $res.PSObject.Properties['commands'] -and $null -ne $res.commands) { $res.commands })
+        if ($cmds.Count -eq 0) { return }
+        foreach ($cmd in $cmds) {
+            $driveId = [string](Get-SafeProperty $cmd 'driveId' '')
+            $action = ([string](Get-SafeProperty $cmd 'action' '')).ToLowerInvariant()
+            if ([string]::IsNullOrWhiteSpace($driveId)) { continue }
+            $acct = @(Get-CloudAccounts | Where-Object { [string](Get-SafeProperty $_ 'Id' '') -eq $driveId }) | Select-Object -First 1
+            if (-not $acct) { continue }
+            $dl = ([string](Get-SafeProperty $acct 'DriveLetter' '')).Trim().TrimEnd('\').TrimEnd(':')
+            switch ($action) {
+                'disconnect' {
+                    if ($dl.Length -eq 1 -and (Get-Command Disconnect-VirtualDrive -ErrorAction SilentlyContinue)) {
+                        try { $null = Disconnect-VirtualDrive -DriveLetter $dl } catch { }
+                    }
+                }
+                'connect' {
+                    if (Get-Command Invoke-AutoReconnectWatchdog -ErrorAction SilentlyContinue) {
+                        try { Invoke-AutoReconnectWatchdog -AccountId $driveId } catch { }
+                    }
+                }
+                'pause' {
+                    if ($dl.Length -eq 1 -and (Get-Command Set-VirtualDriveBandwidthLimit -ErrorAction SilentlyContinue)) {
+                        try { $null = Set-VirtualDriveBandwidthLimit -DriveLetter $dl -Rate '1B' } catch { }
+                    }
+                }
+                'resume' {
+                    if ($dl.Length -eq 1 -and (Get-Command Set-VirtualDriveBandwidthLimit -ErrorAction SilentlyContinue)) {
+                        try { $null = Set-VirtualDriveBandwidthLimit -DriveLetter $dl -Rate 'off' } catch { }
+                    }
+                }
+            }
+        }
+        $null = Export-CompanionAccountsMetadata
+        Update-AllUIState
+    } catch { }
+}
+
 $timer.Add_Tick({
     if ($script:RestoreEvent) {
         try {
@@ -13241,8 +13297,12 @@ $timer.Add_Tick({
         $refreshInterval = if ($script:StartupAutoMountPending -or $script:StartupAutoMountWorker) { 1 } else { 4 }
         if (([DateTime]::UtcNow - $script:LastFullUpdate).TotalSeconds -ge $refreshInterval) {
             Update-AllUIState
-            if (Get-Command Update-MobileCompanionCard -ErrorAction SilentlyContinue) { Update-MobileCompanionCard }
             $script:LastFullUpdate = [DateTime]::UtcNow
+        }
+        # Low-RAM/SSD guard: check paired-devices.json on disk at most every 30s when idle
+        if (([DateTime]::UtcNow - $script:LastCompanionCardDiskCheck).TotalSeconds -ge 30) {
+            $script:LastCompanionCardDiskCheck = [DateTime]::UtcNow
+            if (Get-Command Update-MobileCompanionCard -ErrorAction SilentlyContinue) { Update-MobileCompanionCard }
         }
     } elseif (-not $window.IsVisible) {
         $hiddenInterval = if ($script:StartupAutoMountPending -or $script:StartupAutoMountWorker) { 1 } else { 30 }
@@ -13252,6 +13312,12 @@ $timer.Add_Tick({
                 Invoke-MemoryTrim
             }
         }
+    }
+
+    # Poll mobile drive-control queue (Connect/Disconnect/Pause/Resume) every 4s only when Companion is running
+    if (([DateTime]::UtcNow - $script:LastCompanionControlPoll).TotalSeconds -ge 4) {
+        $script:LastCompanionControlPoll = [DateTime]::UtcNow
+        Invoke-CompanionControlQueue
     }
 
     # Auto-reconnect watchdog - runs only when not connecting and AutoMountDrives is enabled.
@@ -13282,12 +13348,13 @@ try {
         $autoPort = if ($script:Settings.Contains('CompanionPort') -and [int]$script:Settings.CompanionPort -gt 0) { [int]$script:Settings.CompanionPort } else { 0 }
         $autoName = if ($script:Settings.Contains('CompanionPcName') -and -not [string]::IsNullOrWhiteSpace([string]$script:Settings.CompanionPcName)) { [string]$script:Settings.CompanionPcName } else { [string]$env:COMPUTERNAME }
         $autoFull = $script:Settings.Contains('CompanionFullAccess') -and [bool]$script:Settings.CompanionFullAccess
+        $autoAllowCtrl = if ($script:Settings.Contains('CompanionAllowDriveControl')) { [bool]$script:Settings.CompanionAllowDriveControl } else { $true }
         $autoSrv = $null
         try {
-            $autoSrv = Start-CompanionServer -Port $autoPort -PcName $autoName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:$autoFull -AccountsJsonPath $autoAccJson
+            $autoSrv = Start-CompanionServer -Port $autoPort -PcName $autoName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:$autoFull -AllowDriveControl:$autoAllowCtrl -AccountsJsonPath $autoAccJson
         } catch {
             if ($autoPort -gt 0) {
-                $autoSrv = Start-CompanionServer -Port 0 -PcName $autoName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:$autoFull -AccountsJsonPath $autoAccJson
+                $autoSrv = Start-CompanionServer -Port 0 -PcName $autoName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:$autoFull -AllowDriveControl:$autoAllowCtrl -AccountsJsonPath $autoAccJson
             } else {
                 throw
             }

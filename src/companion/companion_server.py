@@ -449,6 +449,7 @@ class CompanionState:
         pc_name: str = "",
         full_access: bool = False,
         register_relay: bool = False,
+        allow_drive_control: bool = False,
     ):
         self.lock = threading.Lock()
         self.data_dir = data_dir
@@ -468,6 +469,8 @@ class CompanionState:
         self.pc_name: str = re.sub(r"[\x00-\x1f\x7f]", "", str(raw_pc_name)).strip()[:48] or "Desktop PC"
         self.full_access: bool = bool(full_access)
         self.register_relay: bool = bool(register_relay)
+        self.allow_drive_control: bool = bool(allow_drive_control)
+        self.control_queue: List[Dict[str, Any]] = []
 
         self.allowed_folders: Dict[str, str] = {}
         self._full_access_drives: Dict[str, str] = {}
@@ -1090,7 +1093,17 @@ def make_companion_handler(state: CompanionState):
                     "cryptoAvailable": HAS_CRYPTOGRAPHY,
                     "endpoints": eps,
                     "tunnelUrl": state.tunnel_url,
+                    "canControlDrives": state.allow_drive_control,
                 })
+                return
+
+            if path == "/api/v1/admin/control-queue":
+                if not self._require_loopback_admin():
+                    return
+                with state.lock:
+                    items = list(state.control_queue)
+                    state.control_queue.clear()
+                self._send_json({"commands": items})
                 return
 
             if path.startswith("/api/v1/upload/status/"):
@@ -1522,6 +1535,39 @@ def make_companion_handler(state: CompanionState):
                 self._send_json({"ok": True, "sizeBytes": actual_size, "sha256": actual_sha})
                 return
 
+            if path.startswith("/api/v1/drives/") and path.endswith("/control"):
+                dev = self._require_device()
+                if not dev:
+                    return
+                if not state.allow_drive_control:
+                    self._send_json({"error": "Remote drive control is disabled on host PC/Linux"}, 403)
+                    return
+                drive_id = path[len("/api/v1/drives/"):-len("/control")].strip("/")
+                body = self._read_json()
+                if body is None:
+                    return
+                action = str(body.get("action", "")).strip().lower()
+                if action not in ("connect", "disconnect", "pause", "resume"):
+                    self._send_json({"error": "Invalid action (expected connect|disconnect|pause|resume)"}, 400)
+                    return
+                if not drive_id or len(drive_id) > 128:
+                    self._send_json({"error": "Invalid drive id"}, 400)
+                    return
+                cmd_id = str(uuid.uuid4())
+                with state.lock:
+                    if len(state.control_queue) >= 64:
+                        state.control_queue.pop(0)
+                    state.control_queue.append({
+                        "id": cmd_id,
+                        "driveId": drive_id,
+                        "action": action,
+                        "deviceId": dev["id"],
+                        "deviceName": dev.get("name", "Mobile Device"),
+                        "requestedAt": _now_iso(),
+                    })
+                self._send_json({"ok": True, "commandId": cmd_id, "driveId": drive_id, "action": action, "status": "queued"})
+                return
+
             if path == "/api/v1/sync/accounts":
                 dev = self._require_device()
                 if not dev:
@@ -1635,6 +1681,7 @@ if __name__ == "__main__":
     parser.add_argument("--pc-name", default="")
     parser.add_argument("--full-access", action="store_true")
     parser.add_argument("--relay", action="store_true")
+    parser.add_argument("--allow-drive-control", action="store_true")
     parser.add_argument("--accounts-json", default="")
     args = parser.parse_args()
 
@@ -1657,6 +1704,7 @@ if __name__ == "__main__":
         pc_name=args.pc_name,
         full_access=args.full_access,
         register_relay=args.relay,
+        allow_drive_control=args.allow_drive_control,
     )
     srv = create_companion_server(st, args.host, args.port)
     print(f"COMPANION_LISTENING http://{args.host}:{st.bound_port}", flush=True)

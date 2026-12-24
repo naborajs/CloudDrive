@@ -358,6 +358,7 @@ function Start-CompanionServer {
         [string]$TunnelUrl = '',
         [switch]$FullAccess,
         [switch]$EnableRelay,
+        [switch]$AllowDriveControl,
         [string]$AccountsJsonPath = '',
         [string]$DataDirectoryOverride = ''
     )
@@ -395,6 +396,7 @@ function Start-CompanionServer {
     }
     if ($FullAccess) { [void]$argParts.Add('--full-access') }
     if ($EnableRelay) { [void]$argParts.Add('--relay') }
+    if ($AllowDriveControl) { [void]$argParts.Add('--allow-drive-control') }
     if (-not [string]::IsNullOrWhiteSpace($AccountsJsonPath) -and (Test-Path -LiteralPath $AccountsJsonPath -PathType Leaf)) {
         [void]$argParts.Add('--accounts-json')
         [void]$argParts.Add((ConvertTo-WinArg $AccountsJsonPath))

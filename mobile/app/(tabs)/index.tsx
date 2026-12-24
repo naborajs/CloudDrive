@@ -70,7 +70,34 @@ export default function DrivesScreen() {
   const [cloudInfoOpen, setCloudInfoOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [controllingKey, setControllingKey] = useState<string | null>(null);
   const [updateProg, setUpdateProg] = useState<ApkInstallProgress | null>(null);
+
+  const handleDriveControl = async (
+    drive: { id: string; deviceId: string; deviceName: string; endpoint: string; name: string },
+    action: 'connect' | 'disconnect' | 'pause' | 'resume'
+  ) => {
+    const key = `${drive.deviceId}:${drive.id}`;
+    if (controllingKey) return;
+    setControllingKey(key);
+    playSfx('tap');
+    try {
+      const token = await getDeviceToken(drive.deviceId);
+      if (!token) throw new Error(`Missing token for ${drive.deviceName}.`);
+      const client = new CompanionApiClient({ endpoint: drive.endpoint, bearerToken: token, timeoutMs: 8000 });
+      await client.controlDrive(drive.id, action);
+      playSfx('success');
+      showNotice(`Sent "${action}" to ${drive.name} on ${drive.deviceName}.`);
+      setTimeout(() => {
+        refreshRemoteDrives().catch(() => {});
+      }, 1500);
+    } catch (err) {
+      playSfx('error');
+      showNotice(err instanceof Error ? err.message : `Could not send ${action} command.`);
+    } finally {
+      setControllingKey(null);
+    }
+  };
 
   useEffect(() => {
     return subscribeUpdateProgress((p) => {
@@ -573,6 +600,44 @@ export default function DrivesScreen() {
                       />
                     </View>
                   ) : null}
+
+                  {d.provider !== 'local-pc' ? (
+                    <View style={{ flexDirection: 'row', gap: 6, marginTop: 8 }}>
+                      {d.online ? (
+                        <>
+                          <Pressable
+                            disabled={controllingKey === `${d.deviceId}:${d.id}`}
+                            onPress={() => handleDriveControl(d, 'pause')}
+                            style={[styles.ctrlPill, { borderColor: '#F59E0B', backgroundColor: 'rgba(245,158,11,0.14)' }]}
+                          >
+                            <Text style={{ color: '#F59E0B', fontSize: 11, fontWeight: '700' }}>Pause</Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={controllingKey === `${d.deviceId}:${d.id}`}
+                            onPress={() => handleDriveControl(d, 'resume')}
+                            style={[styles.ctrlPill, { borderColor: '#10B981', backgroundColor: 'rgba(16,185,129,0.14)' }]}
+                          >
+                            <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '700' }}>Resume</Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={controllingKey === `${d.deviceId}:${d.id}`}
+                            onPress={() => handleDriveControl(d, 'disconnect')}
+                            style={[styles.ctrlPill, { borderColor: '#EF4444', backgroundColor: 'rgba(239,68,68,0.14)' }]}
+                          >
+                            <Text style={{ color: '#EF4444', fontSize: 11, fontWeight: '700' }}>Disconnect</Text>
+                          </Pressable>
+                        </>
+                      ) : (
+                        <Pressable
+                          disabled={controllingKey === `${d.deviceId}:${d.id}`}
+                          onPress={() => handleDriveControl(d, 'connect')}
+                          style={[styles.ctrlPill, { borderColor: '#10B981', backgroundColor: 'rgba(16,185,129,0.14)' }]}
+                        >
+                          <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '700' }}>Connect on PC</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  ) : null}
                 </Pressable>
               );
             })}
@@ -744,6 +809,7 @@ const styles = StyleSheet.create({
   barTrack: { height: 6, borderRadius: 3, overflow: 'hidden' },
   barFill: { height: 6, borderRadius: 3 },
   revokeBtn: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 7 },
+  ctrlPill: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 },
   bwRow: { flexDirection: 'row', gap: 12 },
   bwCell: { flex: 1 },
   bwLabel: { fontSize: 11.5 },

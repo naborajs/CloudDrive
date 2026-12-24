@@ -22,7 +22,7 @@ import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../../src/components/GlidingCaretInput';
-import { MediaPreviewModal, PreviewTarget } from '../../src/components/MediaPreviewModal';
+import { isEditableTextFile, MediaPreviewModal, PreviewTarget } from '../../src/components/MediaPreviewModal';
 import { TransferQueueBar } from '../../src/components/TransferQueueBar';
 import { useTransferQueue } from '../../src/components/TransferQueueContext';
 import { useAppTheme } from '../../src/theme/ThemeContext';
@@ -153,8 +153,9 @@ export default function FilesScreen() {
     setFileClipboard,
   } = useAppState();
   const router = useRouter();
-  const { enqueuePcDownload, enqueueStandaloneDownload, enqueuePcUpload } = useTransferQueue();
+  const { jobs: transferJobs, enqueuePcDownload, enqueueStandaloneDownload, enqueuePcUpload } = useTransferQueue();
   const [downloadInsteadRef, setDownloadInsteadRef] = useState<(() => void) | null>(null);
+  const [saveBackTarget, setSaveBackTarget] = useState<{ drive: RemoteDriveItem; remotePath: string } | null>(null);
   const [addCloudOpen, setAddCloudOpen] = useState(false);
   const params = useLocalSearchParams<{ driveId?: string; deviceId?: string; standaloneId?: string }>();
   const insets = useSafeAreaInsets();
@@ -650,9 +651,50 @@ export default function FilesScreen() {
     [recordBandwidth]
   );
 
-  const handleDownloadRemoteFile = async (drive: RemoteDriveItem, entry: CompanionFileEntry): Promise<boolean> => {
+  const handleDownloadRemoteFile = async (
+    drive: RemoteDriveItem,
+    entry: CompanionFileEntry,
+    opts?: { autoOpen?: boolean; forceRedownload?: boolean }
+  ): Promise<boolean> => {
     playSfx('tap');
     const fullPath = joinRelPath(currentPath, entry.name);
+    const shouldAutoOpen = opts?.autoOpen ?? (isEditableTextFile(entry.name) || entry.sizeBytes <= 10 * 1024 * 1024);
+
+    // Cache-first! Never re-download a file that is already saved locally!
+    if (!opts?.forceRedownload && FileSystem.cacheDirectory) {
+      const doneJob = transferJobs.find(
+        (j) =>
+          j.direction === 'download' &&
+          j.status === 'completed' &&
+          j.driveId === drive.id &&
+          j.remotePath === fullPath &&
+          Boolean(j.destUri)
+      );
+      const candidateUri = doneJob?.destUri || `${FileSystem.cacheDirectory}${DOWNLOAD_CACHE_SUBDIR}/${safeCacheName(entry.name)}`;
+      try {
+        const fi = await FileSystem.getInfoAsync(candidateUri);
+        const matchesSize =
+          fi.exists &&
+          !fi.isDirectory &&
+          (Boolean(doneJob) || entry.sizeBytes <= 0 || (typeof fi.size === 'number' && fi.size === entry.sizeBytes));
+        if (matchesSize) {
+          setDownloadInsteadRef(null);
+          setSaveBackTarget(isEditableTextFile(entry.name) ? { drive, remotePath: fullPath } : null);
+          setPreviewTarget({
+            name: entry.name,
+            uri: candidateUri,
+            subtitle: `Cached from ${drive.name}`,
+            sizeLabel: formatBytes(typeof fi.size === 'number' ? fi.size : entry.sizeBytes),
+            canDelete: true,
+            canSaveBack: isEditableTextFile(entry.name),
+          });
+          return true;
+        }
+      } catch {
+        // fall through to download
+      }
+    }
+
     await enqueuePcDownload({
       fileName: entry.name,
       sizeBytes: entry.sizeBytes,
@@ -661,8 +703,22 @@ export default function FilesScreen() {
       endpoint: drive.endpoint,
       driveId: drive.id,
       remotePath: fullPath,
+      onComplete: shouldAutoOpen
+        ? (destUri, savedSize) => {
+            setDownloadInsteadRef(null);
+            setSaveBackTarget(isEditableTextFile(entry.name) ? { drive, remotePath: fullPath } : null);
+            setPreviewTarget({
+              name: entry.name,
+              uri: destUri,
+              subtitle: `Cached from ${drive.name}`,
+              sizeLabel: formatBytes(savedSize),
+              canDelete: true,
+              canSaveBack: isEditableTextFile(entry.name),
+            });
+          }
+        : undefined,
     });
-    flashToast(`Queued download: ${entry.name} (runs in background with Pause/Cancel)`);
+    flashToast(shouldAutoOpen ? `Downloading & opening ${entry.name}...` : `Queued download: ${entry.name}`);
     return true;
   };
 
@@ -1740,8 +1796,26 @@ export default function FilesScreen() {
         onClose={() => {
           setPreviewTarget(null);
           setDownloadInsteadRef(null);
+          setSaveBackTarget(null);
         }}
         onDownloadInstead={downloadInsteadRef ?? undefined}
+        onSaveText={
+          saveBackTarget
+            ? async (localUri, newContent, fileName) => {
+                const byteLen = new TextEncoder().encode(newContent).byteLength;
+                await enqueuePcUpload({
+                  fileName,
+                  sizeBytes: byteLen,
+                  localUri,
+                  deviceId: saveBackTarget.drive.deviceId,
+                  deviceName: saveBackTarget.drive.deviceName,
+                  endpoint: saveBackTarget.drive.endpoint,
+                  driveId: saveBackTarget.drive.id,
+                  remotePath: saveBackTarget.remotePath,
+                });
+              }
+            : undefined
+        }
         onStatus={(m) => flashToast(m)}
         onDelete={
           previewTarget?.canDelete

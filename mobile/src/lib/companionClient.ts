@@ -258,6 +258,7 @@ export class CompanionApiClient {
     cryptoAvailable: boolean;
     endpoints?: string[];
     tunnelUrl?: string;
+    canControlDrives?: boolean;
   }> {
     return this.requestJson('/api/v1/health');
   }
@@ -319,6 +320,17 @@ export class CompanionApiClient {
   listFiles(driveId: string, relPath = ''): Promise<{ drive: string; path: string; entries: CompanionFileEntry[] }> {
     const qs = `drive=${encodeURIComponent(driveId)}&path=${encodeURIComponent(relPath)}`;
     return this.requestJson(`/api/v1/files?${qs}`);
+  }
+
+  controlDrive(
+    driveId: string,
+    action: 'connect' | 'disconnect' | 'pause' | 'resume'
+  ): Promise<{ ok: boolean; commandId: string; driveId: string; action: string; status: string }> {
+    return this.requestJson(`/api/v1/drives/${encodeURIComponent(driveId)}/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
   }
 
   listTransfers(): Promise<{ transfers: CompanionTransfer[] }> {
