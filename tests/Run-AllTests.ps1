@@ -41,6 +41,7 @@ $testScripts = @(
     (Join-Path $PSScriptRoot 'Test-SettingsManager.ps1'),
     (Join-Path $PSScriptRoot 'Test-UsageTelemetry.ps1'),
     (Join-Path $PSScriptRoot 'Test-UpdateChecker.ps1'),
+    (Join-Path $PSScriptRoot 'Test-ThemeRegistry.ps1'),
     (Join-Path $PSScriptRoot 'Test-AccountCreationSaveFlow.ps1'),
     (Join-Path $PSScriptRoot 'Test-VirtualDriveFilesystemVerification.ps1'),
     (Join-Path $PSScriptRoot 'Test-DesktopUIRegression.ps1'),

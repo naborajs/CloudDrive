@@ -368,21 +368,39 @@ function Get-ModalThemePalette([string]$ThemeName = '') {
             CancelBorder = '#88363E50'
             CancelText = '#DBDEE1'
         }
-    } else {
-        return @{
-            Background = '#000000'
-            Border = '#222222'
-            CardBg = '#121212'
-            CardBorder = '#262626'
-            TextPrimary = '#FFFFFF'
-            TextMuted = '#A0A0A0'
-            InputBg = '#161616'
-            InputBorder = '#2E2E2E'
-            InputText = '#FFFFFF'
-            CancelBg = '#1E1E1E'
-            CancelBorder = '#2E2E2E'
-            CancelText = '#D4D4D4'
+    } elseif ($t -ne 'PureBlack' -and (Get-Command 'Get-DesktopThemePalette' -ErrorAction SilentlyContinue)) {
+        $dp = Get-DesktopThemePalette -ThemeName $t
+        if ($dp -and $dp.ContainsKey('WindowBg')) {
+            return @{
+                Background = [string]$dp['WindowBg']
+                Border = [string]$dp['CardBorder']
+                CardBg = [string]$dp['CardBg']
+                CardBorder = [string]$dp['CardBorder']
+                TextPrimary = [string]$dp['TextPrimary']
+                TextMuted = [string]$dp['TextSecondary']
+                InputBg = [string]$dp['InputBg']
+                InputBorder = [string]$dp['InputBorder']
+                InputText = [string]$dp['TextPrimary']
+                CancelBg = [string]$dp['ButtonBg']
+                CancelBorder = [string]$dp['ButtonBorder']
+                CancelText = [string]$dp['TextPrimary']
+            }
         }
+    }
+
+    return @{
+        Background = '#000000'
+        Border = '#222222'
+        CardBg = '#121212'
+        CardBorder = '#262626'
+        TextPrimary = '#FFFFFF'
+        TextMuted = '#A0A0A0'
+        InputBg = '#161616'
+        InputBorder = '#2E2E2E'
+        InputText = '#FFFFFF'
+        CancelBg = '#1E1E1E'
+        CancelBorder = '#2E2E2E'
+        CancelText = '#D4D4D4'
     }
 }
 
