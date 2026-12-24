@@ -7,6 +7,7 @@ import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { useAppState } from '../../src/components/AppStateContext';
 import { STANDALONE_PROVIDERS, StandaloneProviderId } from '../../src/lib/providers';
+import { downloadAndInstallApkUpdate } from '../../src/lib/apkInstaller';
 import { playSfx } from '../../src/lib/sfx';
 
 function formatBytes(v: number): string {
@@ -19,6 +20,11 @@ function formatBytes(v: number): string {
 export default function DrivesScreen() {
   const { theme } = useAppTheme();
   const {
+    userName,
+    notificationsEnabled,
+    availableUpdate,
+    dismissedUpdateVersion,
+    dismissUpdateBanner,
     pairedDevices,
     revokePairedDevice,
     accounts,
@@ -73,7 +79,9 @@ export default function DrivesScreen() {
       <View style={[styles.headerWrap, { paddingTop: Math.max(10, insets.top + 6) }]}>
         <LiquidGlassSurface theme={theme} borderRadius={22} contentStyle={styles.headerRow}>
           <View>
-            <Text style={[styles.title, { color: c.foreground }]}>Drives</Text>
+            <Text style={[styles.title, { color: c.foreground }]}>
+              {userName ? `Hi, ${userName}` : 'Drives'}
+            </Text>
             <Text style={[styles.subtitle, { color: c.mutedForeground }]}>
               {pairedDevices.length} PC · {accounts.length} cloud{accounts.length === 1 ? '' : 's'}
             </Text>
@@ -114,6 +122,39 @@ export default function DrivesScreen() {
         {notice ? (
           <View style={[styles.notice, { backgroundColor: c.card, borderColor: c.border, borderRadius: 14 }]}>
             <Text style={{ color: c.foreground, fontSize: 12.5 }}>{notice}</Text>
+          </View>
+        ) : null}
+
+        {notificationsEnabled &&
+        availableUpdate?.hasUpdate &&
+        dismissedUpdateVersion !== availableUpdate.latestVersion ? (
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.primary, borderRadius: theme.radius.card }]}>
+            <View style={styles.row}>
+              <View style={styles.info}>
+                <Text style={[styles.cardTitle, { color: c.foreground }]}>
+                  Update ready: v{availableUpdate.latestVersion}
+                </Text>
+                <Text style={[styles.cardSub, { color: c.mutedForeground }]}>
+                  Install verified update right from the app.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  playSfx('tap');
+                  setNotice(`Preparing v${availableUpdate.latestVersion}...`);
+                  downloadAndInstallApkUpdate(availableUpdate, (p) => setNotice(p.message)).catch(() => {});
+                }}
+                style={[styles.smBtn, { backgroundColor: c.primary, borderRadius: 10 }]}
+              >
+                <Text style={[styles.smBtnText, { color: c.primaryForeground }]}>Install</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => dismissUpdateBanner(availableUpdate.latestVersion)}
+                style={[styles.revokeBtn, { borderColor: c.border, borderRadius: 10 }]}
+              >
+                <Text style={{ color: c.mutedForeground, fontSize: 12, fontWeight: '600' }}>Dismiss</Text>
+              </Pressable>
+            </View>
           </View>
         ) : null}
 

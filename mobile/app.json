@@ -2,7 +2,7 @@
   "expo": {
     "name": "NS Cloud Drive",
     "slug": "ns-cloud-drive",
-    "version": "2.2.0",
+    "version": "2.2.1",
     "scheme": "nsclouddrive",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -19,20 +19,21 @@
     "android": {
       "package": "me.naborajs.nsclouddrive",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#171717"
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundColor": "#101828"
       },
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.POST_NOTIFICATIONS",
         "android.permission.REQUEST_INSTALL_PACKAGES"
       ],
       "intentFilters": [
         {
-          "action": "android.intent.action.SEND",
+          "action": "SEND",
           "category": [
-            "android.intent.category.DEFAULT"
+            "DEFAULT"
           ],
           "data": [
             {
@@ -41,9 +42,9 @@
           ]
         },
         {
-          "action": "android.intent.action.SEND_MULTIPLE",
+          "action": "SEND_MULTIPLE",
           "category": [
-            "android.intent.category.DEFAULT"
+            "DEFAULT"
           ],
           "data": [
             {

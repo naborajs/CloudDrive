@@ -4,6 +4,7 @@ import {
   LayoutChangeEvent,
   PanResponder,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -135,6 +136,65 @@ export function ThemeSliderToggle({
     }
   };
 
+  // Automatically switch to a horizontal scrollable pill strip when > 3 options exist
+  // so adding future themes to registry.json never squeezes or clips labels.
+  if (options.length > 3) {
+    return (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        accessibilityRole="radiogroup"
+        accessibilityLabel={accessibilityLabel}
+        contentContainerStyle={[
+          styles.scrollTrack,
+          {
+            backgroundColor: c.muted,
+            borderColor: c.border,
+            borderRadius: theme.radius.button + 4,
+          },
+        ]}
+      >
+        {options.map((opt) => {
+          const active = opt.id === selectedId;
+          return (
+            <Pressable
+              key={opt.id}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: active }}
+              onPress={() => {
+                if (!active) {
+                  Haptics.selectionAsync().catch(() => {});
+                  onSelect(opt.id);
+                }
+              }}
+              style={[
+                styles.scrollChip,
+                {
+                  borderRadius: theme.radius.button,
+                  backgroundColor: active ? c.card : 'transparent',
+                  borderColor: active ? c.border : 'transparent',
+                },
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.label,
+                  {
+                    color: active ? c.foreground : c.mutedForeground,
+                    fontWeight: active ? '600' : '500',
+                  },
+                ]}
+              >
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    );
+  }
+
   return (
     <View
       accessibilityRole="radiogroup"
@@ -225,5 +285,20 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12.5,
+  },
+  scrollTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: PAD,
+    gap: 4,
+    borderWidth: 1,
+    minHeight: 44,
+  },
+  scrollChip: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

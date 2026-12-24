@@ -4,6 +4,7 @@ import { EncryptedVaultItem, VaultVerifier } from '../lib/vault';
 import { setSoundEffectsEnabled } from '../lib/sfx';
 import { sendAnonymousUsagePing } from '../lib/telemetry';
 import Constants from 'expo-constants';
+import { checkForAppUpdate, UpdateCheckResult } from '../lib/updateChecker';
 
 export interface PairedDeviceEntry {
   id: string;
@@ -53,6 +54,13 @@ interface AppStateContextValue {
   hydrated: boolean;
   onboardingDone: boolean;
   completeOnboarding: () => void;
+  userName: string;
+  setUserName: (name: string) => void;
+  notificationsEnabled: boolean;
+  setNotificationsEnabled: (v: boolean) => void;
+  availableUpdate: UpdateCheckResult | null;
+  dismissedUpdateVersion: string | null;
+  dismissUpdateBanner: (version: string) => void;
   soundEnabled: boolean;
   setSoundEnabled: (v: boolean) => void;
   telemetryEnabled: boolean;
@@ -93,6 +101,10 @@ const AppStateContext = createContext<AppStateContextValue | null>(null);
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [onboardingDone, setOnboardingDone] = useState(false);
+  const [userName, setUserNameState] = useState('');
+  const [notificationsEnabled, setNotificationsEnabledState] = useState(true);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabledState] = useState(true);
   const [telemetryEnabled, setTelemetryEnabledState] = useState(true);
   const [pairedDevices, setPairedDevices] = useState<PairedDeviceEntry[]>([]);
@@ -117,6 +129,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (raw) {
           const d = JSON.parse(raw);
           setOnboardingDone(Boolean(d.onboardingDone));
+          if (typeof d.userName === 'string') setUserNameState(d.userName);
+          if (typeof d.notificationsEnabled === 'boolean') setNotificationsEnabledState(d.notificationsEnabled);
+          if (typeof d.dismissedUpdateVersion === 'string') setDismissedUpdateVersion(d.dismissedUpdateVersion);
           const sfx = d.soundEnabled !== false;
           setSoundEnabledState(sfx);
           setSoundEffectsEnabled(sfx);
@@ -143,6 +158,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       STORAGE_KEY,
       JSON.stringify({
         onboardingDone,
+        userName,
+        notificationsEnabled,
+        dismissedUpdateVersion,
         soundEnabled,
         telemetryEnabled,
         pairedDevices,
@@ -162,14 +180,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     bandwidthReceivedBytes,
     bandwidthSentBytes,
     cacheFolderLabel,
+    dismissedUpdateVersion,
     files,
     hydrated,
+    notificationsEnabled,
     onboardingDone,
     pairedDevices,
     shares,
     soundEnabled,
     telemetryEnabled,
     tempCacheBytes,
+    userName,
     vaultItems,
     vaultVerifier,
   ]);
@@ -205,15 +226,38 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.0';
+    const appVer = Constants.expoConfig?.version ?? '2.2.1';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const appVer = Constants.expoConfig?.version ?? '2.2.1';
+    let cancelled = false;
+    checkForAppUpdate(appVer)
+      .then((res) => {
+        if (!cancelled && res.hasUpdate) {
+          setAvailableUpdate(res);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated]);
 
   const value = useMemo<AppStateContextValue>(
     () => ({
       hydrated,
       onboardingDone,
       completeOnboarding: () => setOnboardingDone(true),
+      userName,
+      setUserName: (name: string) => setUserNameState(name.trim().slice(0, 40)),
+      notificationsEnabled,
+      setNotificationsEnabled: setNotificationsEnabledState,
+      availableUpdate,
+      dismissedUpdateVersion,
+      dismissUpdateBanner: (version: string) => setDismissedUpdateVersion(version),
       soundEnabled,
       setSoundEnabled: (v: boolean) => {
         setSoundEnabledState(v);
@@ -284,11 +328,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       accounts,
+      availableUpdate,
       bandwidthReceivedBytes,
       bandwidthSentBytes,
       cacheFolderLabel,
+      dismissedUpdateVersion,
       files,
       hydrated,
+      notificationsEnabled,
       onboardingDone,
       pairedDevices,
       publicStats,
@@ -297,6 +344,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       soundEnabled,
       telemetryEnabled,
       tempCacheBytes,
+      userName,
       vaultItems,
       vaultVerifier,
     ]
