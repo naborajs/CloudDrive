@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
@@ -9,9 +9,10 @@ import { ThemeModePreference } from '../../src/theme/registry';
 import { useAppState } from '../../src/components/AppStateContext';
 import { checkForAppUpdate, UpdateCheckResult } from '../../src/lib/updateChecker';
 import { downloadAndInstallApkUpdate } from '../../src/lib/apkInstaller';
+import { requestNotificationPermission } from '../../src/lib/notifications';
 import { playSfx } from '../../src/lib/sfx';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.0';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.1';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
@@ -23,6 +24,11 @@ function formatBytes(v: number): string {
 export default function SettingsScreen() {
   const { theme, families, familyId, setFamilyId, mode, setMode } = useAppTheme();
   const {
+    userName,
+    setUserName,
+    notificationsEnabled,
+    setNotificationsEnabled,
+    availableUpdate,
     soundEnabled,
     setSoundEnabled,
     telemetryEnabled,
@@ -39,10 +45,23 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const c = theme.colors;
 
+  const [nameDraft, setNameDraft] = useState(userName);
+  const [nameSavedMsg, setNameSavedMsg] = useState('');
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [updateMsg, setUpdateMsg] = useState(`v${APP_VERSION}`);
   const [pendingUpdate, setPendingUpdate] = useState<UpdateCheckResult | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+
+  useEffect(() => {
+    setNameDraft(userName);
+  }, [userName]);
+
+  useEffect(() => {
+    if (availableUpdate?.hasUpdate) {
+      setPendingUpdate(availableUpdate);
+      setUpdateMsg(`v${availableUpdate.latestVersion} ready`);
+    }
+  }, [availableUpdate]);
 
   const totalConfiguredBytes = accounts.reduce((s, a) => s + a.totalBytes, 0);
   const usedConfiguredBytes = accounts.reduce((s, a) => s + a.usedBytes, 0);
@@ -89,6 +108,41 @@ export default function SettingsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 104 }]}>
+        {/* Profile Name */}
+        <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Profile</Text>
+        <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+          <View style={styles.row}>
+            <TextInput
+              value={nameDraft}
+              onChangeText={(t) => {
+                setNameDraft(t);
+                if (nameSavedMsg) setNameSavedMsg('');
+              }}
+              placeholder="Your display name"
+              placeholderTextColor={c.subtleForeground}
+              autoCapitalize="words"
+              maxLength={40}
+              style={[
+                styles.nameInput,
+                { color: c.foreground, backgroundColor: c.input, borderColor: c.border },
+              ]}
+            />
+            <Pressable
+              onPress={() => {
+                playSfx('success');
+                setUserName(nameDraft);
+                setNameSavedMsg('Saved');
+                setTimeout(() => setNameSavedMsg(''), 1800);
+              }}
+              style={[styles.smBtn, { backgroundColor: c.primary, borderColor: 'transparent' }]}
+            >
+              <Text style={{ color: c.primaryForeground, fontSize: 12, fontWeight: '600' }}>
+                {nameSavedMsg || 'Save'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
         {/* Draggable Theme Name Toggle + Light/Dark/System Toggle */}
         <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Theme</Text>
         <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
@@ -126,6 +180,25 @@ export default function SettingsScreen() {
               onValueChange={(v) => {
                 setSoundEnabled(v);
                 if (v) playSfx('tap');
+              }}
+              trackColor={{ false: c.muted, true: c.primary }}
+            />
+          </View>
+          <View style={[styles.row, styles.sep, { borderTopColor: c.border }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.rowTitle, { color: c.foreground }]}>Update Notifications</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground }]}>Alert when a new release or backup completes</Text>
+            </View>
+            <Switch
+              value={notificationsEnabled}
+              onValueChange={async (v) => {
+                playSfx('tap');
+                if (v) {
+                  const res = await requestNotificationPermission();
+                  setNotificationsEnabled(res === 'granted' || res === 'unsupported');
+                } else {
+                  setNotificationsEnabled(false);
+                }
               }}
               trackColor={{ false: c.muted, true: c.primary }}
             />
@@ -319,6 +392,7 @@ const styles = StyleSheet.create({
   segRow: { flexDirection: 'row', borderWidth: 1, borderRadius: 12, padding: 3, gap: 3 },
   segBtn: { flex: 1, minHeight: 34, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   smBtn: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 7 },
+  nameInput: { flex: 1, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, fontSize: 15 },
   statsRow: { flexDirection: 'row', gap: 8, paddingVertical: 4 },
   statCell: { flex: 1, alignItems: 'center' },
   statVal: { fontSize: 20, fontWeight: '700' },

@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { useAppTheme } from '../../src/theme/ThemeContext';
+import { useAppState } from '../../src/components/AppStateContext';
 import { playSfx } from '../../src/lib/sfx';
 
 const TAB_LABELS: Record<string, string> = {
@@ -22,7 +23,12 @@ function GlassTabBar({
   navigateToTab: (routeKey: string) => void;
 }) {
   const { theme } = useAppTheme();
+  const { availableUpdate, dismissedUpdateVersion, notificationsEnabled } = useAppState();
   const insets = useSafeAreaInsets();
+  const hasUpdateDot =
+    notificationsEnabled &&
+    Boolean(availableUpdate?.hasUpdate) &&
+    dismissedUpdateVersion !== availableUpdate?.latestVersion;
 
   return (
     <View pointerEvents="box-none" style={[styles.tabWrap, { bottom: Math.max(10, insets.bottom + 4) }]}>
@@ -53,15 +59,20 @@ function GlassTabBar({
                 pressed && { transform: [{ scale: 0.96 }] },
               ]}
             >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.tabText,
-                  { color: active ? theme.colors.foreground : theme.colors.mutedForeground },
-                ]}
-              >
-                {TAB_LABELS[route.name] ?? route.name}
-              </Text>
+              <View style={styles.tabLabelWrap}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.tabText,
+                    { color: active ? theme.colors.foreground : theme.colors.mutedForeground },
+                  ]}
+                >
+                  {TAB_LABELS[route.name] ?? route.name}
+                </Text>
+                {route.name === 'settings' && hasUpdateDot ? (
+                  <View style={[styles.dot, { backgroundColor: theme.colors.primary }]} />
+                ) : null}
+              </View>
             </Pressable>
           );
         })}
@@ -110,6 +121,16 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  tabLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   tabText: {
     fontSize: 12,

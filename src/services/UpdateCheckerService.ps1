@@ -9,7 +9,7 @@ $script:UpdateRepoOwner = 'naborajs'
 $script:UpdateRepoName = 'CloudDrive'
 $script:UpdateRepoHtmlUrl = 'https://github.com/naborajs/CloudDrive'
 $script:UpdateLatestApiUrl = 'https://api.github.com/repos/naborajs/CloudDrive/releases/latest'
-$script:UpdateDefaultVersion = '2.2.0'
+$script:UpdateDefaultVersion = '2.2.1'
 $script:UpdateCheckMinIntervalHours = 12
 $script:UpdateAllowedHosts = @(
     'api.github.com',
@@ -205,7 +205,7 @@ function Invoke-TrustedHttpsGet {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
         [string]$Accept = '',
-        [string]$UserAgent = 'NSCloudDrive/2.2.0',
+        [string]$UserAgent = 'NSCloudDrive/2.2.1',
         [int]$TimeoutSec = 15,
         [string]$OutFile = '',
         [string]$ProgressFile = '',
