@@ -1329,10 +1329,118 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
 
     $titleLbl = New-Label 'Pair Mobile Device' 18 $mp.TextPrimary $true
     $stack.Children.Add($titleLbl) | Out-Null
-    $subLbl = New-Label 'Scan the live QR code with the NS Cloud Drive Android app (or enter the 8-letter code). X25519 encrypted; zero raw tokens or cookies ever appear in the QR code.' 11 $mp.TextMuted
+    $subLbl = New-Label 'Scan the live QR code with the NS Cloud Drive Android app (no PIN needed on scan!) or enter the highlighted 8-letter code. Every connection requires clicking Allow below.' 11 $mp.TextMuted
     $subLbl.Margin = [System.Windows.Thickness]::new(0, 4, 0, 12)
     $subLbl.TextWrapping = 'Wrap'
     $stack.Children.Add($subLbl) | Out-Null
+
+    # Prominent top-level Pending Approval Banner (vibrant red alert border + green Allow + red Deny!)
+    $approvalBanner = [System.Windows.Controls.Border]::new()
+    $approvalBanner.Visibility = 'Collapsed'
+    $approvalBanner.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#450A0A')
+    $approvalBanner.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#EF4444')
+    $approvalBanner.BorderThickness = [System.Windows.Thickness]::new(2)
+    $approvalBanner.CornerRadius = [System.Windows.CornerRadius]::new(10)
+    $approvalBanner.Padding = [System.Windows.Thickness]::new(14)
+    $approvalBanner.Margin = [System.Windows.Thickness]::new(0, 0, 0, 12)
+    $approvalStack = [System.Windows.Controls.StackPanel]::new()
+    $approvalBanner.Child = $approvalStack
+    $approvalBadge = New-Label 'ACTION REQUIRED - INCOMING PAIRING REQUEST' 10 '#FCA5A5' $true
+    $approvalBadge.Margin = [System.Windows.Thickness]::new(0, 0, 0, 3)
+    $approvalText = New-Label 'Incoming pairing request' 13 '#FFFFFF' $true
+    $approvalText.TextWrapping = 'Wrap'
+    $approvalBtns = [System.Windows.Controls.StackPanel]::new()
+    $approvalBtns.Orientation = 'Horizontal'
+    $approvalBtns.Margin = [System.Windows.Thickness]::new(0, 10, 0, 0)
+    $allowPairBtn = [System.Windows.Controls.Button]::new()
+    $allowPairBtn.Content = 'Allow Device'
+    $allowPairBtn.FontWeight = 'Bold'
+    $allowPairBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#10B981')
+    $allowPairBtn.Foreground = [System.Windows.Media.Brushes]::White
+    $allowPairBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#6EE7B7')
+    $allowPairBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+    $allowPairBtn.Padding = [System.Windows.Thickness]::new(18, 7, 18, 7)
+    $allowPairBtn.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+    $denyPairBtn = [System.Windows.Controls.Button]::new()
+    $denyPairBtn.Content = 'Deny'
+    $denyPairBtn.FontWeight = 'Bold'
+    $denyPairBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#EF4444')
+    $denyPairBtn.Foreground = [System.Windows.Media.Brushes]::White
+    $denyPairBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FCA5A5')
+    $denyPairBtn.Padding = [System.Windows.Thickness]::new(14, 7, 14, 7)
+    $approvalBtns.Children.Add($allowPairBtn) | Out-Null
+    $approvalBtns.Children.Add($denyPairBtn) | Out-Null
+    $approvalStack.Children.Add($approvalBadge) | Out-Null
+    $approvalStack.Children.Add($approvalText) | Out-Null
+    $approvalStack.Children.Add($approvalBtns) | Out-Null
+    $stack.Children.Add($approvalBanner) | Out-Null
+
+    # Highlighted Section Tabs Bar
+    $pairTabsBar = [System.Windows.Controls.Border]::new()
+    $pairTabsBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBg)
+    $pairTabsBar.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBorder)
+    $pairTabsBar.BorderThickness = [System.Windows.Thickness]::new(1)
+    $pairTabsBar.CornerRadius = [System.Windows.CornerRadius]::new(9)
+    $pairTabsBar.Padding = [System.Windows.Thickness]::new(4)
+    $pairTabsBar.Margin = [System.Windows.Thickness]::new(0, 0, 0, 12)
+    $pairTabsGrid = [System.Windows.Controls.UniformGrid]::new()
+    $pairTabsGrid.Columns = 3
+    $pairTabsBar.Child = $pairTabsGrid
+    $tabPairBtn = [System.Windows.Controls.Button]::new()
+    $tabPairBtn.Content = 'Pair (QR / Code)'
+    $tabPairBtn.FontWeight = 'SemiBold'
+    $tabPairBtn.Padding = [System.Windows.Thickness]::new(8, 6, 8, 6)
+    $tabPairBtn.Margin = [System.Windows.Thickness]::new(0, 0, 4, 0)
+    $tabFoldersBtn = [System.Windows.Controls.Button]::new()
+    $tabFoldersBtn.Content = 'Access & Folders'
+    $tabFoldersBtn.FontWeight = 'SemiBold'
+    $tabFoldersBtn.Padding = [System.Windows.Thickness]::new(8, 6, 8, 6)
+    $tabFoldersBtn.Margin = [System.Windows.Thickness]::new(2, 0, 2, 0)
+    $tabDevicesBtn = [System.Windows.Controls.Button]::new()
+    $tabDevicesBtn.Content = 'Paired Devices'
+    $tabDevicesBtn.FontWeight = 'SemiBold'
+    $tabDevicesBtn.Padding = [System.Windows.Thickness]::new(8, 6, 8, 6)
+    $tabDevicesBtn.Margin = [System.Windows.Thickness]::new(4, 0, 0, 0)
+    $pairTabsGrid.Children.Add($tabPairBtn) | Out-Null
+    $pairTabsGrid.Children.Add($tabFoldersBtn) | Out-Null
+    $pairTabsGrid.Children.Add($tabDevicesBtn) | Out-Null
+    $stack.Children.Add($pairTabsBar) | Out-Null
+
+    $panelPair = [System.Windows.Controls.StackPanel]::new()
+    $panelFolders = [System.Windows.Controls.StackPanel]::new()
+    $panelFolders.Visibility = 'Collapsed'
+    $panelDevices = [System.Windows.Controls.StackPanel]::new()
+    $panelDevices.Visibility = 'Collapsed'
+    $stack.Children.Add($panelPair) | Out-Null
+    $stack.Children.Add($panelFolders) | Out-Null
+    $stack.Children.Add($panelDevices) | Out-Null
+
+    $accentBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#2563EB')
+    $accentBorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#60A5FA')
+    $inactiveTabBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
+    $inactiveTabBorder = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBorder)
+    $inactiveTabFg = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.TextPrimary)
+
+    $setActivePairTab = {
+        param([string]$Which)
+        $panelPair.Visibility = if ($Which -eq 'pair') { 'Visible' } else { 'Collapsed' }
+        $panelFolders.Visibility = if ($Which -eq 'folders') { 'Visible' } else { 'Collapsed' }
+        $panelDevices.Visibility = if ($Which -eq 'devices') { 'Visible' } else { 'Collapsed' }
+        foreach ($entry in @(
+            @{ Btn = $tabPairBtn; Key = 'pair' },
+            @{ Btn = $tabFoldersBtn; Key = 'folders' },
+            @{ Btn = $tabDevicesBtn; Key = 'devices' }
+        )) {
+            $isActive = ($entry.Key -eq $Which)
+            $entry.Btn.Background = if ($isActive) { $accentBrush } else { $inactiveTabBrush }
+            $entry.Btn.BorderBrush = if ($isActive) { $accentBorderBrush } else { $inactiveTabBorder }
+            $entry.Btn.Foreground = if ($isActive) { [System.Windows.Media.Brushes]::White } else { $inactiveTabFg }
+        }
+    }
+    $tabPairBtn.Add_Click({ & $setActivePairTab 'pair' })
+    $tabFoldersBtn.Add_Click({ & $setActivePairTab 'folders' })
+    $tabDevicesBtn.Add_Click({ & $setActivePairTab 'devices' })
+    & $setActivePairTab 'pair'
 
     $pcNameRow = [System.Windows.Controls.DockPanel]::new()
     $pcNameRow.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
@@ -1350,42 +1458,42 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $pcNameBox.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
     $pcNameRow.Children.Add($pcNameLbl) | Out-Null
     $pcNameRow.Children.Add($pcNameBox) | Out-Null
-    $stack.Children.Add($pcNameRow) | Out-Null
+    $panelPair.Children.Add($pcNameRow) | Out-Null
 
     $enableChk = [System.Windows.Controls.CheckBox]::new()
     $enableChk.Content = 'Keep Companion API running after closing this window'
     $enableChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.TextPrimary)
     $enableChk.IsChecked = if ($script:Settings.Contains('CompanionEnabled')) { [bool]$script:Settings.CompanionEnabled } else { $true }
     $enableChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
-    $stack.Children.Add($enableChk) | Out-Null
+    $panelFolders.Children.Add($enableChk) | Out-Null
 
     $fullAccessChk = [System.Windows.Controls.CheckBox]::new()
     $fullAccessChk.Content = 'Share all local drives (Full System Access; credentials and .ssh stay blocked)'
     $fullAccessChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.TextPrimary)
     $fullAccessChk.IsChecked = if ($script:Settings.Contains('CompanionFullAccess')) { [bool]$script:Settings.CompanionFullAccess } else { $false }
     $fullAccessChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
-    $stack.Children.Add($fullAccessChk) | Out-Null
+    $panelFolders.Children.Add($fullAccessChk) | Out-Null
 
     $foldersTitle = New-Label 'Additional Allowlisted Folders' 12 $mp.TextPrimary $true
     $foldersTitle.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
-    $stack.Children.Add($foldersTitle) | Out-Null
+    $panelFolders.Children.Add($foldersTitle) | Out-Null
 
     $foldersList = [System.Windows.Controls.ListBox]::new()
-    $foldersList.Height = 68
+    $foldersList.Height = 140
     $foldersList.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
     $foldersList.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
     $foldersList.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputText)
     foreach ($af in @($script:Settings.CompanionAllowedFolders)) {
         if (-not [string]::IsNullOrWhiteSpace([string]$af)) { [void]$foldersList.Items.Add([string]$af) }
     }
-    $stack.Children.Add($foldersList) | Out-Null
+    $panelFolders.Children.Add($foldersList) | Out-Null
 
     $folderBtns = [System.Windows.Controls.StackPanel]::new()
     $folderBtns.Orientation = 'Horizontal'
-    $folderBtns.Margin = [System.Windows.Thickness]::new(0, 5, 0, 10)
+    $folderBtns.Margin = [System.Windows.Thickness]::new(0, 8, 0, 10)
     $addFolderBtn = [System.Windows.Controls.Button]::new()
     $addFolderBtn.Content = '+ Add Folder'
-    $addFolderBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+    $addFolderBtn.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
     $addFolderBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
     $addFolderBtn.Add_Click({
         $fbd = [System.Windows.Forms.FolderBrowserDialog]::new()
@@ -1404,7 +1512,7 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     })
     $remFolderBtn = [System.Windows.Controls.Button]::new()
     $remFolderBtn.Content = 'Remove Selected'
-    $remFolderBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+    $remFolderBtn.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
     $remFolderBtn.Add_Click({
         if ($foldersList.SelectedItem) {
             $foldersList.Items.Remove($foldersList.SelectedItem)
@@ -1414,7 +1522,7 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     })
     $folderBtns.Children.Add($addFolderBtn) | Out-Null
     $folderBtns.Children.Add($remFolderBtn) | Out-Null
-    $stack.Children.Add($folderBtns) | Out-Null
+    $panelFolders.Children.Add($folderBtns) | Out-Null
 
     $pairCard = [System.Windows.Controls.Border]::new()
     $pairCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBg)
@@ -1427,8 +1535,8 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $pairCard.Child = $pairGrid
 
     $qrBorder = [System.Windows.Controls.Border]::new()
-    $qrBorder.Width = 176
-    $qrBorder.Height = 176
+    $qrBorder.Width = 186
+    $qrBorder.Height = 186
     $qrBorder.Background = [System.Windows.Media.Brushes]::White
     $qrBorder.CornerRadius = [System.Windows.CornerRadius]::new(8)
     $qrBorder.Margin = [System.Windows.Thickness]::new(0, 0, 14, 0)
@@ -1440,54 +1548,69 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
 
     $pairInner = [System.Windows.Controls.StackPanel]::new()
     $pairGrid.Children.Add($pairInner) | Out-Null
-    $pairPinLbl = New-Label 'Code: ----  |  PIN: ------' 16 $mp.TextPrimary $true
-    $pairPinLbl.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+
+    # Highlighted 8-Letter Code & 6-Digit PIN Badge Cards
+    $badgesGrid = [System.Windows.Controls.UniformGrid]::new()
+    $badgesGrid.Columns = 2
+    $badgesGrid.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+    $codeBadge = [System.Windows.Controls.Border]::new()
+    $codeBadge.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#0F172A')
+    $codeBadge.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#3B82F6')
+    $codeBadge.BorderThickness = [System.Windows.Thickness]::new(1.5)
+    $codeBadge.CornerRadius = [System.Windows.CornerRadius]::new(8)
+    $codeBadge.Padding = [System.Windows.Thickness]::new(10, 7, 10, 7)
+    $codeBadge.Margin = [System.Windows.Thickness]::new(0, 0, 4, 0)
+    $codeBadgeStack = [System.Windows.Controls.StackPanel]::new()
+    $codeBadgeTitle = New-Label '8-LETTER CODE' 9 '#93C5FD' $true
+    $codeValLbl = New-Label '----  ----' 16 '#FFFFFF' $true
+    $codeValLbl.FontFamily = [System.Windows.Media.FontFamily]::new('Consolas')
+    $codeBadgeStack.Children.Add($codeBadgeTitle) | Out-Null
+    $codeBadgeStack.Children.Add($codeValLbl) | Out-Null
+    $codeBadge.Child = $codeBadgeStack
+
+    $pinBadge = [System.Windows.Controls.Border]::new()
+    $pinBadge.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#1C1917')
+    $pinBadge.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F97316')
+    $pinBadge.BorderThickness = [System.Windows.Thickness]::new(1.5)
+    $pinBadge.CornerRadius = [System.Windows.CornerRadius]::new(8)
+    $pinBadge.Padding = [System.Windows.Thickness]::new(10, 7, 10, 7)
+    $pinBadge.Margin = [System.Windows.Thickness]::new(4, 0, 0, 0)
+    $pinBadgeStack = [System.Windows.Controls.StackPanel]::new()
+    $pinBadgeTitle = New-Label '6-DIGIT PIN (FALLBACK)' 9 '#FDBA74' $true
+    $pinValLbl = New-Label '------' 16 '#FFFFFF' $true
+    $pinValLbl.FontFamily = [System.Windows.Media.FontFamily]::new('Consolas')
+    $pinBadgeStack.Children.Add($pinBadgeTitle) | Out-Null
+    $pinBadgeStack.Children.Add($pinValLbl) | Out-Null
+    $pinBadge.Child = $pinBadgeStack
+
+    $badgesGrid.Children.Add($codeBadge) | Out-Null
+    $badgesGrid.Children.Add($pinBadge) | Out-Null
+    $pairInner.Children.Add($badgesGrid) | Out-Null
+
     $pairMetaLbl = New-Label 'Click Start Pairing to launch the live Companion server and generate a scannable QR code + 8-letter code (2-min TTL).' 11 $mp.TextMuted
     $pairMetaLbl.TextWrapping = 'Wrap'
-    $pairInner.Children.Add($pairPinLbl) | Out-Null
     $pairInner.Children.Add($pairMetaLbl) | Out-Null
     $genPairBtn = [System.Windows.Controls.Button]::new()
     $genPairBtn.Content = 'Start Pairing & Show QR'
-    $genPairBtn.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
+    $genPairBtn.FontWeight = 'SemiBold'
+    $genPairBtn.Background = $accentBrush
+    $genPairBtn.Foreground = [System.Windows.Media.Brushes]::White
+    $genPairBtn.Padding = [System.Windows.Thickness]::new(14, 7, 14, 7)
     $genPairBtn.Margin = [System.Windows.Thickness]::new(0, 10, 0, 0)
     $genPairBtn.HorizontalAlignment = 'Left'
     $pairInner.Children.Add($genPairBtn) | Out-Null
-    $stack.Children.Add($pairCard) | Out-Null
+    $panelPair.Children.Add($pairCard) | Out-Null
 
-    # Inline Pending Approval Banner (shown when a real phone completes handshake)
-    $approvalBanner = [System.Windows.Controls.Border]::new()
-    $approvalBanner.Visibility = 'Collapsed'
-    $approvalBanner.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBg)
-    $approvalBanner.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#2563EB')
-    $approvalBanner.BorderThickness = [System.Windows.Thickness]::new(1.5)
-    $approvalBanner.CornerRadius = [System.Windows.CornerRadius]::new(10)
-    $approvalBanner.Padding = [System.Windows.Thickness]::new(12)
-    $approvalBanner.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
-    $approvalStack = [System.Windows.Controls.StackPanel]::new()
-    $approvalBanner.Child = $approvalStack
-    $approvalText = New-Label 'Incoming pairing request' 12 $mp.TextPrimary $true
-    $approvalText.TextWrapping = 'Wrap'
-    $approvalBtns = [System.Windows.Controls.StackPanel]::new()
-    $approvalBtns.Orientation = 'Horizontal'
-    $approvalBtns.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
-    $allowPairBtn = [System.Windows.Controls.Button]::new()
-    $allowPairBtn.Content = 'Allow Device'
-    $allowPairBtn.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
-    $allowPairBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
-    $denyPairBtn = [System.Windows.Controls.Button]::new()
-    $denyPairBtn.Content = 'Deny'
-    $denyPairBtn.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
-    $approvalBtns.Children.Add($allowPairBtn) | Out-Null
-    $approvalBtns.Children.Add($denyPairBtn) | Out-Null
-    $approvalStack.Children.Add($approvalText) | Out-Null
-    $approvalStack.Children.Add($approvalBtns) | Out-Null
-    $stack.Children.Add($approvalBanner) | Out-Null
+    $pairPollStatusLbl = New-Label 'Waiting to start pairing session...' 10.5 $mp.TextMuted
+    $pairPollStatusLbl.TextWrapping = 'Wrap'
+    $pairPollStatusLbl.Margin = [System.Windows.Thickness]::new(2, 0, 0, 6)
+    $panelPair.Children.Add($pairPollStatusLbl) | Out-Null
 
     $devTitle = New-Label 'Paired Devices' 12 $mp.TextPrimary $true
     $devTitle.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
-    $stack.Children.Add($devTitle) | Out-Null
+    $panelDevices.Children.Add($devTitle) | Out-Null
     $devList = [System.Windows.Controls.ListBox]::new()
-    $devList.Height = 86
+    $devList.Height = 170
     $devList.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
     $devList.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
     $devList.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputText)
@@ -1496,16 +1619,23 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
         foreach ($d in @(Get-CompanionPairedDevices)) {
             [void]$devList.Items.Add("$($d.Name) [$($d.Mode)] - $($d.Id)")
         }
+        $tabDevicesBtn.Content = if ($devList.Items.Count -gt 0) { "Paired Devices ($($devList.Items.Count))" } else { 'Paired Devices' }
         if ($devList.Items.Count -eq 0) { [void]$devList.Items.Add('No paired devices yet.') }
     }
     & $refreshPairDevices
-    $stack.Children.Add($devList) | Out-Null
+    $panelDevices.Children.Add($devList) | Out-Null
 
     $devBtnRow = [System.Windows.Controls.DockPanel]::new()
-    $devBtnRow.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+    $devBtnRow.Margin = [System.Windows.Thickness]::new(0, 10, 0, 0)
     $revokeBtn = [System.Windows.Controls.Button]::new()
     $revokeBtn.Content = 'Revoke Selected Device'
-    $revokeBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+    $revokeBtn.FontWeight = 'SemiBold'
+    $revokeBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#DC2626')
+    $revokeBtn.Foreground = [System.Windows.Media.Brushes]::White
+    $revokeBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FCA5A5')
+    $revokeBtn.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
+    $revokeBtn.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+    $revokeBtn.HorizontalAlignment = 'Left'
     $revokeBtn.Add_Click({
         $sel = [string]$devList.SelectedItem
         if ($sel -match ' - ([0-9a-fA-F\-]{36})$') {
@@ -1518,17 +1648,19 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
             & $refreshPairDevices
         }
     })
+    $panelDevices.Children.Add($revokeBtn) | Out-Null
+
     $closePairBtn = [System.Windows.Controls.Button]::new()
     $closePairBtn.Content = 'Close'
-    $closePairBtn.Padding = [System.Windows.Thickness]::new(14, 5, 14, 5)
+    $closePairBtn.Padding = [System.Windows.Thickness]::new(16, 6, 16, 6)
     [System.Windows.Controls.DockPanel]::SetDock($closePairBtn, 'Right')
     $closePairBtn.Add_Click({ $dlg.Close() })
     $devBtnRow.Children.Add($closePairBtn) | Out-Null
-    $devBtnRow.Children.Add($revokeBtn) | Out-Null
     $stack.Children.Add($devBtnRow) | Out-Null
 
     $modalState = [hashtable]::Synchronized(@{
         PendingId = ''
+        LastAlertedId = ''
         ExpiresAt = [DateTime]::MinValue
         QrPath = ''
     })
@@ -1539,8 +1671,10 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
         try {
             $res = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/pair/approve' -Body @{ pairingId = $pidToApprove }
             $modalState.PendingId = ''
+            $modalState.LastAlertedId = ''
             $approvalBanner.Visibility = 'Collapsed'
             $pairMetaLbl.Text = "Approved '$($res.deviceName)'! Device is now connected."
+            $pairPollStatusLbl.Text = "Connected to '$($res.deviceName)'."
             & $refreshPairDevices
         } catch {
             $pairMetaLbl.Text = "Approval error: $($_.Exception.Message)"
@@ -1551,32 +1685,55 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
         if (-not $pidToDeny) { return }
         try { $null = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/pair/deny' -Body @{ pairingId = $pidToDeny } } catch { }
         $modalState.PendingId = ''
+        $modalState.LastAlertedId = ''
         $approvalBanner.Visibility = 'Collapsed'
         $pairMetaLbl.Text = 'Pairing request denied.'
+        $pairPollStatusLbl.Text = 'Last pairing request was denied.'
     })
 
     $pollTimer = [System.Windows.Threading.DispatcherTimer]::new()
-    $pollTimer.Interval = [TimeSpan]::FromMilliseconds(1200)
+    $pollTimer.Interval = [TimeSpan]::FromMilliseconds(1000)
     $pollTimer.Add_Tick({
         $srvInfo = Get-CompanionServerInfo
         if (-not $srvInfo.Running) { return }
         try {
             $pend = Invoke-CompanionAdminRequest -Method 'GET' -Path '/api/v1/pair/pending'
-            $items = if ($pend -and $pend.pending) { @($pend.pending) } else { @() }
+            # Wrap entire if in @(...) so PS 5.1 never unrolls 0 or 1 items into $null / scalar under StrictMode!
+            $items = @(if ($pend -and $pend.PSObject.Properties['pending'] -and $null -ne $pend.pending) { $pend.pending })
             if ($items.Count -gt 0) {
                 $first = $items[0]
-                $modalState.PendingId = [string]$first.pairingId
-                $approvalText.Text = "Incoming request from '$($first.deviceName)' [$($first.mode)]. Allow access to $($pcNameBox.Text.Trim())?"
+                $reqId = [string]$first.pairingId
+                $modalState.PendingId = $reqId
+                $approvalText.Text = "Allow '$($first.deviceName)' [$($first.mode)] to access $($pcNameBox.Text.Trim())?"
                 $approvalBanner.Visibility = 'Visible'
-            } elseif (-not $modalState.PendingId) {
+                $pairPollStatusLbl.Text = "Incoming request from '$($first.deviceName)' - click Allow Device above!"
+                if ($modalState.LastAlertedId -ne $reqId) {
+                    $modalState.LastAlertedId = $reqId
+                    try { $scroll.ScrollToTop() } catch { }
+                    try { [void]$dlg.Activate() } catch { }
+                    try { [System.Media.SystemSounds]::Exclamation.Play() } catch { }
+                }
+            } else {
+                $modalState.PendingId = ''
+                $modalState.LastAlertedId = ''
                 $approvalBanner.Visibility = 'Collapsed'
+                $pairPollStatusLbl.Text = "Listening on port $($srvInfo.Port) - waiting for phone..."
             }
-        } catch { }
+        } catch {
+            $pairPollStatusLbl.Text = "Poll warning: $($_.Exception.Message)"
+        }
     })
+
+    # If the Companion server was left running from a previous session, start polling immediately!
+    if ((Get-CompanionServerInfo).Running) {
+        $pairPollStatusLbl.Text = "Companion server running - listening for incoming requests..."
+        $pollTimer.Start()
+    }
 
     $genPairBtn.Add_Click({
         $genPairBtn.IsEnabled = $false
         $pairMetaLbl.Text = 'Starting Companion API server and generating QR...'
+        $pairPollStatusLbl.Text = 'Launching server...'
         try {
             $cleanPcName = $pcNameBox.Text.Trim()
             if ([string]::IsNullOrWhiteSpace($cleanPcName)) { $cleanPcName = [string]$env:COMPUTERNAME }
@@ -1609,12 +1766,12 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
             } catch { }
             [System.IO.File]::WriteAllText($accJsonPath, (ConvertTo-Json -InputObject $accExport -Depth 4), [System.Text.UTF8Encoding]::new($false))
 
-            $srvInfo = Get-CompanionServerInfo
             $desiredPort = if ($script:Settings.Contains('CompanionPort') -and [int]$script:Settings.CompanionPort -gt 0) { [int]$script:Settings.CompanionPort } else { 0 }
             $null = Start-CompanionServer -Port $desiredPort -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AccountsJsonPath $accJsonPath
 
             $started = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/pair/start' -Body @{}
-            $pairPinLbl.Text = "Code: $($started.pairingCode)  |  PIN: $($started.pin)"
+            $codeValLbl.Text = [string]$started.pairingCode
+            $pinValLbl.Text = [string]$started.pin
             $qrPayloadJson = $started.qrPayload | ConvertTo-Json -Compress -Depth 6
             $qrPath = Join-Path $env:TEMP ('nscd-pair-qr-' + [Guid]::NewGuid().ToString('N') + '.png')
             if (New-CompanionQrPng -PayloadJson $qrPayloadJson -OutputPath $qrPath) {
@@ -1633,10 +1790,12 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
             $epArr = @($started.qrPayload.endpoints)
             $epText = if ($epArr.Count -gt 0) { $epArr -join ', ' } else { 'none' }
             $scopeText = if ($fullAccessChk.IsChecked -eq $true) { 'All local drives + mounted clouds' } else { 'Allowlisted folders + mounted clouds' }
-            $pairMetaLbl.Text = "PC: $cleanPcName`nScope: $scopeText`nLAN/Tailscale: $epText`nScan the QR or enter $($started.pairingCode) on mobile (expires in 2 min)."
+            $pairMetaLbl.Text = "PC: $cleanPcName`nScope: $scopeText`nLAN/Tailscale: $epText`nScan QR (no PIN needed) or enter $($started.pairingCode) on mobile (expires in 2 min)."
+            $pairPollStatusLbl.Text = "Listening on LAN - waiting for phone to scan or enter code..."
             $pollTimer.Start()
         } catch {
             $pairMetaLbl.Text = "Error: $($_.Exception.Message)"
+            $pairPollStatusLbl.Text = "Failed to start pairing: $($_.Exception.Message)"
         } finally {
             $genPairBtn.IsEnabled = $true
         }
@@ -1658,12 +1817,13 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
 
 $pairPhoneBtn = [System.Windows.Controls.Button]::new()
 $pairPhoneBtn.Content = 'Pair Phone'
+$pairPhoneBtn.FontWeight = 'SemiBold'
+$pairPhoneBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FF3D00')
+$pairPhoneBtn.Foreground = [System.Windows.Media.Brushes]::White
+$pairPhoneBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FDBA74')
 $pairPhoneBtn.Padding = [System.Windows.Thickness]::new(14, 6, 14, 6)
 $pairPhoneBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
-$pairPhoneBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
-$pairPhoneBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
 $pairPhoneBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-$pairPhoneBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
 $pairPhoneBtn.Cursor = [System.Windows.Input.Cursors]::Hand
 $pairPhoneBtn.ToolTip = 'Pair Mobile App or PWA using a short-lived QR code (zero cookies in QR)'
 $pairPhoneBtn.Add_Click({

@@ -41,7 +41,7 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <GestureHandlerRootView style={styles.root}>
+    <GestureHandlerRootView style={[styles.root, { backgroundColor: '#101828' }]}>
       <SafeAreaProvider>
         <KeyboardProvider>
           <ThemeProvider>

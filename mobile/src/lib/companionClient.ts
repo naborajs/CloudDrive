@@ -41,7 +41,8 @@ export interface CompanionStats {
 export interface HandshakeRequest {
   pairingId: string;
   clientPubKey: string;
-  pin: string;
+  pin?: string;
+  qrChallenge?: string;
   deviceName: string;
   mode: PairingMode;
 }

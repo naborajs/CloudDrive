@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -22,10 +22,31 @@ import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../../src/components/GlidingCaretInput';
+import { MediaPreviewModal, PreviewTarget } from '../../src/components/MediaPreviewModal';
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import { RemoteDriveItem, useAppState } from '../../src/components/AppStateContext';
+import { ConnectedCloudAccount, RemoteDriveItem, useAppState } from '../../src/components/AppStateContext';
 import { CompanionApiClient, CompanionFileEntry } from '../../src/lib/companionClient';
-import { getDeviceToken } from '../../src/lib/secureTokens';
+import { getDeviceToken, getStandaloneCredential, saveStandaloneCredential } from '../../src/lib/secureTokens';
+import { getFileTypeBadge, getProviderBadge } from '../../src/lib/sourceBadges';
+import {
+  CachedFileEntry,
+  clearAllCachedFiles,
+  deleteCachedFile,
+  DOWNLOAD_CACHE_SUBDIR,
+  enforceCacheBudget,
+  listCachedFiles,
+  openLocalFileNative,
+} from '../../src/lib/cacheManager';
+import {
+  getTeraBoxRequestHeaders,
+  isAllowedDownloadHttpsUrl,
+  listGoogleDriveFiles,
+  listTeraBoxFiles,
+  refreshGoogleAccessToken,
+  StandaloneFileEntry,
+  StandaloneGoogleSecret,
+  StandaloneTeraBoxSecret,
+} from '../../src/lib/standaloneClouds';
 import {
   authenticateWithBiometrics,
   buildEncryptedVaultEntry,
@@ -36,8 +57,8 @@ import {
 import { playSfx } from '../../src/lib/sfx';
 
 const PHONE_SOURCE_ID = '__this_phone__';
-const DOWNLOAD_CACHE_SUBDIR = 'nscd-downloads';
 const UPLOAD_CHUNK_BYTES = 512 * 1024;
+type PhoneFilter = 'all' | 'photo' | 'video' | 'audio' | 'folders' | 'cached';
 
 interface DisplayFileItem {
   key: string;
@@ -51,6 +72,9 @@ interface DisplayFileItem {
   modifiedLabel?: string;
   rawPhone?: MediaLibrary.Asset;
   rawRemote?: CompanionFileEntry;
+  rawStandalone?: StandaloneFileEntry;
+  rawCached?: CachedFileEntry;
+  safUri?: string;
 }
 
 function formatBytes(v: number): string {
@@ -98,15 +122,19 @@ export default function FilesScreen() {
   const { theme } = useAppTheme();
   const {
     remoteDrives,
+    standaloneAccounts,
     vaultVerifier,
     setVaultVerifier,
     vaultItems,
     addVaultItem,
+    maxCacheBytes,
+    refreshCacheStats,
     recordBandwidth,
   } = useAppState();
-  const params = useLocalSearchParams<{ driveId?: string; deviceId?: string }>();
+  const params = useLocalSearchParams<{ driveId?: string; deviceId?: string; standaloneId?: string }>();
   const insets = useSafeAreaInsets();
   const c = theme.colors;
+  const isDark = theme.polarity === 'dark';
 
   const findMatchingDrive = useCallback(
     (driveId: string, deviceId: string): RemoteDriveItem | undefined => {
@@ -120,26 +148,50 @@ export default function FilesScreen() {
   );
 
   const [selectedSourceKey, setSelectedSourceKey] = useState<string>(() => {
+    const reqStandalone = typeof params.standaloneId === 'string' ? params.standaloneId : '';
+    if (reqStandalone) return `sa:${reqStandalone}`;
     const requestedDrive = typeof params.driveId === 'string' ? params.driveId : '';
     const requestedDevice = typeof params.deviceId === 'string' ? params.deviceId : '';
     const match = findMatchingDrive(requestedDrive, requestedDevice);
     return match ? driveSourceKey(match) : PHONE_SOURCE_ID;
   });
 
-  // Auto-select drive passed from Drives tab
+  const lastParamRef = useRef<string>('');
+  const saReqSeqRef = useRef<number>(0);
+
+  // Auto-select drive passed from Drives tab without stealing focus on unrelated account edits
   useEffect(() => {
+    const reqStandalone = typeof params.standaloneId === 'string' ? params.standaloneId : '';
     const requestedDrive = typeof params.driveId === 'string' ? params.driveId : '';
     const requestedDevice = typeof params.deviceId === 'string' ? params.deviceId : '';
+    const sig = reqStandalone ? `sa:${reqStandalone}` : requestedDrive ? `${requestedDevice}:${requestedDrive}` : '';
+    if (!sig || sig === lastParamRef.current) return;
+
+    if (reqStandalone && standaloneAccounts.some((a) => a.id === reqStandalone)) {
+      lastParamRef.current = sig;
+      setSelectedSourceKey(`sa:${reqStandalone}`);
+      setCurrentPath('');
+      setSaFolderStack([]);
+      return;
+    }
     const match = findMatchingDrive(requestedDrive, requestedDevice);
     if (match) {
+      lastParamRef.current = sig;
       setSelectedSourceKey(driveSourceKey(match));
       setCurrentPath('');
+      setSaFolderStack([]);
     }
-  }, [findMatchingDrive, params.deviceId, params.driveId]);
+  }, [findMatchingDrive, params.deviceId, params.driveId, params.standaloneId, standaloneAccounts]);
+
+  const activeStandalone: ConnectedCloudAccount | null = useMemo(() => {
+    if (!selectedSourceKey.startsWith('sa:')) return null;
+    const saId = selectedSourceKey.slice(3);
+    return standaloneAccounts.find((a) => a.id === saId) ?? null;
+  }, [selectedSourceKey, standaloneAccounts]);
 
   // Fallback to This Phone if selected remote drive disappears
   const activeDrive: RemoteDriveItem | null = useMemo(() => {
-    if (selectedSourceKey === PHONE_SOURCE_ID) return null;
+    if (selectedSourceKey === PHONE_SOURCE_ID || selectedSourceKey.startsWith('sa:')) return null;
     return remoteDrives.find((d) => driveSourceKey(d) === selectedSourceKey) ?? null;
   }, [remoteDrives, selectedSourceKey]);
 
@@ -149,7 +201,11 @@ export default function FilesScreen() {
   const activeDriveName = activeDrive?.name ?? '';
   const activeDriveDeviceName = activeDrive?.deviceName ?? '';
 
-  const isPhoneMode = activeDrive === null;
+  const isPhoneMode = activeDrive === null && activeStandalone === null;
+  const [standaloneEntries, setStandaloneEntries] = useState<StandaloneFileEntry[]>([]);
+  const [standaloneLoading, setStandaloneLoading] = useState(false);
+  const [standaloneError, setStandaloneError] = useState<string | null>(null);
+  const [saFolderStack, setSaFolderStack] = useState<Array<{ id: string; label: string }>>([]);
 
   const [query, setQuery] = useState('');
   const [gridView, setGridView] = useState(false);
@@ -162,12 +218,16 @@ export default function FilesScreen() {
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  // This Phone MediaLibrary state
+  // This Phone MediaLibrary + ZArchiver folder + Smart Cache state
+  const [phoneFilter, setPhoneFilter] = useState<PhoneFilter>('all');
   const [phonePermission, setPhonePermission] = useState<MediaLibrary.PermissionResponse | null>(null);
   const [phoneAssets, setPhoneAssets] = useState<MediaLibrary.Asset[]>([]);
   const [phoneLoading, setPhoneLoading] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [selectedPhoneAsset, setSelectedPhoneAsset] = useState<MediaLibrary.Asset | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [cachedEntries, setCachedEntries] = useState<CachedFileEntry[]>([]);
+  const [safDirUri, setSafDirUri] = useState<string | null>(null);
+  const [safEntries, setSafEntries] = useState<Array<{ uri: string; name: string; isDir: boolean; sizeBytes: number }>>([]);
 
   // Personal Encrypted Vault state (Preview)
   const [vaultOpen, setVaultOpen] = useState(false);
@@ -196,8 +256,8 @@ export default function FilesScreen() {
         return;
       }
       const page = await MediaLibrary.getAssetsAsync({
-        first: 60,
-        sortBy: [MediaLibrary.SortBy.creationTime],
+        first: 200,
+        sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         mediaType: [
           MediaLibrary.MediaType.photo,
           MediaLibrary.MediaType.video,
@@ -209,6 +269,32 @@ export default function FilesScreen() {
       setPhoneError(err instanceof Error ? err.message : 'Could not read device media library.');
     } finally {
       setPhoneLoading(false);
+    }
+  }, []);
+
+  const loadCachedEntries = useCallback(async () => {
+    const entries = await listCachedFiles();
+    setCachedEntries(entries);
+    refreshCacheStats().catch(() => {});
+  }, [refreshCacheStats]);
+
+  const browseDeviceFolder = useCallback(async () => {
+    try {
+      const perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+      if (!perm.granted || !perm.directoryUri) return;
+      setSafDirUri(perm.directoryUri);
+      setPhoneFilter('folders');
+      const uris = await FileSystem.StorageAccessFramework.readDirectoryAsync(perm.directoryUri);
+      const mapped = uris.map((u) => {
+        const decoded = decodeURIComponent(u);
+        const rawName = decoded.split('/').pop()?.split(':').pop() || 'item';
+        const hasExt = /\.[A-Za-z0-9]{1,8}$/.test(rawName);
+        return { uri: u, name: rawName, isDir: !hasExt, sizeBytes: 0 };
+      });
+      mapped.sort((a, b) => (a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name)));
+      setSafEntries(mapped);
+    } catch (err) {
+      setPhoneError(err instanceof Error ? err.message : 'Could not open device folder.');
     }
   }, []);
 
@@ -237,12 +323,66 @@ export default function FilesScreen() {
     }
   }, []);
 
-  // Load device media when This Phone tab is active
+  const resolveFreshGoogleSecret = useCallback(async (accId: string, raw: string): Promise<StandaloneGoogleSecret> => {
+    let secret = JSON.parse(raw) as StandaloneGoogleSecret;
+    if (secret.expiresAtMs && secret.expiresAtMs < Date.now() + 60_000 && secret.refreshToken && secret.clientId) {
+      secret = await refreshGoogleAccessToken(secret);
+      await saveStandaloneCredential(accId, JSON.stringify(secret));
+    }
+    return secret;
+  }, []);
+
+  const loadStandaloneFiles = useCallback(async (acc: ConnectedCloudAccount, targetId: string) => {
+    const seq = ++saReqSeqRef.current;
+    setStandaloneLoading(true);
+    setStandaloneError(null);
+    try {
+      const raw = await getStandaloneCredential(acc.id);
+      if (seq !== saReqSeqRef.current) return;
+      if (!raw) throw new Error(`Credentials missing for ${acc.displayName}. Please reconnect.`);
+      if (acc.providerId === 'gdrive') {
+        const secret = await resolveFreshGoogleSecret(acc.id, raw);
+        const entries = await listGoogleDriveFiles(secret.accessToken, targetId || 'root');
+        if (seq !== saReqSeqRef.current) return;
+        setStandaloneEntries(entries);
+      } else if (acc.providerId === 'terabox') {
+        const secret = JSON.parse(raw) as StandaloneTeraBoxSecret;
+        const entries = await listTeraBoxFiles(secret, targetId || '/');
+        if (seq !== saReqSeqRef.current) return;
+        setStandaloneEntries(entries);
+      } else {
+        setStandaloneEntries([]);
+        setStandaloneError(`Direct browsing for ${acc.providerId.toUpperCase()} is not enabled yet.`);
+      }
+    } catch (err) {
+      if (seq !== saReqSeqRef.current) return;
+      setStandaloneEntries([]);
+      setStandaloneError(err instanceof Error ? err.message : `Could not load ${acc.displayName}.`);
+    } finally {
+      if (seq === saReqSeqRef.current) {
+        setStandaloneLoading(false);
+      }
+    }
+  }, [resolveFreshGoogleSecret]);
+
+  // Load device media & cache stats when This Phone tab is active
   useEffect(() => {
     if (isPhoneMode) {
-      loadPhoneAssets(false).catch(() => {});
+      if (phoneFilter === 'cached') {
+        loadCachedEntries().catch(() => {});
+      } else if (phoneFilter !== 'folders') {
+        loadPhoneAssets(false).catch(() => {});
+      }
     }
-  }, [isPhoneMode, loadPhoneAssets]);
+  }, [isPhoneMode, loadCachedEntries, loadPhoneAssets, phoneFilter]);
+
+  // Load standalone cloud files when a standalone source is active
+  useEffect(() => {
+    if (activeStandalone) {
+      const curTarget = saFolderStack.length > 0 ? saFolderStack[saFolderStack.length - 1].id : '';
+      loadStandaloneFiles(activeStandalone, curTarget).catch(() => {});
+    }
+  }, [activeStandalone, loadStandaloneFiles, saFolderStack]);
 
   // Load remote directory when active drive identity or path changes
   useEffect(() => {
@@ -272,15 +412,70 @@ export default function FilesScreen() {
     Haptics.selectionAsync().catch(() => {});
     setSelectedSourceKey(key);
     setCurrentPath('');
+    setSaFolderStack([]);
     setRemoteError(null);
+    setStandaloneError(null);
     setPhoneError(null);
   };
 
   const displayItems: DisplayFileItem[] = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (activeStandalone) {
+      return standaloneEntries
+        .filter((e) => !q || e.name.toLowerCase().includes(q))
+        .map((e) => {
+          const ext = e.isDir ? 'DIR' : (e.name.split('.').pop() || 'FILE').slice(0, 4).toUpperCase();
+          const modDate = e.modifiedUtc ? new Date(e.modifiedUtc) : null;
+          const modLabel =
+            modDate && !Number.isNaN(modDate.getTime()) ? modDate.toLocaleDateString() : undefined;
+          return {
+            key: `sa:${activeStandalone.id}:${e.id}:${e.name}`,
+            name: e.name,
+            isDir: e.isDir,
+            sizeBytes: e.sizeBytes,
+            subtitle: e.isDir
+              ? 'Folder'
+              : [formatBytes(e.sizeBytes), modLabel].filter(Boolean).join(' · '),
+            badge: ext,
+            modifiedLabel: modLabel,
+            rawStandalone: e,
+          };
+        });
+    }
     if (isPhoneMode) {
+      if (phoneFilter === 'cached') {
+        return cachedEntries
+          .filter((e) => !q || e.name.toLowerCase().includes(q))
+          .map((e) => ({
+            key: `cache:${e.uri}`,
+            name: e.name,
+            isDir: false,
+            sizeBytes: e.sizeBytes,
+            subtitle: `Cached · ${formatBytes(e.sizeBytes)}`,
+            badge: (e.name.split('.').pop() || 'FILE').slice(0, 4).toUpperCase(),
+            uri: e.uri,
+            rawCached: e,
+          }));
+      }
+      if (phoneFilter === 'folders') {
+        return safEntries
+          .filter((e) => !q || e.name.toLowerCase().includes(q))
+          .map((e) => ({
+            key: `saf:${e.uri}`,
+            name: e.name,
+            isDir: e.isDir,
+            subtitle: e.isDir ? 'Folder' : 'Device file (tap to open)',
+            badge: e.isDir ? 'DIR' : (e.name.split('.').pop() || 'FILE').slice(0, 4).toUpperCase(),
+            safUri: e.uri,
+          }));
+      }
       return phoneAssets
-        .filter((a) => !q || a.filename.toLowerCase().includes(q) || a.mediaType.toLowerCase().includes(q))
+        .filter((a) => {
+          if (phoneFilter === 'photo' && a.mediaType !== MediaLibrary.MediaType.photo) return false;
+          if (phoneFilter === 'video' && a.mediaType !== MediaLibrary.MediaType.video) return false;
+          if (phoneFilter === 'audio' && a.mediaType !== MediaLibrary.MediaType.audio) return false;
+          return !q || a.filename.toLowerCase().includes(q) || a.mediaType.toLowerCase().includes(q);
+        })
         .map((a) => {
           const ext = (a.filename.split('.').pop() || a.mediaType || 'FILE').slice(0, 4).toUpperCase();
           const dur = formatDuration(a.duration);
@@ -320,7 +515,7 @@ export default function FilesScreen() {
           rawRemote: e,
         };
       });
-  }, [currentPath, isPhoneMode, phoneAssets, query, remoteEntries]);
+  }, [activeStandalone, cachedEntries, currentPath, isPhoneMode, phoneAssets, phoneFilter, query, remoteEntries, safEntries, standaloneEntries]);
 
   const handleDownloadRemoteFile = async (drive: RemoteDriveItem, entry: CompanionFileEntry) => {
     if (busyAction) return;
@@ -363,9 +558,77 @@ export default function FilesScreen() {
       const dlInfo = await FileSystem.getInfoAsync(destUri);
       const savedSize = dlInfo.exists && typeof dlInfo.size === 'number' ? dlInfo.size : entry.sizeBytes;
       recordBandwidth(0, savedSize);
+      const pruned = await enforceCacheBudget(maxCacheBytes);
+      refreshCacheStats().catch(() => {});
       playSfx('success');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      flashToast(`Saved to app cache: ${entry.name}`, 4000);
+      flashToast(
+        pruned.evictedCount > 0
+          ? `Cached ${entry.name} (auto-cleaned ${pruned.evictedCount} old file(s))`
+          : `Saved to cache: ${entry.name} (tap to open/play)`,
+        4000
+      );
+      setPreviewTarget({ name: entry.name, uri: destUri, sizeLabel: formatBytes(savedSize), canDelete: true });
+    } catch (err) {
+      await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
+      playSfx('error');
+      flashToast(err instanceof Error ? err.message : `Failed to download ${entry.name}.`, 4500);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDownloadStandaloneFile = async (acc: ConnectedCloudAccount, entry: StandaloneFileEntry) => {
+    if (busyAction || !entry.downloadUrl) {
+      if (!entry.downloadUrl) flashToast('No direct download URL available for this file.');
+      return;
+    }
+    if (!isAllowedDownloadHttpsUrl(entry.downloadUrl)) {
+      playSfx('error');
+      flashToast('Refused insecure non-HTTPS download URL.');
+      return;
+    }
+    const cacheRoot = FileSystem.cacheDirectory;
+    if (!cacheRoot) {
+      flashToast('App cache directory is unavailable.');
+      return;
+    }
+    playSfx('tap');
+    setBusyAction(`Downloading ${entry.name}...`);
+    const dirUri = `${cacheRoot}${DOWNLOAD_CACHE_SUBDIR}/`;
+    const destUri = `${dirUri}${safeCacheName(entry.name)}`;
+    try {
+      const raw = await getStandaloneCredential(acc.id);
+      if (!raw) throw new Error(`Credentials missing for ${acc.displayName}.`);
+      let headers: Record<string, string> = {};
+      if (acc.providerId === 'gdrive') {
+        const secret = await resolveFreshGoogleSecret(acc.id, raw);
+        headers = { Authorization: `Bearer ${secret.accessToken}` };
+      } else if (acc.providerId === 'terabox') {
+        const secret = JSON.parse(raw) as StandaloneTeraBoxSecret;
+        headers = getTeraBoxRequestHeaders(secret.cookie, secret.baseUrl);
+      }
+      await FileSystem.makeDirectoryAsync(dirUri, { intermediates: true });
+      const dl = FileSystem.createDownloadResumable(entry.downloadUrl, destUri, { headers });
+      const result = await dl.downloadAsync();
+      if (!result || result.status < 200 || result.status >= 300) {
+        await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
+        throw new Error(`Download failed (HTTP ${result?.status ?? 0}).`);
+      }
+      const dlInfo = await FileSystem.getInfoAsync(destUri);
+      const savedSize = dlInfo.exists && typeof dlInfo.size === 'number' ? dlInfo.size : entry.sizeBytes;
+      recordBandwidth(0, savedSize);
+      const pruned = await enforceCacheBudget(maxCacheBytes);
+      refreshCacheStats().catch(() => {});
+      playSfx('success');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      flashToast(
+        pruned.evictedCount > 0
+          ? `Cached ${entry.name} (auto-cleaned ${pruned.evictedCount} old file(s))`
+          : `Saved to cache: ${entry.name}`,
+        4000
+      );
+      setPreviewTarget({ name: entry.name, uri: destUri, sizeLabel: formatBytes(savedSize), canDelete: true });
     } catch (err) {
       await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
       playSfx('error');
@@ -376,9 +639,50 @@ export default function FilesScreen() {
   };
 
   const handleItemPress = (item: DisplayFileItem) => {
+    if (item.rawCached) {
+      playSfx('tap');
+      setPreviewTarget({
+        name: item.rawCached.name,
+        uri: item.rawCached.uri,
+        sizeLabel: formatBytes(item.rawCached.sizeBytes),
+        subtitle: 'Cached on device',
+        canDelete: true,
+      });
+      return;
+    }
+    if (item.safUri) {
+      playSfx('tap');
+      if (item.isDir) {
+        browseDeviceFolder().catch(() => {});
+      } else {
+        openLocalFileNative(item.safUri, item.name).then((r) => {
+          if (!r.ok) flashToast(r.error || 'No compatible viewer found.');
+        });
+      }
+      return;
+    }
     if (item.rawPhone) {
       playSfx('tap');
-      setSelectedPhoneAsset(item.rawPhone);
+      setPreviewTarget({
+        name: item.rawPhone.filename,
+        uri: item.rawPhone.uri,
+        subtitle: [
+          item.rawPhone.mediaType.toUpperCase(),
+          item.rawPhone.width > 0 && item.rawPhone.height > 0 ? `${item.rawPhone.width}×${item.rawPhone.height}` : '',
+          formatDuration(item.rawPhone.duration),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      });
+      return;
+    }
+    if (activeStandalone && item.rawStandalone) {
+      if (item.isDir) {
+        playSfx('tap');
+        setSaFolderStack((prev) => [...prev, { id: item.rawStandalone!.id, label: item.name }]);
+        return;
+      }
+      handleDownloadStandaloneFile(activeStandalone, item.rawStandalone).catch(() => {});
       return;
     }
     if (!activeDrive || !item.rawRemote) return;
@@ -512,9 +816,9 @@ export default function FilesScreen() {
     }
   };
 
-  const isLoading = isPhoneMode ? phoneLoading : remoteLoading;
-  const activeError = isPhoneMode ? phoneError : remoteError;
-  const phoneNeedsPermission = isPhoneMode && !phoneLoading && !phonePermission?.granted;
+  const isLoading = isPhoneMode ? phoneLoading : activeStandalone ? standaloneLoading : remoteLoading;
+  const activeError = isPhoneMode ? phoneError : activeStandalone ? standaloneError : remoteError;
+  const phoneNeedsPermission = isPhoneMode && phoneFilter !== 'cached' && phoneFilter !== 'folders' && !phoneLoading && !phonePermission?.granted;
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
@@ -527,7 +831,14 @@ export default function FilesScreen() {
                 onPress={() => {
                   playSfx('tap');
                   if (isPhoneMode) {
-                    loadPhoneAssets(false).catch(() => {});
+                    if (phoneFilter === 'cached') {
+                      loadCachedEntries().catch(() => {});
+                    } else {
+                      loadPhoneAssets(false).catch(() => {});
+                    }
+                  } else if (activeStandalone) {
+                    const curTarget = saFolderStack.length > 0 ? saFolderStack[saFolderStack.length - 1].id : '';
+                    loadStandaloneFiles(activeStandalone, curTarget).catch(() => {});
                   } else if (activeDrive) {
                     loadRemoteFiles(activeDrive, currentPath).catch(() => {});
                   }
@@ -566,40 +877,56 @@ export default function FilesScreen() {
             theme={theme}
             value={query}
             onChangeText={setQuery}
-            placeholder={isPhoneMode ? 'Search phone media...' : `Search ${activeDrive.name}...`}
+            placeholder={
+              isPhoneMode
+                ? 'Search phone media...'
+                : activeStandalone
+                  ? `Search ${activeStandalone.displayName}...`
+                  : `Search ${activeDrive?.name ?? 'drive'}...`
+            }
             autoCapitalize="none"
             autoCorrect={false}
           />
 
-          {/* Horizontal source selector pills */}
+          {/* Horizontal color-coded source selector pills */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.sourcePillsRow}
           >
-            <Pressable
-              onPress={() => selectSource(PHONE_SOURCE_ID)}
-              style={[
-                styles.sourcePill,
-                {
-                  backgroundColor: isPhoneMode ? c.primary : c.secondary,
-                  borderColor: isPhoneMode ? 'transparent' : c.border,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: isPhoneMode ? c.primaryForeground : c.foreground,
-                  fontSize: 12,
-                  fontWeight: '600',
-                }}
-              >
-                This Phone
-              </Text>
-            </Pressable>
-            {remoteDrives.map((d) => {
-              const key = driveSourceKey(d);
+            {(() => {
+              const b = getProviderBadge('phone', isDark);
+              return (
+                <Pressable
+                  onPress={() => selectSource(PHONE_SOURCE_ID)}
+                  style={[
+                    styles.sourcePill,
+                    {
+                      backgroundColor: isPhoneMode ? c.primary : b.bg,
+                      borderColor: isPhoneMode ? 'transparent' : b.border,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                    },
+                  ]}
+                >
+                  <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: isPhoneMode ? c.primaryForeground : b.color }} />
+                  <Text
+                    style={{
+                      color: isPhoneMode ? c.primaryForeground : c.foreground,
+                      fontSize: 12,
+                      fontWeight: '600',
+                    }}
+                  >
+                    This Phone
+                  </Text>
+                </Pressable>
+              );
+            })()}
+            {standaloneAccounts.map((acc) => {
+              const key = `sa:${acc.id}`;
               const selected = selectedSourceKey === key;
+              const b = getProviderBadge(acc.providerId, isDark);
               return (
                 <Pressable
                   key={key}
@@ -607,15 +934,52 @@ export default function FilesScreen() {
                   style={[
                     styles.sourcePill,
                     {
-                      backgroundColor: selected ? c.primary : c.secondary,
-                      borderColor: selected ? 'transparent' : c.border,
+                      backgroundColor: selected ? b.color : b.bg,
+                      borderColor: selected ? 'transparent' : b.border,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
                     },
                   ]}
                 >
+                  <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: selected ? '#FFFFFF' : b.color }} />
                   <Text
                     numberOfLines={1}
                     style={{
-                      color: selected ? c.primaryForeground : c.foreground,
+                      color: selected ? '#FFFFFF' : c.foreground,
+                      fontSize: 12,
+                      fontWeight: '600',
+                    }}
+                  >
+                    {acc.displayName}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            {remoteDrives.map((d) => {
+              const key = driveSourceKey(d);
+              const selected = selectedSourceKey === key;
+              const b = getProviderBadge(d.provider, isDark);
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => selectSource(key)}
+                  style={[
+                    styles.sourcePill,
+                    {
+                      backgroundColor: selected ? b.color : b.bg,
+                      borderColor: selected ? 'transparent' : b.border,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                    },
+                  ]}
+                >
+                  <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: selected ? '#FFFFFF' : b.color }} />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: selected ? '#FFFFFF' : c.foreground,
                       fontSize: 12,
                       fontWeight: '600',
                     }}
@@ -644,6 +1008,23 @@ export default function FilesScreen() {
         </View>
       ) : null}
 
+      {activeStandalone && saFolderStack.length > 0 ? (
+        <View style={[styles.breadcrumbBar, { backgroundColor: c.card, borderColor: c.border }]}>
+          <Pressable
+            onPress={() => {
+              playSfx('tap');
+              setSaFolderStack((prev) => prev.slice(0, -1));
+            }}
+            style={[styles.backBtn, { backgroundColor: c.secondary, borderColor: c.border }]}
+          >
+            <Text style={{ color: c.foreground, fontSize: 12, fontWeight: '600' }}>← Back</Text>
+          </Pressable>
+          <Text numberOfLines={1} style={[styles.breadcrumbText, { color: c.mutedForeground }]}>
+            {activeStandalone.displayName} / {saFolderStack.map((f) => f.label).join(' / ')}
+          </Text>
+        </View>
+      ) : null}
+
       {activeDrive && currentPath ? (
         <View style={[styles.breadcrumbBar, { backgroundColor: c.card, borderColor: c.border }]}>
           <Pressable
@@ -659,6 +1040,65 @@ export default function FilesScreen() {
             {activeDrive.name} / {currentPath}
           </Text>
         </View>
+      ) : null}
+
+      {isPhoneMode ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ maxHeight: 40, marginBottom: 6 }}
+          contentContainerStyle={{ paddingHorizontal: 14, gap: 6, alignItems: 'center' }}
+        >
+          {([
+            { id: 'all', label: 'All' },
+            { id: 'photo', label: 'Photos' },
+            { id: 'video', label: 'Videos' },
+            { id: 'audio', label: 'Audio' },
+            { id: 'folders', label: safDirUri ? 'Folder ✓' : 'Browse Folder' },
+            { id: 'cached', label: `Cached (${cachedEntries.length})` },
+          ] as Array<{ id: PhoneFilter; label: string }>).map((f) => {
+            const active = phoneFilter === f.id;
+            return (
+              <Pressable
+                key={f.id}
+                onPress={() => {
+                  playSfx('tap');
+                  if (f.id === 'folders') {
+                    browseDeviceFolder().catch(() => {});
+                  } else {
+                    setPhoneFilter(f.id);
+                    if (f.id === 'cached') loadCachedEntries().catch(() => {});
+                  }
+                }}
+                style={[
+                  styles.sourcePill,
+                  {
+                    backgroundColor: active ? c.primary : c.card,
+                    borderColor: active ? 'transparent' : c.border,
+                    paddingVertical: 5,
+                  },
+                ]}
+              >
+                <Text style={{ color: active ? c.primaryForeground : c.foreground, fontSize: 11.5, fontWeight: '600' }}>
+                  {f.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {phoneFilter === 'cached' && cachedEntries.length > 0 ? (
+            <Pressable
+              onPress={async () => {
+                playSfx('lock');
+                const freed = await clearAllCachedFiles();
+                await loadCachedEntries();
+                flashToast(`Cleared cache (${formatBytes(freed)} freed).`);
+              }}
+              style={[styles.sourcePill, { borderColor: c.destructive, backgroundColor: 'transparent', paddingVertical: 5 }]}
+            >
+              <Text style={{ color: c.destructive, fontSize: 11.5, fontWeight: '700' }}>Clear All</Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
       ) : null}
 
       <FlashList
@@ -771,11 +1211,16 @@ export default function FilesScreen() {
                   contentFit="cover"
                 />
               ) : (
-                <View style={[gridView ? styles.gridGlyph : styles.glyph, { backgroundColor: c.muted, borderColor: c.border }]}>
-                  <Text style={{ color: c.mutedForeground, fontSize: 10, fontWeight: '700' }}>
-                    {item.badge}
-                  </Text>
-                </View>
+                (() => {
+                  const tb = getFileTypeBadge(item.name, item.isDir, isDark);
+                  return (
+                    <View style={[gridView ? styles.gridGlyph : styles.glyph, { backgroundColor: tb.bg, borderColor: c.border }]}>
+                      <Text style={{ color: tb.color, fontSize: 10, fontWeight: '800' }}>
+                        {tb.label}
+                      </Text>
+                    </View>
+                  );
+                })()
               )}
               <View style={styles.meta}>
                 <Text numberOfLines={1} style={[styles.name, { color: c.foreground }]}>
@@ -795,51 +1240,23 @@ export default function FilesScreen() {
         }}
       />
 
-      {/* Device Media Preview Modal */}
-      <Modal
-        visible={Boolean(selectedPhoneAsset)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedPhoneAsset(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <LiquidGlassSurface theme={theme} borderRadius={26} contentStyle={styles.modalSheet}>
-            <Text style={[styles.modalTitle, { color: c.foreground }]} numberOfLines={1}>
-              {selectedPhoneAsset?.filename}
-            </Text>
-            {selectedPhoneAsset &&
-            (selectedPhoneAsset.mediaType === MediaLibrary.MediaType.photo ||
-              selectedPhoneAsset.mediaType === MediaLibrary.MediaType.video) ? (
-              <Image
-                source={{ uri: selectedPhoneAsset.uri }}
-                style={[styles.previewImage, { backgroundColor: c.muted }]}
-                contentFit="contain"
-              />
-            ) : null}
-            <Text style={[styles.sub, { color: c.mutedForeground }]}>
-              {selectedPhoneAsset
-                ? [
-                    selectedPhoneAsset.mediaType.toUpperCase(),
-                    selectedPhoneAsset.width > 0 && selectedPhoneAsset.height > 0
-                      ? `${selectedPhoneAsset.width}×${selectedPhoneAsset.height}`
-                      : '',
-                    formatDuration(selectedPhoneAsset.duration),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                : ''}
-            </Text>
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setSelectedPhoneAsset(null)}
-                style={[styles.modalBtn, { backgroundColor: c.primary, borderRadius: 12 }]}
-              >
-                <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>Close</Text>
-              </Pressable>
-            </View>
-          </LiquidGlassSurface>
-        </View>
-      </Modal>
+      {/* Universal Media Preview & Audio/Video/File Player Modal */}
+      <MediaPreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+        onStatus={(m) => flashToast(m)}
+        onDelete={
+          previewTarget?.canDelete
+            ? async () => {
+                const uri = previewTarget.uri;
+                await deleteCachedFile(uri);
+                setPreviewTarget(null);
+                await loadCachedEntries();
+                flashToast('Removed from device cache.');
+              }
+            : undefined
+        }
+      />
 
       {/* Personal Encrypted Vault Modal (Preview) */}
       <Modal
