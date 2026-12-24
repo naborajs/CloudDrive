@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <!-- Allow cleartext HTTP for local LAN PC companion endpoints (192.168.x.x, 10.x.x.x, Tailscale 100.x.x.x). -->
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+  <!-- Require HTTPS for all remote API, release asset, and cloud provider hosts. -->
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="true">github.com</domain>
+    <domain includeSubdomains="true">api.github.com</domain>
+    <domain includeSubdomains="true">githubusercontent.com</domain>
+    <domain includeSubdomains="true">objects.githubusercontent.com</domain>
+    <domain includeSubdomains="true">release-assets.githubusercontent.com</domain>
+    <domain includeSubdomains="true">api.naborajs.me</domain>
+    <domain includeSubdomains="true">googleapis.com</domain>
+    <domain includeSubdomains="true">google.com</domain>
+    <domain includeSubdomains="true">terabox.com</domain>
+  </domain-config>
+</network-security-config>

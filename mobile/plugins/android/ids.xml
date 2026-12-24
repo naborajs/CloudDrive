@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <item name="nscd_video_uri_tag" type="id"/>
+  <item name="nscd_video_headers_tag" type="id"/>
+  <item name="nscd_video_applied_tag" type="id"/>
+</resources>
