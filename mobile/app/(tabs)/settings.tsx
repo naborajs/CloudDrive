@@ -12,7 +12,7 @@ import { downloadAndInstallApkUpdate } from '../../src/lib/apkInstaller';
 import { requestNotificationPermission } from '../../src/lib/notifications';
 import { playSfx } from '../../src/lib/sfx';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.1';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.2';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
