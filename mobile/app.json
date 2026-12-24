@@ -2,7 +2,7 @@
   "expo": {
     "name": "NS Cloud Drive",
     "slug": "ns-cloud-drive",
-    "version": "2.2.4",
+    "version": "2.2.5-preview",
     "scheme": "nsclouddrive",
     "orientation": "portrait",
     "icon": "./assets/icon.png",

@@ -13039,7 +13039,7 @@ $timer.Add_Tick({
     }
 
     if ($window.IsVisible -and -not $script:ActiveModalOpen) {
-        $refreshInterval = if ($script:StartupAutoMountPending -or $script:StartupAutoMountWorker) { 1 } else { 8 }
+        $refreshInterval = if ($script:StartupAutoMountPending -or $script:StartupAutoMountWorker) { 1 } else { 4 }
         if (([DateTime]::UtcNow - $script:LastFullUpdate).TotalSeconds -ge $refreshInterval) {
             Update-AllUIState
             $script:LastFullUpdate = [DateTime]::UtcNow
