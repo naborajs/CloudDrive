@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -31,23 +32,33 @@ import { requestNotificationPermission } from '../src/lib/notifications';
 
 export default function OnboardingScreen() {
   const { theme } = useAppTheme();
-  const { userName, setUserName, setNotificationsEnabled, completeOnboarding } = useAppState();
+  const {
+    userName,
+    setUserName,
+    privacyAccepted,
+    setPrivacyAccepted,
+    setNotificationsEnabled,
+    completeOnboarding,
+  } = useAppState();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const c = theme.colors;
 
   const [nameInput, setNameInput] = useState(userName);
+  const [agreed, setAgreed] = useState(privacyAccepted);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [agreeError, setAgreeError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const logoScale = useSharedValue(0.76);
+  const logoScale = useSharedValue(0.8);
   const logoOpacity = useSharedValue(0);
   const haloScale = useSharedValue(0.96);
-  const textY = useSharedValue(18);
-  const textOpacity = useSharedValue(0);
+  const bodyY = useSharedValue(14);
+  const bodyOpacity = useSharedValue(0);
 
   useEffect(() => {
-    logoScale.set(withSpring(1, { duration: 640, dampingRatio: 0.78, reduceMotion: ReduceMotion.System }));
-    logoOpacity.set(withTiming(1, { duration: 420, easing: Easing.bezier(0.23, 1, 0.32, 1) }));
+    logoScale.set(withSpring(1, { duration: 600, dampingRatio: 0.8, reduceMotion: ReduceMotion.System }));
+    logoOpacity.set(withTiming(1, { duration: 380, easing: Easing.bezier(0.23, 1, 0.32, 1) }));
     haloScale.set(
       withRepeat(
         withTiming(1.12, { duration: 2400, easing: Easing.inOut(Easing.ease), reduceMotion: ReduceMotion.System }),
@@ -55,9 +66,9 @@ export default function OnboardingScreen() {
         true
       )
     );
-    textY.set(withDelay(140, withSpring(0, { duration: 500, dampingRatio: 1, reduceMotion: ReduceMotion.System })));
-    textOpacity.set(withDelay(140, withTiming(1, { duration: 420 })));
-  }, [haloScale, logoOpacity, logoScale, textOpacity, textY]);
+    bodyY.set(withDelay(100, withSpring(0, { duration: 460, dampingRatio: 1, reduceMotion: ReduceMotion.System })));
+    bodyOpacity.set(withDelay(100, withTiming(1, { duration: 380 })));
+  }, [bodyOpacity, bodyY, haloScale, logoOpacity, logoScale]);
 
   const logoAnim = useAnimatedStyle(() => ({
     opacity: logoOpacity.get(),
@@ -66,17 +77,32 @@ export default function OnboardingScreen() {
   const haloAnim = useAnimatedStyle(() => ({
     transform: [{ scale: haloScale.get() }],
   }));
-  const textAnim = useAnimatedStyle(() => ({
-    opacity: textOpacity.get(),
-    transform: [{ translateY: textY.get() }],
+  const bodyAnim = useAnimatedStyle(() => ({
+    opacity: bodyOpacity.get(),
+    transform: [{ translateY: bodyY.get() }],
   }));
+
+  const toggleAgree = () => {
+    const next = !agreed;
+    setAgreed(next);
+    if (next) setAgreeError('');
+    playSfx('tap');
+    Haptics.selectionAsync().catch(() => {});
+  };
 
   const finishSetup = async (openPair: boolean) => {
     if (busy) return;
+    if (!agreed) {
+      playSfx('error');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      setAgreeError('Please tick the box to agree to the Privacy Policy.');
+      return;
+    }
     setBusy(true);
     try {
       const cleanName = nameInput.trim();
       if (cleanName) setUserName(cleanName);
+      setPrivacyAccepted(true);
       const perm = await requestNotificationPermission();
       setNotificationsEnabled(perm === 'granted' || perm === 'unsupported');
       completeOnboarding();
@@ -98,30 +124,35 @@ export default function OnboardingScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.screen, { backgroundColor: c.canvas }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView
         contentContainerStyle={[
-          styles.center,
-          { paddingTop: Math.max(24, insets.top + 20), paddingBottom: Math.max(20, insets.bottom + 18) },
+          styles.content,
+          {
+            paddingTop: Math.max(18, insets.top + 14),
+            paddingBottom: Math.max(20, insets.bottom + 18),
+          },
         ]}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <View style={styles.logoStage}>
-          <Animated.View style={[styles.halo, { borderColor: c.border }, haloAnim]} />
-          <Animated.View style={[styles.circleLogoWrap, { borderColor: c.border }, logoAnim]}>
-            <Image source={require('../assets/icon.png')} style={styles.logoImg} resizeMode="contain" />
-          </Animated.View>
-        </View>
-
-        <Animated.View style={[styles.copyWrap, textAnim]}>
+        {/* Top Block: Compact Logo + Heading */}
+        <View style={styles.topBlock}>
+          <View style={styles.logoStage}>
+            <Animated.View style={[styles.halo, { borderColor: c.border }, haloAnim]} />
+            <Animated.View style={[styles.circleLogoWrap, { borderColor: c.border }, logoAnim]}>
+              <Image source={require('../assets/icon.png')} style={styles.logoImg} resizeMode="contain" />
+            </Animated.View>
+          </View>
           <Text style={[styles.headline, { color: c.foreground }]}>NS Cloud Drive</Text>
           <Text style={[styles.tagline, { color: c.mutedForeground }]}>
-            Solves storage across all your devices — PC, clouds, VPS, and phone in one fluid glass drive.
+            PC, clouds, VPS, and phone in one fluid glass drive.
           </Text>
-        </Animated.View>
+        </View>
 
-        <Animated.View style={[styles.ctaWrap, textAnim]}>
+        {/* Upper-Middle Block: Name Input (always above keyboard) + Centered Privacy Tick */}
+        <Animated.View style={[styles.formBlock, bodyAnim]}>
           <View style={[styles.nameCard, { backgroundColor: c.card, borderColor: c.border }]}>
             <Text style={[styles.nameLabel, { color: c.mutedForeground }]}>Your name</Text>
             <TextInput
@@ -141,17 +172,71 @@ export default function OnboardingScreen() {
                 },
               ]}
             />
-            <Text style={[styles.permHint, { color: c.subtleForeground }]}>
-              Next, we&apos;ll ask to allow update &amp; backup notifications.
-            </Text>
           </View>
 
+          {/* Centered Privacy Policy Tick Button */}
+          <View style={styles.privacyCenterWrap}>
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: agreed }}
+              onPress={toggleAgree}
+              style={({ pressed }) => [
+                styles.agreePill,
+                {
+                  backgroundColor: c.card,
+                  borderColor: agreeError ? c.destructive : agreed ? c.primary : c.border,
+                },
+                pressed && { transform: [{ scale: 0.97 }] },
+              ]}
+            >
+              <View
+                style={[
+                  styles.checkbox,
+                  {
+                    borderColor: agreed ? c.primary : c.mutedForeground,
+                    backgroundColor: agreed ? c.primary : 'transparent',
+                  },
+                ]}
+              >
+                {agreed ? (
+                  <Text style={[styles.checkMark, { color: c.primaryForeground }]}>✓</Text>
+                ) : null}
+              </View>
+              <Text style={[styles.agreeText, { color: c.foreground }]}>
+                I agree to the{' '}
+                <Text
+                  onPress={() => {
+                    playSfx('tap');
+                    setPrivacyOpen(true);
+                  }}
+                  style={[styles.privacyLink, { color: c.primary }]}
+                >
+                  Privacy Policy
+                </Text>
+              </Text>
+            </Pressable>
+            {agreeError ? (
+              <Text style={[styles.agreeErr, { color: c.destructive }]}>{agreeError}</Text>
+            ) : (
+              <Text style={[styles.permHint, { color: c.subtleForeground }]}>
+                Next, we&apos;ll ask permission for update &amp; backup notifications.
+              </Text>
+            )}
+          </View>
+        </Animated.View>
+
+        {/* Bottom Block: Primary Action Buttons */}
+        <Animated.View style={[styles.ctaWrap, bodyAnim]}>
           <Pressable
             disabled={busy}
             onPress={() => finishSetup(true)}
             style={({ pressed }) => [
               styles.primaryBtn,
-              { backgroundColor: c.primary, borderRadius: 18 },
+              {
+                backgroundColor: c.primary,
+                borderRadius: 18,
+                opacity: agreed ? 1 : 0.72,
+              },
               pressed && { transform: [{ scale: 0.96 }] },
             ]}
           >
@@ -164,7 +249,7 @@ export default function OnboardingScreen() {
           <Pressable
             disabled={busy}
             onPress={() => finishSetup(false)}
-            style={({ pressed }) => [pressed && { transform: [{ scale: 0.96 }] }]}
+            style={({ pressed }) => [{ opacity: agreed ? 1 : 0.72 }, pressed && { transform: [{ scale: 0.96 }] }]}
           >
             <LiquidGlassSurface theme={theme} borderRadius={18} isInteractive contentStyle={styles.secondaryBtn}>
               <Text style={[styles.secondaryText, { color: c.foreground }]}>Add Cloud Storage</Text>
@@ -175,37 +260,88 @@ export default function OnboardingScreen() {
           </Pressable>
         </Animated.View>
       </ScrollView>
+
+      {/* In-App Privacy Policy Modal */}
+      <Modal visible={privacyOpen} transparent animationType="fade" onRequestClose={() => setPrivacyOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <LiquidGlassSurface theme={theme} borderRadius={22} contentStyle={styles.modalSheet}>
+            <Text style={[styles.modalTitle, { color: c.foreground }]}>Privacy Policy</Text>
+            <Text style={[styles.modalBody, { color: c.mutedForeground }]}>
+              • Zero tracking of file names, paths, emails, tokens, or passwords.{'\n'}
+              • 8-letter pairing codes &amp; QR sessions expire in 2 minutes and require active Desktop approval.{'\n'}
+              • Personal Vault lock (preview) stores only a salted local password verifier and metadata index; full client-side AES-256-GCM file encryption &amp; cloud upload will arrive in a future update.{'\n'}
+              • Camera is used only for QR scanning; biometrics unlock only your local Vault.{'\n'}
+              • Notifications alert you only about app updates and backup status.{'\n'}
+              • Anonymous usage counts are aggregate-only and opt-out in Settings.
+            </Text>
+            <Pressable
+              onPress={() => {
+                setPrivacyOpen(false);
+                if (!agreed) toggleAgree();
+              }}
+              style={[styles.modalBtn, { backgroundColor: c.primary, borderRadius: 12 }]}
+            >
+              <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>Agree &amp; Close</Text>
+            </Pressable>
+          </LiquidGlassSurface>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  center: {
+  content: {
     flexGrow: 1,
-    paddingHorizontal: 24,
-    justifyContent: 'space-between',
+    paddingHorizontal: 22,
     alignItems: 'center',
+    gap: 18,
   },
-  logoStage: { minHeight: 220, flex: 1, alignItems: 'center', justifyContent: 'center' },
-  halo: { position: 'absolute', width: 196, height: 196, borderRadius: 98, borderWidth: 1, opacity: 0.55 },
+  topBlock: {
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  logoStage: {
+    width: 128,
+    height: 128,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  halo: {
+    position: 'absolute',
+    width: 126,
+    height: 126,
+    borderRadius: 63,
+    borderWidth: 1,
+    opacity: 0.55,
+  },
   circleLogoWrap: {
-    width: 148,
-    height: 148,
-    borderRadius: 74,
+    width: 98,
+    height: 98,
+    borderRadius: 49,
     borderWidth: 1.5,
     overflow: 'hidden',
     backgroundColor: '#101828',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 8,
+    padding: 6,
   },
   logoImg: { width: '100%', height: '100%' },
-  copyWrap: { alignItems: 'center', gap: 8, marginBottom: 22 },
-  headline: { fontSize: 28, fontWeight: '700', letterSpacing: -0.6 },
-  tagline: { fontSize: 14.5, lineHeight: 21, textAlign: 'center', maxWidth: 320 },
-  ctaWrap: { width: '100%', gap: 12 },
-  nameCard: { borderWidth: 1, borderRadius: 16, padding: 12, gap: 6 },
+  headline: { fontSize: 25, fontWeight: '700', letterSpacing: -0.5 },
+  tagline: { fontSize: 13.5, lineHeight: 19, textAlign: 'center', maxWidth: 300 },
+  formBlock: {
+    width: '100%',
+    gap: 14,
+  },
+  nameCard: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 12,
+    gap: 6,
+  },
   nameLabel: { fontSize: 12, fontWeight: '600', marginLeft: 2 },
   nameInput: {
     borderWidth: 1,
@@ -214,10 +350,48 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     fontSize: 16,
   },
-  permHint: { fontSize: 11.5, marginLeft: 2 },
-  primaryBtn: { paddingVertical: 15, paddingHorizontal: 20, alignItems: 'center', gap: 2 },
+  privacyCenterWrap: {
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4,
+  },
+  agreePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 1.8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkMark: { fontSize: 13, fontWeight: '800', lineHeight: 15 },
+  agreeText: { fontSize: 13.5, fontWeight: '500' },
+  privacyLink: { fontWeight: '700', textDecorationLine: 'underline' },
+  agreeErr: { fontSize: 12, fontWeight: '500', textAlign: 'center' },
+  permHint: { fontSize: 11.5, textAlign: 'center' },
+  ctaWrap: {
+    width: '100%',
+    gap: 10,
+    marginTop: 'auto',
+    paddingTop: 12,
+  },
+  primaryBtn: { paddingVertical: 14, paddingHorizontal: 20, alignItems: 'center', gap: 2 },
   primaryText: { fontSize: 15.5, fontWeight: '600' },
-  secondaryBtn: { paddingVertical: 15, paddingHorizontal: 20, alignItems: 'center', gap: 2 },
+  secondaryBtn: { paddingVertical: 14, paddingHorizontal: 20, alignItems: 'center', gap: 2 },
   secondaryText: { fontSize: 15.5, fontWeight: '600' },
   btnHint: { fontSize: 12 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.62)', justifyContent: 'center', padding: 20 },
+  modalSheet: { padding: 18, gap: 12 },
+  modalTitle: { fontSize: 17, fontWeight: '700' },
+  modalBody: { fontSize: 13, lineHeight: 20 },
+  modalBtn: { minHeight: 42, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
 });

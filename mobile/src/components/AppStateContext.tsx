@@ -56,6 +56,8 @@ interface AppStateContextValue {
   completeOnboarding: () => void;
   userName: string;
   setUserName: (name: string) => void;
+  privacyAccepted: boolean;
+  setPrivacyAccepted: (v: boolean) => void;
   notificationsEnabled: boolean;
   setNotificationsEnabled: (v: boolean) => void;
   availableUpdate: UpdateCheckResult | null;
@@ -102,6 +104,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [onboardingDone, setOnboardingDone] = useState(false);
   const [userName, setUserNameState] = useState('');
+  const [privacyAccepted, setPrivacyAcceptedState] = useState(false);
   const [notificationsEnabled, setNotificationsEnabledState] = useState(true);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
@@ -130,6 +133,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           const d = JSON.parse(raw);
           setOnboardingDone(Boolean(d.onboardingDone));
           if (typeof d.userName === 'string') setUserNameState(d.userName);
+          if (typeof d.privacyAccepted === 'boolean') setPrivacyAcceptedState(d.privacyAccepted);
           if (typeof d.notificationsEnabled === 'boolean') setNotificationsEnabledState(d.notificationsEnabled);
           if (typeof d.dismissedUpdateVersion === 'string') setDismissedUpdateVersion(d.dismissedUpdateVersion);
           const sfx = d.soundEnabled !== false;
@@ -159,6 +163,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       JSON.stringify({
         onboardingDone,
         userName,
+        privacyAccepted,
         notificationsEnabled,
         dismissedUpdateVersion,
         soundEnabled,
@@ -186,6 +191,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     notificationsEnabled,
     onboardingDone,
     pairedDevices,
+    privacyAccepted,
     shares,
     soundEnabled,
     telemetryEnabled,
@@ -226,13 +232,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.1';
+    const appVer = Constants.expoConfig?.version ?? '2.2.2';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.1';
+    const appVer = Constants.expoConfig?.version ?? '2.2.2';
     let cancelled = false;
     checkForAppUpdate(appVer)
       .then((res) => {
@@ -253,6 +259,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       completeOnboarding: () => setOnboardingDone(true),
       userName,
       setUserName: (name: string) => setUserNameState(name.trim().slice(0, 40)),
+      privacyAccepted,
+      setPrivacyAccepted: setPrivacyAcceptedState,
       notificationsEnabled,
       setNotificationsEnabled: setNotificationsEnabledState,
       availableUpdate,
@@ -338,6 +346,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       notificationsEnabled,
       onboardingDone,
       pairedDevices,
+      privacyAccepted,
       publicStats,
       refreshPublicStats,
       shares,
