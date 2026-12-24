@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,8 +13,10 @@ import { useRouter } from 'expo-router';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
+import { StandaloneCloudModal } from '../../src/components/StandaloneCloudModal';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { useAppState } from '../../src/components/AppStateContext';
+import { getProviderBadge } from '../../src/lib/sourceBadges';
 import { CompanionApiClient } from '../../src/lib/companionClient';
 import { getDeviceToken } from '../../src/lib/secureTokens';
 import { downloadAndInstallApkUpdate } from '../../src/lib/apkInstaller';
@@ -46,6 +47,9 @@ export default function DrivesScreen() {
     drivesError,
     refreshRemoteDrives,
     syncedAccounts,
+    standaloneAccounts,
+    addStandaloneAccount,
+    removeStandaloneAccount,
     bandwidthSentBytes,
     bandwidthReceivedBytes,
     clearMobileCache,
@@ -159,10 +163,12 @@ export default function DrivesScreen() {
     }
   };
 
-  const hasNothing = pairedDevices.length === 0 && syncedAccounts.length === 0;
+  const hasNothing = pairedDevices.length === 0 && syncedAccounts.length === 0 && standaloneAccounts.length === 0;
   const driveSummary =
     `${pairedDevices.length} PC · ${remoteDrives.length} drive${remoteDrives.length === 1 ? '' : 's'}` +
+    (standaloneAccounts.length > 0 ? ` · ${standaloneAccounts.length} direct` : '') +
     (syncedAccounts.length > 0 ? ` · ${syncedAccounts.length} synced` : '');
+  const isDark = theme.polarity === 'dark';
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
@@ -277,22 +283,9 @@ export default function DrivesScreen() {
           <View style={[styles.emptyCard, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
             <Text style={[styles.emptyTitle, { color: c.foreground }]}>No PCs or clouds connected</Text>
             <Text style={[styles.emptySub, { color: c.mutedForeground }]}>
-              Pair your Windows PC with a QR scan or 8-letter code to browse real drives, or view how direct cloud login works.
+              Connect Google Drive or TeraBox directly with no PC needed, or pair your Windows PC with a quick QR scan.
             </Text>
             <View style={styles.emptyActions}>
-              <Pressable
-                onPress={() => {
-                  playSfx('tap');
-                  router.push('/pair');
-                }}
-                style={({ pressed }) => [
-                  styles.ctaBtn,
-                  { backgroundColor: c.primary, borderRadius: 14 },
-                  pressed && { transform: [{ scale: 0.96 }] },
-                ]}
-              >
-                <Text style={[styles.ctaText, { color: c.primaryForeground }]}>Pair with PC</Text>
-              </Pressable>
               <Pressable
                 onPress={() => {
                   playSfx('tap');
@@ -300,14 +293,99 @@ export default function DrivesScreen() {
                 }}
                 style={({ pressed }) => [
                   styles.ctaBtn,
+                  { backgroundColor: c.primary, borderRadius: 14 },
+                  pressed && { transform: [{ scale: 0.96 }] },
+                ]}
+              >
+                <Text style={[styles.ctaText, { color: c.primaryForeground }]}>+ Add Cloud</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  playSfx('tap');
+                  router.push('/pair');
+                }}
+                style={({ pressed }) => [
+                  styles.ctaBtn,
                   { backgroundColor: c.secondary, borderColor: c.border, borderWidth: 1, borderRadius: 14 },
                   pressed && { transform: [{ scale: 0.96 }] },
                 ]}
               >
-                <Text style={[styles.ctaText, { color: c.foreground }]}>Direct Cloud Info</Text>
+                <Text style={[styles.ctaText, { color: c.foreground }]}>Pair with PC</Text>
               </Pressable>
             </View>
           </View>
+        ) : null}
+
+        {/* Standalone Direct Cloud Accounts (No PC Needed) */}
+        {standaloneAccounts.length > 0 || !hasNothing ? (
+          <>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionLabel, { color: c.mutedForeground, marginTop: 0 }]}>
+                Direct Cloud Accounts
+              </Text>
+              <Pressable
+                onPress={() => {
+                  playSfx('tap');
+                  setCloudInfoOpen(true);
+                }}
+                style={[styles.addCloudChip, { backgroundColor: c.secondary, borderColor: c.border }]}
+              >
+                <Text style={{ color: c.foreground, fontSize: 11.5, fontWeight: '600' }}>+ Add Cloud</Text>
+              </Pressable>
+            </View>
+            {standaloneAccounts.map((acc) => {
+              const badge = getProviderBadge(acc.providerId, isDark);
+              const hasCapacity = Number.isFinite(acc.totalBytes) && acc.totalBytes > 0;
+              const pct = hasCapacity ? Math.max(0, Math.min(1, acc.usedBytes / acc.totalBytes)) : 0;
+              return (
+                <Pressable
+                  key={acc.id}
+                  onPress={() => {
+                    playSfx('tap');
+                    router.push({ pathname: '/(tabs)/files', params: { standaloneId: acc.id } });
+                  }}
+                  style={({ pressed }) => [
+                    styles.card,
+                    { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card },
+                    pressed && { transform: [{ scale: 0.985 }] },
+                  ]}
+                >
+                  <View style={styles.row}>
+                    <View style={styles.info}>
+                      <View style={styles.titleWithBadge}>
+                        <Text numberOfLines={1} style={[styles.cardTitle, { color: c.foreground, flexShrink: 1 }]}>
+                          {acc.displayName}
+                        </Text>
+                        <View style={[styles.providerBadge, { backgroundColor: badge.bg, borderColor: badge.border }]}>
+                          <Text style={[styles.providerBadgeText, { color: badge.color }]}>{badge.label}</Text>
+                        </View>
+                      </View>
+                      <Text numberOfLines={1} style={[styles.cardSub, { color: c.mutedForeground }]}>
+                        {hasCapacity
+                          ? `${formatBytes(acc.usedBytes)} / ${formatBytes(acc.totalBytes)} · Direct`
+                          : 'Connected directly · Keystore'}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={async () => {
+                        playSfx('lock');
+                        await removeStandaloneAccount(acc.id);
+                        showNotice(`Disconnected ${acc.displayName}.`);
+                      }}
+                      style={[styles.revokeBtn, { borderColor: c.destructive, borderRadius: 10 }]}
+                    >
+                      <Text style={{ color: c.destructive, fontSize: 11.5, fontWeight: '600' }}>Remove</Text>
+                    </Pressable>
+                  </View>
+                  {hasCapacity ? (
+                    <View style={[styles.barTrack, { backgroundColor: c.muted }]}>
+                      <View style={[styles.barFill, { width: `${Math.round(pct * 100)}%`, backgroundColor: badge.color }]} />
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </>
         ) : null}
 
         {/* Connected PCs */}
@@ -393,9 +471,9 @@ export default function DrivesScreen() {
                         <Text numberOfLines={1} style={[styles.cardTitle, { color: c.foreground, flexShrink: 1 }]}>
                           {d.name}
                         </Text>
-                        <View style={[styles.providerBadge, { backgroundColor: c.secondary, borderColor: c.border }]}>
-                          <Text style={[styles.providerBadgeText, { color: c.foreground }]}>
-                            {d.provider.toUpperCase()}
+                        <View style={[styles.providerBadge, { backgroundColor: getProviderBadge(d.provider, isDark).bg, borderColor: getProviderBadge(d.provider, isDark).border }]}>
+                          <Text style={[styles.providerBadgeText, { color: getProviderBadge(d.provider, isDark).color }]}>
+                            {getProviderBadge(d.provider, isDark).label}
                           </Text>
                         </View>
                       </View>
@@ -508,47 +586,15 @@ export default function DrivesScreen() {
         </View>
       </ScrollView>
 
-      {/* Honest Direct Cloud Info Modal (no fake logins) */}
-      <Modal visible={cloudInfoOpen} transparent animationType="fade" onRequestClose={() => setCloudInfoOpen(false)}>
-        <View style={styles.modalBackdrop}>
-          <LiquidGlassSurface theme={theme} borderRadius={26} contentStyle={styles.modalSheet}>
-            <Text style={[styles.modalTitle, { color: c.foreground }]}>Connecting Cloud Accounts</Text>
-            <Text style={[styles.modalBody, { color: c.mutedForeground }]}>
-              NS Cloud Drive never adds placeholder or fake cloud logins. To use Google Drive, TeraBox, VPS, or S3 right now:
-            </Text>
-            <View style={[styles.infoStep, { backgroundColor: c.secondary, borderColor: c.border }]}>
-              <Text style={[styles.infoStepTitle, { color: c.foreground }]}>1. Pair PC with "PC + Sync Keys"</Text>
-              <Text style={[styles.cardSub, { color: c.mutedForeground }]}>
-                Scan the QR code or enter your 8-letter code on Windows with Sync Keys enabled to securely transfer your existing PC cloud accounts into your phone's Keystore (end-to-end encrypted).
-              </Text>
-            </View>
-            <View style={[styles.infoStep, { backgroundColor: c.secondary, borderColor: c.border }]}>
-              <Text style={[styles.infoStepTitle, { color: c.foreground }]}>2. Direct Mobile OAuth (Coming Soon)</Text>
-              <Text style={[styles.cardSub, { color: c.mutedForeground }]}>
-                Standalone sign-in flows for Google Drive, TeraBox, SFTP, and S3 directly on Android without a PC are not enabled yet.
-              </Text>
-            </View>
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setCloudInfoOpen(false)}
-                style={[styles.modalBtn, { backgroundColor: c.secondary, borderRadius: 12 }]}
-              >
-                <Text style={{ color: c.foreground, fontWeight: '600' }}>Close</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setCloudInfoOpen(false);
-                  playSfx('tap');
-                  router.push('/pair');
-                }}
-                style={[styles.modalBtn, { backgroundColor: c.primary, borderRadius: 12 }]}
-              >
-                <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>Pair with PC</Text>
-              </Pressable>
-            </View>
-          </LiquidGlassSurface>
-        </View>
-      </Modal>
+      {/* Real Standalone Cloud Connection Modal (Google Drive + TeraBox, NO PC needed!) */}
+      <StandaloneCloudModal
+        visible={cloudInfoOpen}
+        onClose={() => setCloudInfoOpen(false)}
+        onConnected={(acc) => {
+          addStandaloneAccount(acc);
+          showNotice(`Connected ${acc.displayName} directly!`);
+        }}
+      />
     </View>
   );
 }
@@ -585,6 +631,18 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     marginTop: 8,
     marginLeft: 4,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+  },
+  addCloudChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
   card: { borderWidth: 1, padding: 14, gap: 10 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },

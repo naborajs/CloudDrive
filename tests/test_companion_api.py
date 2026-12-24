@@ -412,6 +412,78 @@ class CompanionApiTests(unittest.TestCase):
         finally:
             shutil.rmtree(fake_root, ignore_errors=True)
 
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_qr_challenge_direct_handshake_without_pin(self):
+        code, _, raw = self.req("POST", "/api/v1/pair/start", b"{}", self.admin_headers())
+        self.assertEqual(code, 200)
+        start = json.loads(raw)
+        qr = start["qrPayload"]
+        self.assertIn("qrChallenge", qr)
+        self.assertNotIn("pin", qr)
+        self.assertNotIn("pairingCode", qr)
+        self.assertNotIn("token", qr)
+
+        cpriv = X25519PrivateKey.generate()
+        cpub = cs._b64u_encode(cpriv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+
+        # Wrong qrChallenge must be rejected with 403
+        code_bad, _, _ = self.req(
+            "POST",
+            "/api/v1/pair/handshake",
+            json.dumps({
+                "pairingId": start["pairingId"],
+                "clientPubKey": cpub,
+                "qrChallenge": "INVALID_CHALLENGE_1234",
+                "deviceName": "Spy",
+                "mode": "pc-bridge",
+            }).encode("utf-8"),
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(code_bad, 403)
+
+        # Valid qrChallenge pairs directly WITHOUT pin, still awaiting Desktop Allow!
+        code_ok, _, hs_raw = self.req(
+            "POST",
+            "/api/v1/pair/handshake",
+            json.dumps({
+                "pairingId": start["pairingId"],
+                "clientPubKey": cpub,
+                "qrChallenge": qr["qrChallenge"],
+                "deviceName": "My Phone",
+                "mode": "pc-bridge",
+            }).encode("utf-8"),
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(code_ok, 200)
+        self.assertEqual(json.loads(hs_raw)["status"], "pending_approval")
+
+        # Must appear in /api/v1/pair/pending
+        code_p, _, p_raw = self.req("GET", "/api/v1/pair/pending", headers=self.admin_headers())
+        self.assertEqual(code_p, 200)
+        pend_list = json.loads(p_raw)["pending"]
+        self.assertEqual(len(pend_list), 1)
+        self.assertEqual(pend_list[0]["pairingId"], start["pairingId"])
+
+        # Token must NOT be issued before Desktop Approve
+        code_s, _, s_raw = self.req("GET", f"/api/v1/pair/status/{start['pairingId']}")
+        self.assertEqual(code_s, 200)
+        self.assertEqual(json.loads(s_raw)["status"], "pending_approval")
+        self.assertNotIn("envelope", json.loads(s_raw))
+
+        # Approve and decrypt grant
+        code_a, _, _ = self.req(
+            "POST",
+            "/api/v1/pair/approve",
+            json.dumps({"pairingId": start["pairingId"]}).encode("utf-8"),
+            self.admin_headers(),
+        )
+        self.assertEqual(code_a, 200)
+        code_s2, _, s2_raw = self.req("GET", f"/api/v1/pair/status/{start['pairingId']}")
+        self.assertEqual(code_s2, 200)
+        shared_key = cs.derive_session_key(cpriv, qr["serverPubKey"], start["pairingId"])
+        grant = cs.decrypt_envelope(shared_key, json.loads(s2_raw)["envelope"], expected_purpose="grant")
+        self.assertTrue(grant["token"].startswith("nscd_dev_"))
+
 
 if __name__ == "__main__":
     unittest.main()

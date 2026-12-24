@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { EncryptedVaultItem, VaultVerifier } from '../lib/vault';
@@ -7,7 +8,20 @@ import { sendAnonymousUsagePing } from '../lib/telemetry';
 import { checkForAppUpdate, UpdateCheckResult } from '../lib/updateChecker';
 import { CompanionApiClient, CompanionDrive } from '../lib/companionClient';
 import {
+  clearAllCachedFiles,
+  DEFAULT_MAX_CACHE_BYTES,
+  enforceCacheBudget,
+  listCachedFiles,
+} from '../lib/cacheManager';
+import {
+  BackupConstraints,
+  BackupFolderRule,
+  DEFAULT_BACKUP_CONSTRAINTS,
+  DEFAULT_BACKUP_RULES,
+} from '../lib/backupEngine';
+import {
   deleteDeviceToken,
+  deleteStandaloneCredential,
   deleteSyncedAccounts,
   getDeviceToken,
   getSyncedAccounts,
@@ -28,6 +42,7 @@ export interface ConnectedCloudAccount {
   providerId: string;
   displayName: string;
   sourceDeviceId?: string;
+  isStandalone?: boolean;
   totalBytes: number;
   usedBytes: number;
   addedAtUtc: string;
@@ -87,6 +102,11 @@ interface AppStateContextValue {
   drivesError: string | null;
   refreshRemoteDrives: () => Promise<void>;
   syncedAccounts: ConnectedCloudAccount[];
+  standaloneAccounts: ConnectedCloudAccount[];
+  addStandaloneAccount: (account: ConnectedCloudAccount) => void;
+  removeStandaloneAccount: (id: string) => Promise<void>;
+  starPromptDismissed: boolean;
+  dismissStarPrompt: () => void;
   vaultVerifier: VaultVerifier | null;
   setVaultVerifier: (v: VaultVerifier | null) => void;
   vaultItems: EncryptedVaultItem[];
@@ -96,7 +116,14 @@ interface AppStateContextValue {
   cacheFolderLabel: string;
   setCacheFolderLabel: (label: string) => void;
   tempCacheBytes: number;
+  maxCacheBytes: number;
+  setMaxCacheBytes: (bytes: number) => void;
+  refreshCacheStats: () => Promise<void>;
   clearMobileCache: () => void;
+  backupRules: BackupFolderRule[];
+  setBackupRules: React.Dispatch<React.SetStateAction<BackupFolderRule[]>>;
+  backupConstraints: BackupConstraints;
+  setBackupConstraints: React.Dispatch<React.SetStateAction<BackupConstraints>>;
   bandwidthSentBytes: number;
   bandwidthReceivedBytes: number;
   recordBandwidth: (sent: number, received: number) => void;
@@ -105,6 +132,7 @@ interface AppStateContextValue {
 }
 
 const STORAGE_KEY = 'nscd_mobile_state_v3';
+const LEGACY_STORAGE_KEYS = ['nscd_mobile_state_v2', 'nscd_mobile_state_v1'];
 const STATS_URL = 'https://api.naborajs.me/functions/v1/clouddrive-stats';
 const GH_RELEASES_URL = 'https://api.github.com/repos/naborajs/CloudDrive/releases';
 
@@ -126,11 +154,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [drivesRefreshing, setDrivesRefreshing] = useState(false);
   const [drivesError, setDrivesError] = useState<string | null>(null);
   const [syncedAccounts, setSyncedAccounts] = useState<ConnectedCloudAccount[]>([]);
+  const [standaloneAccounts, setStandaloneAccounts] = useState<ConnectedCloudAccount[]>([]);
+  const [starPromptDismissed, setStarPromptDismissed] = useState(false);
   const [vaultVerifier, setVaultVerifierState] = useState<VaultVerifier | null>(null);
   const [vaultItems, setVaultItems] = useState<EncryptedVaultItem[]>([]);
   const [shares, setShares] = useState<MonitoredShareLink[]>([]);
   const [cacheFolderLabel, setCacheFolderLabelState] = useState('Internal App Cache');
   const [tempCacheBytes, setTempCacheBytes] = useState(0);
+  const [maxCacheBytes, setMaxCacheBytesState] = useState(DEFAULT_MAX_CACHE_BYTES);
+  const [backupRules, setBackupRules] = useState<BackupFolderRule[]>(DEFAULT_BACKUP_RULES);
+  const [backupConstraints, setBackupConstraints] = useState<BackupConstraints>(DEFAULT_BACKUP_CONSTRAINTS);
   const [bandwidthSentBytes, setBandwidthSentBytes] = useState(0);
   const [bandwidthReceivedBytes, setBandwidthReceivedBytes] = useState(0);
   const [publicStats, setPublicStats] = useState<PublicAppStats>({
@@ -140,7 +173,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   });
 
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
+    const loadWithMigration = async (): Promise<string | null> => {
+      const current = await AsyncStorage.getItem(STORAGE_KEY);
+      if (current) return current;
+      // Seamless upgrade migration: NEVER wipe user data when bumping storage schema!
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        const legacyRaw = await AsyncStorage.getItem(legacyKey);
+        if (legacyRaw) {
+          await AsyncStorage.setItem(STORAGE_KEY, legacyRaw).catch(() => {});
+          return legacyRaw;
+        }
+      }
+      return null;
+    };
+
+    loadWithMigration()
       .then(async (raw) => {
         if (raw) {
           const d = JSON.parse(raw);
@@ -149,6 +196,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           if (typeof d.privacyAccepted === 'boolean') setPrivacyAcceptedState(d.privacyAccepted);
           if (typeof d.notificationsEnabled === 'boolean') setNotificationsEnabledState(d.notificationsEnabled);
           if (typeof d.dismissedUpdateVersion === 'string') setDismissedUpdateVersion(d.dismissedUpdateVersion);
+          if (typeof d.starPromptDismissed === 'boolean') setStarPromptDismissed(d.starPromptDismissed);
+          if (Array.isArray(d.standaloneAccounts)) {
+            setStandaloneAccounts(
+              d.standaloneAccounts
+                .filter((a: unknown): a is ConnectedCloudAccount => Boolean(a && typeof (a as ConnectedCloudAccount).id === 'string'))
+                .map((a: ConnectedCloudAccount) => ({ ...a, isStandalone: true }))
+            );
+          }
           const sfx = d.soundEnabled !== false;
           setSoundEnabledState(sfx);
           setSoundEffectsEnabled(sfx);
@@ -187,6 +242,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           if (d.vaultVerifier && typeof d.vaultVerifier.saltHex === 'string') setVaultVerifierState(d.vaultVerifier);
           if (Array.isArray(d.vaultItems)) setVaultItems(d.vaultItems);
           if (Array.isArray(d.shares)) setShares(d.shares);
+          if (Array.isArray(d.remoteDrives)) {
+            setRemoteDrives(d.remoteDrives);
+          }
+          if (Array.isArray(d.backupRules) && d.backupRules.length > 0) {
+            setBackupRules(d.backupRules);
+          }
+          if (d.backupConstraints && typeof d.backupConstraints === 'object') {
+            setBackupConstraints({ ...DEFAULT_BACKUP_CONSTRAINTS, ...d.backupConstraints });
+          }
+          if (typeof d.maxCacheBytes === 'number' && d.maxCacheBytes >= 50 * 1024 * 1024) {
+            setMaxCacheBytesState(d.maxCacheBytes);
+          }
           if (typeof d.cacheFolderLabel === 'string') setCacheFolderLabelState(d.cacheFolderLabel);
           if (typeof d.tempCacheBytes === 'number') setTempCacheBytes(d.tempCacheBytes);
           if (typeof d.bandwidthSentBytes === 'number') setBandwidthSentBytes(d.bandwidthSentBytes);
@@ -210,27 +277,39 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         soundEnabled,
         telemetryEnabled,
         pairedDevices,
+        remoteDrives,
+        standaloneAccounts,
+        starPromptDismissed,
         vaultVerifier,
         vaultItems,
         shares,
         cacheFolderLabel,
         tempCacheBytes,
+        maxCacheBytes,
+        backupRules,
+        backupConstraints,
         bandwidthSentBytes,
         bandwidthReceivedBytes,
       })
     ).catch(() => {});
   }, [
+    backupConstraints,
+    backupRules,
     bandwidthReceivedBytes,
     bandwidthSentBytes,
     cacheFolderLabel,
     dismissedUpdateVersion,
     hydrated,
+    maxCacheBytes,
     notificationsEnabled,
     onboardingDone,
     pairedDevices,
     privacyAccepted,
+    remoteDrives,
     shares,
     soundEnabled,
+    standaloneAccounts,
+    starPromptDismissed,
     telemetryEnabled,
     tempCacheBytes,
     userName,
@@ -275,10 +354,45 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
     }
     setDeviceOnlineMap(nextOnline);
-    setRemoteDrives(nextDrives);
+    // Keep last-known drives visible offline so one-time paired drives never disappear when PC sleeps!
+    setRemoteDrives((prev) => {
+      const onlineIds = new Set(Object.keys(nextOnline).filter((k) => nextOnline[k]));
+      const staleKept = prev
+        .filter((d) => !onlineIds.has(d.deviceId) && pairedDevices.some((p) => p.id === d.deviceId))
+        .map((d) => ({ ...d, online: false }));
+      return [...nextDrives, ...staleKept];
+    });
     setDrivesError(nextDrives.length === 0 ? lastErr : null);
     setDrivesRefreshing(false);
   }, [pairedDevices]);
+
+  const refreshCacheStats = useCallback(async () => {
+    const entries = await listCachedFiles();
+    const total = entries.reduce((sum, e) => sum + e.sizeBytes, 0);
+    setTempCacheBytes(total);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    enforceCacheBudget(maxCacheBytes)
+      .then((res) => setTempCacheBytes(res.remainingBytes))
+      .catch(() => {});
+  }, [hydrated, maxCacheBytes]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        if (pairedDevices.length > 0) {
+          refreshRemoteDrives().catch(() => {});
+        }
+        enforceCacheBudget(maxCacheBytes)
+          .then((res) => setTempCacheBytes(res.remainingBytes))
+          .catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, [hydrated, maxCacheBytes, pairedDevices.length, refreshRemoteDrives]);
 
   useEffect(() => {
     if (hydrated && pairedDevices.length > 0) {
@@ -417,6 +531,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [pairedDevices]
   );
 
+  const addStandaloneAccount = useCallback((account: ConnectedCloudAccount) => {
+    setStandaloneAccounts((prev) => [
+      { ...account, isStandalone: true },
+      ...prev.filter((a) => a.id !== account.id),
+    ]);
+  }, []);
+
+  const removeStandaloneAccount = useCallback(async (id: string) => {
+    await deleteStandaloneCredential(id).catch(() => {});
+    setStandaloneAccounts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
   const value = useMemo<AppStateContextValue>(
     () => ({
       hydrated,
@@ -447,6 +573,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       drivesError,
       refreshRemoteDrives,
       syncedAccounts,
+      standaloneAccounts,
+      addStandaloneAccount,
+      removeStandaloneAccount,
+      starPromptDismissed,
+      dismissStarPrompt: () => setStarPromptDismissed(true),
       vaultVerifier,
       setVaultVerifier: setVaultVerifierState,
       vaultItems,
@@ -457,7 +588,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       cacheFolderLabel,
       setCacheFolderLabel: setCacheFolderLabelState,
       tempCacheBytes,
-      clearMobileCache: () => setTempCacheBytes(0),
+      maxCacheBytes,
+      setMaxCacheBytes: (bytes: number) => setMaxCacheBytesState(bytes),
+      refreshCacheStats,
+      clearMobileCache: () => {
+        clearAllCachedFiles()
+          .then(() => setTempCacheBytes(0))
+          .catch(() => setTempCacheBytes(0));
+      },
+      backupRules,
+      setBackupRules,
+      backupConstraints,
+      setBackupConstraints,
       bandwidthSentBytes,
       bandwidthReceivedBytes,
       recordBandwidth: (sent, received) => {
@@ -469,6 +611,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       availableUpdate,
+      backupConstraints,
+      backupRules,
       bandwidthReceivedBytes,
       bandwidthSentBytes,
       cacheFolderLabel,
@@ -478,17 +622,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       drivesError,
       drivesRefreshing,
       hydrated,
+      maxCacheBytes,
       notificationsEnabled,
       onboardingDone,
       pairedDevices,
       privacyAccepted,
       publicStats,
+      refreshCacheStats,
       refreshPublicStats,
       refreshRemoteDrives,
       remoteDrives,
       revokePairedDevice,
       shares,
       soundEnabled,
+      standaloneAccounts,
+      addStandaloneAccount,
+      removeStandaloneAccount,
+      starPromptDismissed,
       syncedAccounts,
       telemetryEnabled,
       tempCacheBytes,

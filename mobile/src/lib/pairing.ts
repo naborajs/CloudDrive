@@ -8,6 +8,7 @@ export interface QrPairingPayload {
   expiresAt?: string;
   mode?: PairingMode;
   pcName?: string;
+  qrChallenge?: string;
 }
 
 export interface PairedDesktop {
@@ -19,7 +20,7 @@ export interface PairedDesktop {
 }
 
 const FORBIDDEN_QR_KEY_RE = /(token|cookie|pin|password|ndus|secret)/i;
-const ALLOWED_QR_KEYS = new Set(['v', 'pairingId', 'serverPubKey', 'endpoints', 'expiresAt', 'mode', 'pcName']);
+const ALLOWED_QR_KEYS = new Set(['v', 'pairingId', 'serverPubKey', 'endpoints', 'expiresAt', 'mode', 'pcName', 'qrChallenge']);
 
 function assertNoForbiddenKeys(val: unknown): void {
   if (!val || typeof val !== 'object') return;
@@ -113,6 +114,13 @@ export function validateQrPairingPayload(rawJson: string, nowMs: number = Date.n
       pcName = sanitized;
     }
   }
+  let qrChallenge: string | undefined;
+  if (obj.qrChallenge !== undefined) {
+    if (typeof obj.qrChallenge !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(obj.qrChallenge.trim())) {
+      throw new Error('Invalid qrChallenge format.');
+    }
+    qrChallenge = obj.qrChallenge.trim();
+  }
   return {
     v: 1,
     pairingId: obj.pairingId.trim(),
@@ -121,6 +129,7 @@ export function validateQrPairingPayload(rawJson: string, nowMs: number = Date.n
     ...(typeof obj.expiresAt === 'string' ? { expiresAt: obj.expiresAt } : {}),
     ...(obj.mode ? { mode: obj.mode } : {}),
     ...(pcName ? { pcName } : {}),
+    ...(qrChallenge ? { qrChallenge } : {}),
   };
 }
 

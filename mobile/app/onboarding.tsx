@@ -8,7 +8,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,9 +23,12 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
+import * as MediaLibrary from 'expo-media-library/legacy';
+import { useCameraPermissions } from 'expo-camera';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { useAppState } from '../src/components/AppStateContext';
 import { LiquidGlassSurface } from '../src/components/LiquidGlassSurface';
+import { GlidingCaretInput } from '../src/components/GlidingCaretInput';
 import { playSfx } from '../src/lib/sfx';
 import { requestNotificationPermission } from '../src/lib/notifications';
 
@@ -49,6 +51,9 @@ export default function OnboardingScreen() {
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [agreeError, setAgreeError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [camPerm, requestCamPerm] = useCameraPermissions();
+  const [mediaGranted, setMediaGranted] = useState(false);
+  const [notifGranted, setNotifGranted] = useState(false);
 
   const logoScale = useSharedValue(0.8);
   const logoOpacity = useSharedValue(0);
@@ -155,23 +160,82 @@ export default function OnboardingScreen() {
         <Animated.View style={[styles.formBlock, bodyAnim]}>
           <View style={[styles.nameCard, { backgroundColor: c.card, borderColor: c.border }]}>
             <Text style={[styles.nameLabel, { color: c.mutedForeground }]}>Your name</Text>
-            <TextInput
+            <GlidingCaretInput
+              theme={theme}
               value={nameInput}
               onChangeText={setNameInput}
               placeholder="What should we call you?"
-              placeholderTextColor={c.subtleForeground}
               autoCapitalize="words"
               returnKeyType="done"
               maxLength={40}
-              style={[
-                styles.nameInput,
-                {
-                  color: c.foreground,
-                  backgroundColor: c.input,
-                  borderColor: c.border,
-                },
-              ]}
+              mono={false}
             />
+          </View>
+
+          {/* Flowing Permissions Setup (clear reasons before prompting) */}
+          <View style={[styles.nameCard, { backgroundColor: c.card, borderColor: c.border, gap: 10 }]}>
+            <Text style={[styles.nameLabel, { color: c.mutedForeground }]}>Quick Permissions (Tap to Allow)</Text>
+            <View style={styles.permRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.permTitle, { color: c.foreground }]}>Notifications</Text>
+                <Text style={[styles.permDesc, { color: c.mutedForeground }]}>
+                  Update alerts, pairing approvals &amp; finished backups.
+                </Text>
+              </View>
+              <Pressable
+                onPress={async () => {
+                  playSfx('tap');
+                  const r = await requestNotificationPermission();
+                  const ok = r === 'granted' || r === 'unsupported';
+                  setNotifGranted(ok);
+                  setNotificationsEnabled(ok);
+                }}
+                style={[styles.permPill, { backgroundColor: notifGranted ? '#10B981' : c.secondary, borderColor: c.border }]}
+              >
+                <Text style={{ color: notifGranted ? '#FFFFFF' : c.foreground, fontSize: 11.5, fontWeight: '700' }}>
+                  {notifGranted ? 'Allowed' : 'Allow'}
+                </Text>
+              </Pressable>
+            </View>
+            <View style={[styles.permRow, { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 8 }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.permTitle, { color: c.foreground }]}>Photos, Videos &amp; Audio</Text>
+                <Text style={[styles.permDesc, { color: c.mutedForeground }]}>
+                  Browse, play, preview &amp; back up your phone media.
+                </Text>
+              </View>
+              <Pressable
+                onPress={async () => {
+                  playSfx('tap');
+                  const r = await MediaLibrary.requestPermissionsAsync();
+                  setMediaGranted(Boolean(r.granted));
+                }}
+                style={[styles.permPill, { backgroundColor: mediaGranted ? '#10B981' : c.secondary, borderColor: c.border }]}
+              >
+                <Text style={{ color: mediaGranted ? '#FFFFFF' : c.foreground, fontSize: 11.5, fontWeight: '700' }}>
+                  {mediaGranted ? 'Allowed' : 'Allow'}
+                </Text>
+              </Pressable>
+            </View>
+            <View style={[styles.permRow, { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 8 }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.permTitle, { color: c.foreground }]}>Camera (QR Pairing)</Text>
+                <Text style={[styles.permDesc, { color: c.mutedForeground }]}>
+                  Scan your PC QR code for instant PIN-free pairing.
+                </Text>
+              </View>
+              <Pressable
+                onPress={async () => {
+                  playSfx('tap');
+                  await requestCamPerm();
+                }}
+                style={[styles.permPill, { backgroundColor: camPerm?.granted ? '#10B981' : c.secondary, borderColor: c.border }]}
+              >
+                <Text style={{ color: camPerm?.granted ? '#FFFFFF' : c.foreground, fontSize: 11.5, fontWeight: '700' }}>
+                  {camPerm?.granted ? 'Allowed' : 'Allow'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
           {/* Centered Privacy Policy Tick Button */}
@@ -378,6 +442,10 @@ const styles = StyleSheet.create({
   privacyLink: { fontWeight: '700', textDecorationLine: 'underline' },
   agreeErr: { fontSize: 12, fontWeight: '500', textAlign: 'center' },
   permHint: { fontSize: 11.5, textAlign: 'center' },
+  permRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  permTitle: { fontSize: 13, fontWeight: '600' },
+  permDesc: { fontSize: 11.5, lineHeight: 16, marginTop: 1 },
+  permPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   ctaWrap: {
     width: '100%',
     gap: 10,

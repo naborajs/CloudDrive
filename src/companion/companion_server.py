@@ -388,6 +388,7 @@ class PairingSession:
             raise RuntimeError("Python 'cryptography' package is required for X25519 QR pairing")
         self.pairing_id = pairing_id
         self.pin = pin
+        self.qr_challenge = _b64u_encode(os.urandom(16))
         self.pairing_code = pairing_code or _generate_pairing_code()
         self.pairing_code_norm = _normalize_pairing_code(self.pairing_code)
         self.endpoints = endpoints
@@ -417,9 +418,12 @@ class PairingSession:
         self._priv = None
         self.session_key = None
         self.encrypted_grant = None
+        self.qr_challenge = ""
 
     def qr_payload(self) -> Dict[str, Any]:
         # Strictly zero tokens, cookies, passwords, PIN, or 8-letter code inside QR payload.
+        # qrChallenge is a short-lived single-use 128-bit nonce so scanning pairs directly without manual PIN typing,
+        # while explicit Desktop Allow / Deny approval is still strictly required before issuing any token.
         return {
             "v": 1,
             "pairingId": self.pairing_id,
@@ -427,6 +431,7 @@ class PairingSession:
             "endpoints": self.endpoints,
             "pcName": self.pc_name,
             "expiresAt": self.expires_at_iso,
+            "qrChallenge": self.qr_challenge,
         }
 
 
@@ -746,7 +751,7 @@ class CompanionState:
                 "activeShareCount": sum(1 for s in self.shares.values() if not s.get("revoked")),
             }
 
-    def handshake(self, pairing_id: str, client_pub_b64u: str, pin: str, device_name: str, mode: str) -> Tuple[int, Dict[str, Any]]:
+    def handshake(self, pairing_id: str, client_pub_b64u: str, pin: str, device_name: str, mode: str, qr_challenge: str = "") -> Tuple[int, Dict[str, Any]]:
         with self.lock:
             self._prune_expired_locked()
             session = self.pairings.get(pairing_id)
@@ -759,7 +764,17 @@ class CompanionState:
             if session.state != "waiting" or session._priv is None:
                 return 409, {"error": "Pairing session already used"}
 
-            if not isinstance(pin, str) or not hmac.compare_digest(pin.strip(), session.pin):
+            if isinstance(qr_challenge, str) and qr_challenge.strip():
+                if not session.qr_challenge or not hmac.compare_digest(qr_challenge.strip(), session.qr_challenge):
+                    session.attempts += 1
+                    if session.attempts >= MAX_PIN_ATTEMPTS:
+                        session.state = "denied"
+                        session.wipe_secrets()
+                        return 429, {"error": "Too many invalid pairing attempts; session cancelled"}
+                    return 403, {"error": "Invalid QR challenge", "attemptsLeft": MAX_PIN_ATTEMPTS - session.attempts}
+                # Single-use: clear QR challenge immediately after verification.
+                session.qr_challenge = ""
+            elif not isinstance(pin, str) or not hmac.compare_digest(pin.strip(), session.pin):
                 session.attempts += 1
                 if session.attempts >= MAX_PIN_ATTEMPTS:
                     session.state = "denied"
@@ -1239,12 +1254,14 @@ def make_companion_handler(state: CompanionState):
                 body = self._read_json()
                 if body is None:
                     return
+                raw_chal = body.get("qrChallenge")
                 code, res = state.handshake(
                     str(body.get("pairingId", "")),
                     str(body.get("clientPubKey", "")),
                     str(body.get("pin", "")),
                     str(body.get("deviceName", "Mobile Device")),
                     str(body.get("mode", "pc-bridge")),
+                    qr_challenge="" if raw_chal is None else str(raw_chal),
                 )
                 self._send_json(res, code)
                 return

@@ -10,9 +10,10 @@ import { useAppState } from '../../src/components/AppStateContext';
 import { checkForAppUpdate, UpdateCheckResult } from '../../src/lib/updateChecker';
 import { downloadAndInstallApkUpdate } from '../../src/lib/apkInstaller';
 import { requestNotificationPermission } from '../../src/lib/notifications';
+import { CACHE_BUDGET_OPTIONS } from '../../src/lib/cacheManager';
 import { playSfx } from '../../src/lib/sfx';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.3';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.4';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
@@ -36,11 +37,15 @@ export default function SettingsScreen() {
     cacheFolderLabel,
     setCacheFolderLabel,
     tempCacheBytes,
+    maxCacheBytes,
+    setMaxCacheBytes,
     clearMobileCache,
     pairedDevices,
     revokePairedDevice,
     remoteDrives,
     syncedAccounts,
+    starPromptDismissed,
+    dismissStarPrompt,
     publicStats,
   } = useAppState();
   const insets = useSafeAreaInsets();
@@ -241,17 +246,46 @@ export default function SettingsScreen() {
           <View style={[styles.row, styles.sep, { borderTopColor: c.border }]}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.rowTitle, { color: c.foreground }]}>Temporary Preview Cache</Text>
-              <Text style={[styles.sub, { color: c.mutedForeground }]}>{formatBytes(tempCacheBytes)}</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground }]}>
+                {formatBytes(tempCacheBytes)} / {formatBytes(maxCacheBytes)} (auto LRU cleanup)
+              </Text>
             </View>
             <Pressable
               onPress={() => {
                 playSfx('lock');
                 clearMobileCache();
               }}
-              style={[styles.smBtn, { backgroundColor: c.secondary, borderColor: c.border }]}
+              style={[styles.smBtn, { backgroundColor: c.secondary, borderColor: c.destructive }]}
             >
-              <Text style={{ color: c.foreground, fontSize: 12, fontWeight: '600' }}>Clear</Text>
+              <Text style={{ color: c.destructive, fontSize: 12, fontWeight: '700' }}>Clear</Text>
             </Pressable>
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 }}>
+            {CACHE_BUDGET_OPTIONS.map((opt) => {
+              const active = maxCacheBytes === opt.bytes;
+              return (
+                <Pressable
+                  key={opt.label}
+                  onPress={() => {
+                    playSfx('tap');
+                    setMaxCacheBytes(opt.bytes);
+                  }}
+                  style={[
+                    styles.smBtn,
+                    {
+                      backgroundColor: active ? c.primary : c.secondary,
+                      borderColor: active ? 'transparent' : c.border,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: active ? c.primaryForeground : c.foreground, fontSize: 11.5, fontWeight: '600' }}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
 
@@ -350,6 +384,70 @@ export default function SettingsScreen() {
               </Pressable>
             )}
           </View>
+          <View style={[styles.row, styles.sep, { borderTopColor: c.border }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.rowTitle, { color: c.foreground }]}>Update Data Protection</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground }]}>Connections, theme &amp; settings persist across updates.</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* GitHub Links & Subtle Star Prompt */}
+        <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>GitHub &amp; Open Source</Text>
+        {!starPromptDismissed ? (
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: '#F59E0B', borderRadius: theme.radius.card }]}>
+            <View style={styles.row}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: c.foreground }]}>Enjoying NS Cloud Drive?</Text>
+                <Text style={[styles.sub, { color: c.mutedForeground }]}>
+                  A quick star on GitHub helps others discover this open-source project.
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                onPress={() => {
+                  playSfx('success');
+                  Linking.openURL('https://github.com/naborajs/CloudDrive').catch(() => {});
+                }}
+                style={[styles.smBtn, { backgroundColor: '#F59E0B', borderColor: 'transparent' }]}
+              >
+                <Text style={{ color: '#111827', fontSize: 12, fontWeight: '700' }}>★ Star on GitHub</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  playSfx('tap');
+                  dismissStarPrompt();
+                }}
+                style={[styles.smBtn, { backgroundColor: c.secondary, borderColor: c.border }]}
+              >
+                <Text style={{ color: c.mutedForeground, fontSize: 12, fontWeight: '600' }}>Dismiss</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+        <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+          <Pressable
+            onPress={() => Linking.openURL('https://github.com/naborajs/CloudDrive').catch(() => {})}
+            style={styles.row}
+          >
+            <Text style={[styles.rowTitle, { color: c.foreground }]}>GitHub Repository</Text>
+            <Text style={{ color: c.mutedForeground }}>Open ›</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => Linking.openURL('https://github.com/naborajs/CloudDrive/releases').catch(() => {})}
+            style={[styles.row, styles.sep, { borderTopColor: c.border }]}
+          >
+            <Text style={[styles.rowTitle, { color: c.foreground }]}>Releases &amp; Changelog</Text>
+            <Text style={{ color: c.mutedForeground }}>View ›</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => Linking.openURL('https://github.com/naborajs/CloudDrive/issues').catch(() => {})}
+            style={[styles.row, styles.sep, { borderTopColor: c.border }]}
+          >
+            <Text style={[styles.rowTitle, { color: c.foreground }]}>Report Bug / Feature Request</Text>
+            <Text style={{ color: c.mutedForeground }}>Open ›</Text>
+          </Pressable>
         </View>
       </ScrollView>
 

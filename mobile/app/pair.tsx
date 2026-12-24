@@ -65,6 +65,7 @@ export default function PairScreen() {
   const [status, setStatus] = useState('Open Pair Phone on your PC, then scan the QR code or enter the 8-letter code.');
   const [statusKind, setStatusKind] = useState<'info' | 'ok' | 'err'>('info');
   const cancelledRef = useRef(false);
+  const scanLockRef = useRef(false);
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -150,48 +151,59 @@ export default function PairScreen() {
   };
 
   const handleQrScanned = (raw: string) => {
-    if (scannedPayload || busy) return;
+    if (scanLockRef.current || scannedPayload || busy) return;
     try {
       const payload = validateQrPairingPayload(raw);
+      scanLockRef.current = true;
       setScannedPayload(payload);
       playSfx('tap');
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      setInfo(`QR detected for ${payload.pcName || 'Desktop PC'}. Enter the 6-digit PIN shown on your PC and tap Connect.`);
+      if (payload.qrChallenge) {
+        // Direct PIN-free QR handshake! Desktop Allow/Deny still gates access.
+        runQrHandshake(payload, '').catch(() => {});
+      } else {
+        setInfo(`QR detected for ${payload.pcName || 'Desktop PC'}. Enter the 6-digit PIN shown on your PC and tap Connect.`);
+      }
     } catch (err) {
+      scanLockRef.current = false;
       setErr(err instanceof Error ? err.message : 'Invalid QR code.');
     }
   };
 
-  const handleQrHandshake = async () => {
-    if (!scannedPayload || busy) return;
-    if (!isValidConfirmationPin(pinInput)) {
-      setErr('Enter the exact 6-digit PIN shown on your PC.');
-      return;
-    }
+  const runQrHandshake = async (payload: QrPairingPayload, pinValue: string) => {
     setBusy(true);
     try {
       const targets = manualEndpoint.trim()
-        ? [normalizeEndpoint(manualEndpoint.trim()), ...scannedPayload.endpoints]
-        : scannedPayload.endpoints;
-      setInfo(`Connecting to ${scannedPayload.pcName || 'Desktop PC'}...`);
+        ? [normalizeEndpoint(manualEndpoint.trim()), ...payload.endpoints]
+        : payload.endpoints;
+      setInfo(`QR verified for ${payload.pcName || 'Desktop PC'}. Connecting...`);
       const reachable = await findReachableEndpoint(targets);
       const kp = generateClientX25519KeyPair();
-      const sessionKey = deriveSessionKey(kp.privateKey, scannedPayload.serverPubKey, scannedPayload.pairingId);
+      const sessionKey = deriveSessionKey(kp.privateKey, payload.serverPubKey, payload.pairingId);
       const client = new CompanionApiClient({ endpoint: reachable.endpoint, timeoutMs: 10000 });
       await client.handshake({
-        pairingId: scannedPayload.pairingId,
+        pairingId: payload.pairingId,
         clientPubKey: kp.publicKeyB64u,
-        pin: pinInput.trim(),
+        ...(payload.qrChallenge ? { qrChallenge: payload.qrChallenge } : { pin: pinValue.trim() }),
         deviceName: deviceLabel,
         mode,
       });
       setInfo(`Waiting for you to click Allow on ${reachable.pcName}...`);
-      await pollUntilApproved(reachable.endpoint, reachable.pcName, scannedPayload.pairingId, sessionKey, mode);
+      await pollUntilApproved(reachable.endpoint, reachable.pcName, payload.pairingId, sessionKey, mode);
     } catch (err) {
       setErr(err instanceof Error ? err.message : 'Pairing failed.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleQrHandshake = async () => {
+    if (!scannedPayload || busy) return;
+    if (!scannedPayload.qrChallenge && !isValidConfirmationPin(pinInput)) {
+      setErr('Enter the exact 6-digit PIN shown on your PC.');
+      return;
+    }
+    await runQrHandshake(scannedPayload, pinInput);
   };
 
   const handleCodePair = async () => {
@@ -347,20 +359,31 @@ export default function PairScreen() {
                 <Text style={{ color: c.mutedForeground, fontSize: 12 }}>
                   {scannedPayload.endpoints[0]}
                 </Text>
-                <Text style={[styles.label, { color: c.mutedForeground, marginTop: 4 }]}>6-Digit PIN from PC</Text>
-                <GlidingCaretInput
-                  theme={theme}
-                  value={pinInput}
-                  onChangeText={(txt) => setPinInput(txt.replace(/[^0-9]/g, '').slice(0, 6))}
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  mono
-                  placeholder="000000"
-                />
+                {scannedPayload.qrChallenge ? (
+                  <Text style={{ color: busy ? c.primary : c.mutedForeground, fontSize: 12.5, lineHeight: 18, marginTop: 4 }}>
+                    {busy
+                      ? 'QR verified - click Allow on your PC to finish pairing.'
+                      : 'No PIN needed for QR scan. Tap Retry or Rescan if needed.'}
+                  </Text>
+                ) : (
+                  <>
+                    <Text style={[styles.label, { color: c.mutedForeground, marginTop: 4 }]}>6-Digit PIN from PC (legacy QR)</Text>
+                    <GlidingCaretInput
+                      theme={theme}
+                      value={pinInput}
+                      onChangeText={(txt) => setPinInput(txt.replace(/[^0-9]/g, '').slice(0, 6))}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      mono
+                      placeholder="000000"
+                    />
+                  </>
+                )}
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <Pressable
                     disabled={busy}
                     onPress={() => {
+                      scanLockRef.current = false;
                       setScannedPayload(null);
                       setPinInput('');
                       setInfo('Ready to scan a new QR code.');
@@ -377,7 +400,9 @@ export default function PairScreen() {
                     {busy ? (
                       <ActivityIndicator color={c.primaryForeground} />
                     ) : (
-                      <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>Connect to PC</Text>
+                      <Text style={{ color: c.primaryForeground, fontWeight: '600' }}>
+                        {scannedPayload.qrChallenge ? 'Retry' : 'Connect to PC'}
+                      </Text>
                     )}
                   </Pressable>
                 </View>

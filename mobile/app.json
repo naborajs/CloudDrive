@@ -2,12 +2,17 @@
   "expo": {
     "name": "NS Cloud Drive",
     "slug": "ns-cloud-drive",
-    "version": "2.2.3",
+    "version": "2.2.4",
     "scheme": "nsclouddrive",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#101828"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "me.naborajs.nsclouddrive",
