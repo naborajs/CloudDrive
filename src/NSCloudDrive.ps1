@@ -187,6 +187,7 @@ function Invoke-MemoryTrim {
 . (Join-Path $PSScriptRoot 'providers\ProtonDriveProvider.ps1')
 . (Join-Path $PSScriptRoot 'providers\MegaProvider.ps1')
 . (Join-Path $PSScriptRoot 'providers\S3Provider.ps1')
+. (Join-Path $PSScriptRoot 'themes\ThemeRegistry.ps1')
 . (Join-Path $PSScriptRoot 'services\SettingsManager.ps1')
 . (Join-Path $PSScriptRoot 'services\UpdateCheckerService.ps1')
 . (Join-Path $PSScriptRoot 'services\VirtualDriveManager.ps1')
@@ -969,10 +970,16 @@ function Start-ExplorerWindow([string]$Path) {
 }
 
 # ==============================================================================
-# THREE THEMES PALETTE RESOLVER
+# SHARED MULTI-THEME PALETTE RESOLVER (src/themes/registry.json)
 # ==============================================================================
 function Get-MainThemePalette([string]$ThemeName) {
     $resolved = Resolve-AppTheme $ThemeName
+    if (Get-Command 'Get-DesktopThemePalette' -ErrorAction SilentlyContinue) {
+        $regPal = Get-DesktopThemePalette -ThemeName $resolved
+        if ($regPal -and $regPal.ContainsKey('WindowBg')) {
+            return $regPal
+        }
+    }
     switch ($resolved) {
         'PureBlack' {
             return @{
@@ -1050,6 +1057,9 @@ function Get-MainThemePalette([string]$ThemeName) {
                 NavActiveBg = '#E2E8F0'
                 NavInactiveForeground = '#64748B'
             }
+        }
+        default {
+            return (Get-MainThemePalette 'PureBlack')
         }
     }
 }
@@ -2617,9 +2627,9 @@ $optTelemetryChk.Add_Click({
     }
 })
 
-# Card B: Theme Selection (Pure Black, Pure White)
+# Card B: Theme Selection (Shared Multi-Theme Registry)
 # Note: Translucent Liquid Glass theme engine and palette are preserved for test and runtime compatibility,
-# while the Options UI presents high-contrast Pure Black and Pure White options.
+# while the Options UI exposes Pure Black, Pure White, Graphite Mono, Signal Ember, and System polarity.
 $themeCard = [System.Windows.Controls.Border]::new()
 $themeCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
 $themeCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
@@ -2652,12 +2662,58 @@ $rbThemePureWhite = [System.Windows.Controls.RadioButton]::new()
 $rbThemePureWhite.GroupName = 'ThemeSelection'
 $rbThemePureWhite.Content = 'Pure White (Clean light theme with subtle separators)'
 $rbThemePureWhite.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
-$rbThemePureWhite.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+$rbThemePureWhite.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
 $themeStack.Children.Add($rbThemePureWhite) | Out-Null
 
-$currResolvedTheme = Resolve-AppTheme $script:Settings.Theme
-if ($currResolvedTheme -eq 'PureWhite') {
+$rbThemeGraphiteMonoLight = [System.Windows.Controls.RadioButton]::new()
+$rbThemeGraphiteMonoLight.GroupName = 'ThemeSelection'
+$rbThemeGraphiteMonoLight.Content = 'Graphite Mono - Light (Minimal neutral white with cobalt accents)'
+$rbThemeGraphiteMonoLight.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$rbThemeGraphiteMonoLight.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$themeStack.Children.Add($rbThemeGraphiteMonoLight) | Out-Null
+
+$rbThemeGraphiteMonoDark = [System.Windows.Controls.RadioButton]::new()
+$rbThemeGraphiteMonoDark.GroupName = 'ThemeSelection'
+$rbThemeGraphiteMonoDark.Content = 'Graphite Mono - Dark (Refined graphite dark with cobalt accents)'
+$rbThemeGraphiteMonoDark.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$rbThemeGraphiteMonoDark.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$themeStack.Children.Add($rbThemeGraphiteMonoDark) | Out-Null
+
+$rbThemeSignalEmberLight = [System.Windows.Controls.RadioButton]::new()
+$rbThemeSignalEmberLight.GroupName = 'ThemeSelection'
+$rbThemeSignalEmberLight.Content = 'Signal Ember - Light (Crisp slate white with orange primary)'
+$rbThemeSignalEmberLight.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$rbThemeSignalEmberLight.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$themeStack.Children.Add($rbThemeSignalEmberLight) | Out-Null
+
+$rbThemeSignalEmberDark = [System.Windows.Controls.RadioButton]::new()
+$rbThemeSignalEmberDark.GroupName = 'ThemeSelection'
+$rbThemeSignalEmberDark.Content = 'Signal Ember - Dark (Deep slate charcoal with orange primary)'
+$rbThemeSignalEmberDark.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$rbThemeSignalEmberDark.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$themeStack.Children.Add($rbThemeSignalEmberDark) | Out-Null
+
+$rbThemeSystem = [System.Windows.Controls.RadioButton]::new()
+$rbThemeSystem.GroupName = 'ThemeSelection'
+$rbThemeSystem.Content = 'Match System (Follows OS light/dark using Graphite Mono)'
+$rbThemeSystem.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$rbThemeSystem.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+$themeStack.Children.Add($rbThemeSystem) | Out-Null
+
+$savedRawTheme = ([string]$script:Settings.Theme).Trim()
+$currResolvedTheme = Resolve-AppTheme $savedRawTheme
+if ($savedRawTheme -match '(?i)^system$') {
+    $rbThemeSystem.IsChecked = $true
+} elseif ($currResolvedTheme -eq 'PureWhite') {
     $rbThemePureWhite.IsChecked = $true
+} elseif ($currResolvedTheme -eq 'GraphiteMonoLight') {
+    $rbThemeGraphiteMonoLight.IsChecked = $true
+} elseif ($currResolvedTheme -eq 'GraphiteMonoDark') {
+    $rbThemeGraphiteMonoDark.IsChecked = $true
+} elseif ($currResolvedTheme -eq 'SignalEmberLight') {
+    $rbThemeSignalEmberLight.IsChecked = $true
+} elseif ($currResolvedTheme -eq 'SignalEmberDark') {
+    $rbThemeSignalEmberDark.IsChecked = $true
 } else {
     $rbThemePureBlack.IsChecked = $true
 }
@@ -2671,6 +2727,31 @@ $rbThemePureWhite.Add_Checked({
     $script:Settings.Theme = 'PureWhite'
     Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
     Apply-UITheme 'PureWhite'
+})
+$rbThemeGraphiteMonoLight.Add_Checked({
+    $script:Settings.Theme = 'GraphiteMonoLight'
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+    Apply-UITheme 'GraphiteMonoLight'
+})
+$rbThemeGraphiteMonoDark.Add_Checked({
+    $script:Settings.Theme = 'GraphiteMonoDark'
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+    Apply-UITheme 'GraphiteMonoDark'
+})
+$rbThemeSignalEmberLight.Add_Checked({
+    $script:Settings.Theme = 'SignalEmberLight'
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+    Apply-UITheme 'SignalEmberLight'
+})
+$rbThemeSignalEmberDark.Add_Checked({
+    $script:Settings.Theme = 'SignalEmberDark'
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+    Apply-UITheme 'SignalEmberDark'
+})
+$rbThemeSystem.Add_Checked({
+    $script:Settings.Theme = 'System'
+    Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+    Apply-UITheme 'System'
 })
 
 # Card C: Cache Management
@@ -6971,7 +7052,7 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
             $chk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
         }
     }
-    foreach ($rb in @($rbThemePureBlack, $rbThemePureWhite, $rbBwUnlimited, $rbBwLimited, $rbBwMinimal, $rbBwAdaptive)) {
+    foreach ($rb in @($rbThemePureBlack, $rbThemePureWhite, $rbThemeGraphiteMonoLight, $rbThemeGraphiteMonoDark, $rbThemeSignalEmberLight, $rbThemeSignalEmberDark, $rbThemeSystem, $rbBwUnlimited, $rbBwLimited, $rbBwMinimal, $rbBwAdaptive)) {
         if ($rb) {
             $rb.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
         }
@@ -7124,6 +7205,10 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
     $storageCard.Accent.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F59E0B')
     $resourceCard.Accent.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#14B8A6')
     $analyticsDarkPalette = $p.Name -in @('PureBlack', 'Translucent')
+    $themeMeta = if (Get-Command 'Get-ThemeMetadata' -ErrorAction SilentlyContinue) { Get-ThemeMetadata -ThemeName $p.Name } else { $null }
+    if ($themeMeta -and $themeMeta.PSObject.Properties['polarity']) {
+        $analyticsDarkPalette = ([string]$themeMeta.polarity -eq 'dark')
+    }
     $analyticsBlue = if ($analyticsDarkPalette) { '#93C5FD' } else { '#2563EB' }
     $analyticsGreen = if ($analyticsDarkPalette) { '#86EFAC' } else { '#15803D' }
     $analyticsAmber = if ($analyticsDarkPalette) { '#FCD34D' } else { '#B45309' }

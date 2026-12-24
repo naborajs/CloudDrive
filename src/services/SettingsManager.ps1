@@ -33,12 +33,27 @@ function Get-NSCloudDriveSettingsPath {
     return (Join-Path (Get-NSCloudDriveSettingsDirectory) 'settings.json')
 }
 
+if (-not (Get-Command 'Resolve-RegistryThemeId' -ErrorAction SilentlyContinue)) {
+    $script:ThemeRegistryScript = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'themes') 'ThemeRegistry.ps1'
+    if (Test-Path -LiteralPath $script:ThemeRegistryScript -PathType Leaf) {
+        . $script:ThemeRegistryScript
+    }
+}
+
 function Resolve-AppTheme([string]$ThemeName) {
+    if (Get-Command 'Resolve-RegistryThemeId' -ErrorAction SilentlyContinue) {
+        return (Resolve-RegistryThemeId -ThemeName $ThemeName)
+    }
     if ([string]::IsNullOrWhiteSpace($ThemeName)) { return 'PureBlack' }
     $t = $ThemeName.Trim()
     if ($t -match '(?i)^pureblack$|^dark$') { return 'PureBlack' }
     if ($t -match '(?i)^translucent$|^acrylic$|^glass$') { return 'Translucent' }
     if ($t -match '(?i)^purewhite$|^light$|^white$') { return 'PureWhite' }
+    if ($t -match '(?i)^graphitemonolight$|^graphite-mono-light$') { return 'GraphiteMonoLight' }
+    if ($t -match '(?i)^graphitemonodark$|^graphite-mono-dark$|^graphite-mono$') { return 'GraphiteMonoDark' }
+    if ($t -match '(?i)^signalemberlight$|^signal-ember-light$') { return 'SignalEmberLight' }
+    if ($t -match '(?i)^signalemberdark$|^signal-ember-dark$|^signal-ember$') { return 'SignalEmberDark' }
+    if ($t -match '(?i)^system$') { return 'GraphiteMonoDark' }
     return 'PureBlack'
 }
 
@@ -78,7 +93,7 @@ function Get-DefaultSettings {
         MinimizeToTrayOnClose = $true
         StartMinimized = $false
         OpenExplorerOnMount = $true
-        Theme = 'Light' # Default remains Light for backward compatibility; resolves to PureWhite. Supports PureBlack, Translucent, PureWhite
+        Theme = 'Light' # Legacy default; resolves via shared src/themes/registry.json (PureWhite, PureBlack, Translucent, GraphiteMonoLight/Dark, SignalEmberLight/Dark, System)
         CacheDirectory = $defaultCache
         CacheMaxGigabytes = 20
         DiagnosticLogging = 'Normal'
