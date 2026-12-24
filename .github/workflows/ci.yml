@@ -196,4 +196,14 @@ jobs:
       - name: Run Test Suites
         shell: powershell
         run: |
+          $bestDrive = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -ge 25GB -and $_.Root -match '^[A-Za-z]:\\$' } | Sort-Object -Property Free -Descending | Select-Object -First 1
+          if ($bestDrive) {
+              $ciTemp = Join-Path $bestDrive.Root 'nscd-ci-tmp'
+              if (-not (Test-Path -LiteralPath $ciTemp)) {
+                  [void](New-Item -ItemType Directory -Path $ciTemp -Force)
+              }
+              $env:TEMP = $ciTemp
+              $env:TMP = $ciTemp
+              Write-Host ("Using CI TEMP/TMP on {0} ({1:N1} GiB free)" -f $ciTemp, ($bestDrive.Free / 1GB))
+          }
           & .\tests\Run-AllTests.ps1
