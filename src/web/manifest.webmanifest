@@ -1,0 +1,20 @@
+{
+  "name": "NS Cloud Drive",
+  "short_name": "NS Drive",
+  "description": "Liquid-Glass companion PWA for NS Cloud Drive across Google Drive, TeraBox, VPS, Proton, MEGA, S3, and paired PCs.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#171717",
+  "theme_color": "#171717",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/assets/logos/clouddrive.png",
+      "sizes": "768x768",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

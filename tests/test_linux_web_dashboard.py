@@ -226,6 +226,48 @@ class LinuxWebDashboardTests(unittest.TestCase):
                     os.path.join(local_app_data, "NSCloudDrive", "config", "settings.json"),
                 )
 
+    def test_pwa_manifest_service_worker_and_theme_registry_served(self):
+        st_m, hdrs_m, body_m = self.request("GET", "/manifest.webmanifest")
+        self.assertEqual(st_m, 200)
+        manifest = json.loads(body_m)
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertIn("manifest+json", dict((k.lower(), v) for k, v in hdrs_m)["content-type"])
+
+        st_sw, hdrs_sw, body_sw = self.request("GET", "/sw.js")
+        self.assertEqual(st_sw, 200)
+        self.assertIn(b"nscd-pwa-shell", body_sw)
+        self.assertIn(b"/api/", body_sw)
+        self.assertIn(b"/themes/", body_sw)
+        self.assertEqual(dict((k.lower(), v) for k, v in hdrs_sw).get("service-worker-allowed"), "/")
+
+        st_th, _, body_th = self.request("GET", "/themes/registry.json")
+        self.assertEqual(st_th, 200)
+        reg = json.loads(body_th)
+        ids = {t["id"] for t in reg["themes"]}
+        self.assertTrue({"GraphiteMonoLight", "GraphiteMonoDark", "SignalEmberLight", "SignalEmberDark", "PureBlack", "PureWhite"}.issubset(ids))
+        self.assertNotIn("brex", body_th.decode("utf-8").lower())
+
+    def test_settings_save_validates_theme_and_telemetry(self):
+        with mock.patch.object(dashboard, "load_settings", return_value={}), \
+             mock.patch.object(dashboard, "save_settings_dict") as save_mock:
+            st_bad, _, _ = self.request(
+                "POST", "/api/settings/save",
+                body=json.dumps({"theme": "UnknownTheme"}).encode("utf-8"),
+                headers=self.same_origin_headers(content_type=True),
+            )
+            self.assertEqual(st_bad, 400)
+            save_mock.assert_not_called()
+
+            st_ok, _, _ = self.request(
+                "POST", "/api/settings/save",
+                body=json.dumps({"theme": "SignalEmberDark", "anonymous_telemetry": False}).encode("utf-8"),
+                headers=self.same_origin_headers(content_type=True),
+            )
+            self.assertEqual(st_ok, 200)
+            saved = save_mock.call_args.args[0]
+            self.assertEqual(saved["WebTheme"], "SignalEmberDark")
+            self.assertFalse(saved["AnonymousTelemetry"])
+
 
 if __name__ == "__main__":
     unittest.main()

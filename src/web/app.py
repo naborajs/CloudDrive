@@ -198,6 +198,25 @@ def _request_is_same_origin(handler, require_origin=False):
     return True
 
 
+def _load_theme_registry():
+    registry_path = os.path.join(REPO_ROOT, "src", "themes", "registry.json")
+    try:
+        with open(registry_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("themes"), list):
+            return data
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"schemaVersion": 1, "defaultWebTheme": "GraphiteMonoDark", "themes": []}
+
+
+def _valid_theme_ids():
+    registry = _load_theme_registry()
+    ids = {str(t.get("id")) for t in registry.get("themes", []) if isinstance(t, dict) and t.get("id")}
+    ids.add("System")
+    return ids
+
+
 def _read_system_state():
     current = time.monotonic()
     with _state_cache_lock:
@@ -273,6 +292,40 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self.send_html(f.read())
             else:
                 self.send_html("<h1>NS Cloud Drive UI</h1><p>index.html not found</p>", 404)
+
+        elif path == "/manifest.webmanifest":
+            manifest_path = os.path.join(SCRIPT_DIR, "manifest.webmanifest")
+            if os.path.isfile(manifest_path):
+                with open(manifest_path, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self.send_json({"error": "Manifest not found"}, 404)
+
+        elif path == "/sw.js":
+            sw_path = os.path.join(SCRIPT_DIR, "sw.js")
+            if os.path.isfile(sw_path):
+                with open(sw_path, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Service-Worker-Allowed", "/")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self.send_json({"error": "Service worker not found"}, 404)
+
+        elif path in ("/themes/registry.json", "/api/themes"):
+            self.send_json(_load_theme_registry())
 
         elif path.startswith("/assets/"):
             assets_root = os.path.realpath(os.path.join(REPO_ROOT, "assets"))
@@ -367,6 +420,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 "queue_error": queue_error,
                 "cache_directory": cache_directory,
                 "auto_mount": settings.get("AutoMountDrives", settings.get("AutoMount", True)),
+                "theme": settings.get("WebTheme") or "GraphiteMonoDark",
+                "anonymous_telemetry": bool(settings.get("AnonymousTelemetry", True)),
+                "companion_enabled": bool(settings.get("CompanionEnabled", False)),
             }
             self.send_json(data)
 
@@ -541,6 +597,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self.send_json({"error": "Invalid auto-mount setting"}, 400)
                     return
                 settings["AutoMountDrives"] = payload["auto_mount"]
+            if "theme" in payload:
+                theme_id = payload["theme"]
+                if not isinstance(theme_id, str) or theme_id not in _valid_theme_ids():
+                    self.send_json({"error": "Invalid theme identifier"}, 400)
+                    return
+                settings["WebTheme"] = theme_id
+            if "anonymous_telemetry" in payload:
+                if not isinstance(payload["anonymous_telemetry"], bool):
+                    self.send_json({"error": "Invalid telemetry setting"}, 400)
+                    return
+                settings["AnonymousTelemetry"] = payload["anonymous_telemetry"]
             save_settings_dict(settings)
             self.send_json({"success": True})
 
