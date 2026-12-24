@@ -190,6 +190,7 @@ function Invoke-MemoryTrim {
 . (Join-Path $PSScriptRoot 'themes\ThemeRegistry.ps1')
 . (Join-Path $PSScriptRoot 'services\SettingsManager.ps1')
 . (Join-Path $PSScriptRoot 'services\UpdateCheckerService.ps1')
+. (Join-Path $PSScriptRoot 'services\CompanionPairingService.ps1')
 . (Join-Path $PSScriptRoot 'services\VirtualDriveManager.ps1')
 . (Join-Path $PSScriptRoot 'services\CloudTransferManager.ps1')
 . (Join-Path $PSScriptRoot 'services\CacheManager.ps1')
@@ -1306,6 +1307,186 @@ $rightToolbar = [System.Windows.Controls.StackPanel]::new()
 $rightToolbar.Orientation = 'Horizontal'
 [System.Windows.Controls.DockPanel]::SetDock($rightToolbar, 'Right')
 $toolbar.Children.Add($rightToolbar) | Out-Null
+
+function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
+    $mp = Get-ModalThemePalette $script:Settings.Theme
+    $dlg = [System.Windows.Window]::new()
+    $dlg.Title = 'Pair Mobile Device - NS Cloud Drive'
+    $dlg.Width = 560
+    $dlg.Height = 620
+    $dlg.WindowStartupLocation = 'CenterOwner'
+    if ($Owner) { $dlg.Owner = $Owner }
+    $dlg.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.Background)
+    $dlg.ResizeMode = 'CanMinimize'
+
+    $scroll = [System.Windows.Controls.ScrollViewer]::new()
+    $scroll.VerticalScrollBarVisibility = 'Auto'
+    $dlg.Content = $scroll
+
+    $stack = [System.Windows.Controls.StackPanel]::new()
+    $stack.Margin = [System.Windows.Thickness]::new(22)
+    $scroll.Content = $stack
+
+    $titleLbl = New-Label 'Pair Mobile Device' 18 $mp.TextPrimary $true
+    $stack.Children.Add($titleLbl) | Out-Null
+    $subLbl = New-Label 'Connect the Liquid-Glass PWA or Android app with a short-lived X25519 pairing session (2-min TTL). No raw OAuth tokens or TeraBox cookies are ever stored inside QR codes.' 11 $mp.TextMuted
+    $subLbl.Margin = [System.Windows.Thickness]::new(0, 4, 0, 14)
+    $subLbl.TextWrapping = 'Wrap'
+    $stack.Children.Add($subLbl) | Out-Null
+
+    $enableChk = [System.Windows.Controls.CheckBox]::new()
+    $enableChk.Content = 'Enable Companion API (LAN-only unless Tailscale / tunnel is set)'
+    $enableChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.TextPrimary)
+    $enableChk.IsChecked = if ($script:Settings.Contains('CompanionEnabled')) { [bool]$script:Settings.CompanionEnabled } else { $false }
+    $enableChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $enableChk.Add_Click({
+        $script:Settings['CompanionEnabled'] = ($enableChk.IsChecked -eq $true)
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+    })
+    $stack.Children.Add($enableChk) | Out-Null
+
+    $tsIp = Get-TailscaleIpv4Address
+    $tsText = if ($tsIp) { "Detected Tailscale IP: $tsIp" } else { 'Tailscale not detected (optional for remote access outside Wi-Fi).' }
+    $tsLbl = New-Label $tsText 11 $mp.TextMuted
+    $tsLbl.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $stack.Children.Add($tsLbl) | Out-Null
+
+    $foldersTitle = New-Label 'Allowlisted PC Folders (system, .ssh & credential dirs blocked)' 12 $mp.TextPrimary $true
+    $foldersTitle.Margin = [System.Windows.Thickness]::new(0, 6, 0, 4)
+    $stack.Children.Add($foldersTitle) | Out-Null
+
+    $foldersList = [System.Windows.Controls.ListBox]::new()
+    $foldersList.Height = 90
+    $foldersList.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
+    $foldersList.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
+    $foldersList.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputText)
+    foreach ($af in @($script:Settings.CompanionAllowedFolders)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$af)) { [void]$foldersList.Items.Add([string]$af) }
+    }
+    $stack.Children.Add($foldersList) | Out-Null
+
+    $folderBtns = [System.Windows.Controls.StackPanel]::new()
+    $folderBtns.Orientation = 'Horizontal'
+    $folderBtns.Margin = [System.Windows.Thickness]::new(0, 6, 0, 12)
+    $addFolderBtn = [System.Windows.Controls.Button]::new()
+    $addFolderBtn.Content = '+ Add Folder'
+    $addFolderBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+    $addFolderBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+    $addFolderBtn.Add_Click({
+        $fbd = [System.Windows.Forms.FolderBrowserDialog]::new()
+        $fbd.Description = 'Select a local PC folder to share with paired mobile devices'
+        if ($fbd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            if (-not (Test-CompanionAllowedFolderSafe -FolderPath $fbd.SelectedPath)) {
+                [System.Windows.MessageBox]::Show('That folder is blocked for security (system, .ssh, or NS Cloud Drive credential directory).', 'Folder Blocked', [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Warning) | Out-Null
+                return
+            }
+            if ($foldersList.Items -notcontains $fbd.SelectedPath) {
+                [void]$foldersList.Items.Add($fbd.SelectedPath)
+                $script:Settings['CompanionAllowedFolders'] = @($foldersList.Items | ForEach-Object { [string]$_ })
+                Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+            }
+        }
+    })
+    $remFolderBtn = [System.Windows.Controls.Button]::new()
+    $remFolderBtn.Content = 'Remove Selected'
+    $remFolderBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+    $remFolderBtn.Add_Click({
+        if ($foldersList.SelectedItem) {
+            $foldersList.Items.Remove($foldersList.SelectedItem)
+            $script:Settings['CompanionAllowedFolders'] = @($foldersList.Items | ForEach-Object { [string]$_ })
+            Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        }
+    })
+    $folderBtns.Children.Add($addFolderBtn) | Out-Null
+    $folderBtns.Children.Add($remFolderBtn) | Out-Null
+    $stack.Children.Add($folderBtns) | Out-Null
+
+    $pairCard = [System.Windows.Controls.Border]::new()
+    $pairCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBg)
+    $pairCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBorder)
+    $pairCard.BorderThickness = [System.Windows.Thickness]::new(1)
+    $pairCard.CornerRadius = [System.Windows.CornerRadius]::new(10)
+    $pairCard.Padding = [System.Windows.Thickness]::new(14)
+    $pairCard.Margin = [System.Windows.Thickness]::new(0, 0, 0, 12)
+    $pairInner = [System.Windows.Controls.StackPanel]::new()
+    $pairCard.Child = $pairInner
+    $pairPinLbl = New-Label 'PIN: ------' 22 $mp.TextPrimary $true
+    $pairPinLbl.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+    $pairMetaLbl = New-Label 'Click Generate Pairing Session to create a 2-minute one-time PIN and pairing ID (no credentials embedded).' 11 $mp.TextMuted
+    $pairMetaLbl.TextWrapping = 'Wrap'
+    $pairInner.Children.Add($pairPinLbl) | Out-Null
+    $pairInner.Children.Add($pairMetaLbl) | Out-Null
+    $genPairBtn = [System.Windows.Controls.Button]::new()
+    $genPairBtn.Content = 'Generate Pairing Session'
+    $genPairBtn.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
+    $genPairBtn.Margin = [System.Windows.Thickness]::new(0, 10, 0, 0)
+    $genPairBtn.HorizontalAlignment = 'Left'
+    $genPairBtn.Add_Click({
+        $preview = New-CompanionPairingPreview -Port ([int]$script:Settings.CompanionPort) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -AllowedFolders @($script:Settings.CompanionAllowedFolders)
+        $pairPinLbl.Text = "PIN: $($preview.Pin)"
+        $epText = if (@($preview.Endpoints).Count -gt 0) { (@($preview.Endpoints) -join ', ') } else { 'Start companion_server.py to bind LAN port' }
+        $pairMetaLbl.Text = "Pairing ID: $($preview.PairingId)`nExpires (UTC): $($preview.ExpiresAtUtc)`nEndpoints: $epText"
+    })
+    $pairInner.Children.Add($genPairBtn) | Out-Null
+    $stack.Children.Add($pairCard) | Out-Null
+
+    $devTitle = New-Label 'Paired Devices' 12 $mp.TextPrimary $true
+    $devTitle.Margin = [System.Windows.Thickness]::new(0, 4, 0, 4)
+    $stack.Children.Add($devTitle) | Out-Null
+    $devList = [System.Windows.Controls.ListBox]::new()
+    $devList.Height = 90
+    $devList.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
+    $devList.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
+    $devList.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputText)
+    $refreshPairDevices = {
+        $devList.Items.Clear()
+        foreach ($d in @(Get-CompanionPairedDevices)) {
+            [void]$devList.Items.Add("$($d.Name) [$($d.Mode)] - $($d.Id)")
+        }
+        if ($devList.Items.Count -eq 0) { [void]$devList.Items.Add('No paired devices yet.') }
+    }
+    & $refreshPairDevices
+    $stack.Children.Add($devList) | Out-Null
+
+    $devBtnRow = [System.Windows.Controls.DockPanel]::new()
+    $devBtnRow.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+    $revokeBtn = [System.Windows.Controls.Button]::new()
+    $revokeBtn.Content = 'Revoke Selected Device'
+    $revokeBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+    $revokeBtn.Add_Click({
+        $sel = [string]$devList.SelectedItem
+        if ($sel -match ' - ([0-9a-fA-F\-]{36})$') {
+            $null = Remove-CompanionPairedDevice -DeviceId $Matches[1]
+            & $refreshPairDevices
+        }
+    })
+    $closePairBtn = [System.Windows.Controls.Button]::new()
+    $closePairBtn.Content = 'Close'
+    $closePairBtn.Padding = [System.Windows.Thickness]::new(14, 5, 14, 5)
+    [System.Windows.Controls.DockPanel]::SetDock($closePairBtn, 'Right')
+    $closePairBtn.Add_Click({ $dlg.Close() })
+    $devBtnRow.Children.Add($closePairBtn) | Out-Null
+    $devBtnRow.Children.Add($revokeBtn) | Out-Null
+    $stack.Children.Add($devBtnRow) | Out-Null
+
+    [void](Enable-ModalGlassBackdrop $dlg)
+    [void]$dlg.ShowDialog()
+}
+
+$pairPhoneBtn = [System.Windows.Controls.Button]::new()
+$pairPhoneBtn.Content = 'Pair Phone'
+$pairPhoneBtn.Padding = [System.Windows.Thickness]::new(14, 6, 14, 6)
+$pairPhoneBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+$pairPhoneBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$pairPhoneBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$pairPhoneBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$pairPhoneBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
+$pairPhoneBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$pairPhoneBtn.ToolTip = 'Pair Mobile App or PWA using a short-lived QR code (zero cookies in QR)'
+$pairPhoneBtn.Add_Click({
+    Show-PairMobileDeviceModal -Owner $window
+})
+$rightToolbar.Children.Add($pairPhoneBtn) | Out-Null
 
 $agentTransferBtn = [System.Windows.Controls.Button]::new()
 $agentTransferBtn.Content = [string][char]0x21C5 + ' Agent'
@@ -7035,7 +7216,7 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
     }
     if ($starBarLabel) { $starBarLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
     if ($starBarDismissBtn) { $starBarDismissBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
-    foreach ($ubtn in @($updateNotesBtn, $optCheckUpdatesBtn, $optStarGithubBtn, $helpStarBtn, $helpCheckUpdateBtn, $starBarActionBtn)) {
+    foreach ($ubtn in @($updateNotesBtn, $optCheckUpdatesBtn, $optStarGithubBtn, $helpStarBtn, $helpCheckUpdateBtn, $starBarActionBtn, $pairPhoneBtn)) {
         if ($ubtn) {
             $ubtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.ButtonBorder)
             if ($ubtn -eq $optStarGithubBtn) {
