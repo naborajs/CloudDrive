@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -17,6 +18,7 @@ import { StandaloneCloudModal } from '../../src/components/StandaloneCloudModal'
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { useAppState } from '../../src/components/AppStateContext';
 import { getProviderBadge } from '../../src/lib/sourceBadges';
+import { getProviderIconSource } from '../../src/lib/providerIcons';
 import { CompanionApiClient } from '../../src/lib/companionClient';
 import { getDeviceToken } from '../../src/lib/secureTokens';
 import {
@@ -47,6 +49,7 @@ export default function DrivesScreen() {
     pairedDevices,
     revokePairedDevice,
     deviceOnlineMap,
+    deviceTransportMap,
     remoteDrives,
     drivesRefreshing,
     drivesError,
@@ -365,6 +368,7 @@ export default function DrivesScreen() {
                   <View style={styles.row}>
                     <View style={styles.info}>
                       <View style={styles.titleWithBadge}>
+                        <Image source={getProviderIconSource(acc.providerId)} style={styles.providerLogo} resizeMode="contain" />
                         <Text numberOfLines={1} style={[styles.cardTitle, { color: c.foreground, flexShrink: 1 }]}>
                           {acc.displayName}
                         </Text>
@@ -406,10 +410,17 @@ export default function DrivesScreen() {
             <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Connected PCs</Text>
             {pairedDevices.map((d) => {
               const knownOnline = deviceOnlineMap[d.id];
+              const transport = deviceTransportMap[d.id];
               const isChecking = drivesRefreshing && knownOnline === undefined;
               const isOnline = knownOnline === true;
               const statusColor = isChecking ? c.mutedForeground : isOnline ? c.success : c.destructive;
-              const statusLabel = isChecking ? 'Checking' : isOnline ? 'Online' : 'Offline';
+              const statusLabel = isChecking
+                ? 'Checking'
+                : isOnline
+                  ? transport && transport !== 'Offline'
+                    ? `Online · ${transport}`
+                    : 'Online'
+                  : 'Reconnecting';
 
               return (
                 <View
@@ -419,6 +430,7 @@ export default function DrivesScreen() {
                   <View style={styles.row}>
                     <View style={styles.info}>
                       <View style={styles.titleWithBadge}>
+                        <Image source={getProviderIconSource('local-pc')} style={styles.providerLogo} resizeMode="contain" />
                         <Text numberOfLines={1} style={[styles.cardTitle, { color: c.foreground, flexShrink: 1 }]}>
                           {d.name}
                         </Text>
@@ -480,6 +492,7 @@ export default function DrivesScreen() {
                   <View style={styles.row}>
                     <View style={styles.info}>
                       <View style={styles.titleWithBadge}>
+                        <Image source={getProviderIconSource(d.provider)} style={styles.providerLogo} resizeMode="contain" />
                         <Text numberOfLines={1} style={[styles.cardTitle, { color: c.foreground, flexShrink: 1 }]}>
                           {d.name}
                         </Text>
@@ -536,6 +549,7 @@ export default function DrivesScreen() {
                   <View style={styles.row}>
                     <View style={styles.info}>
                       <View style={styles.titleWithBadge}>
+                        <Image source={getProviderIconSource(acc.providerId)} style={styles.providerLogo} resizeMode="contain" />
                         <Text numberOfLines={1} style={[styles.cardTitle, { color: c.foreground, flexShrink: 1 }]}>
                           {acc.displayName}
                         </Text>
@@ -660,6 +674,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   info: { flex: 1, minWidth: 0 },
   titleWithBadge: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  providerLogo: { width: 20, height: 20, borderRadius: 5 },
   cardTitle: { fontSize: 15, fontWeight: '600' },
   cardSub: { fontSize: 12, marginTop: 2, lineHeight: 17 },
   statusPill: {

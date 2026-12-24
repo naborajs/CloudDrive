@@ -1308,6 +1308,56 @@ $rightToolbar.Orientation = 'Horizontal'
 [System.Windows.Controls.DockPanel]::SetDock($rightToolbar, 'Right')
 $toolbar.Children.Add($rightToolbar) | Out-Null
 
+function Export-CompanionAccountsMetadata {
+    param([string]$OutputPath = '')
+    $dataDir = Get-CompanionDataDirectory
+    $stateDir = Join-Path $dataDir 'state'
+    if (-not (Test-Path -LiteralPath $stateDir)) { [void](New-Item -ItemType Directory -Path $stateDir -Force) }
+    $accJsonPath = if (-not [string]::IsNullOrWhiteSpace($OutputPath)) { $OutputPath } else { Join-Path $stateDir 'companion-accounts.json' }
+    $accExport = @()
+    if (Get-Command Get-CloudAccounts -ErrorAction SilentlyContinue) {
+        foreach ($ca in @(Get-CloudAccounts)) {
+            $id = [string](Get-SafeProperty $ca 'Id' '')
+            if ([string]::IsNullOrWhiteSpace($id)) { continue }
+            $prov = [string](Get-SafeProperty $ca 'ProviderId' 'cloud')
+            $name = [string](Get-SafeProperty $ca 'DisplayName' $id)
+            $dl = [string](Get-SafeProperty $ca 'DriveLetter' '')
+            $mpProp = [string](Get-SafeProperty $ca 'MountPoint' '')
+            $mp = ''
+            if (-not [string]::IsNullOrWhiteSpace($mpProp)) {
+                $mp = $mpProp
+            } elseif (-not [string]::IsNullOrWhiteSpace($dl)) {
+                $cleanDl = $dl.Trim().TrimEnd('\').TrimEnd(':')
+                if ($cleanDl.Length -eq 1) { $mp = "${cleanDl}:\" }
+            }
+            $totalB = [int64]0; $usedB = [int64]0; $freeB = [int64]0
+            if (-not [string]::IsNullOrWhiteSpace($mp) -and $mp -match '^[A-Za-z]:\\?$') {
+                try {
+                    if (Test-Path -LiteralPath $mp) {
+                        $di = [System.IO.DriveInfo]::new($mp.Substring(0, 1))
+                        if ($di.IsReady) {
+                            $totalB = [int64]$di.TotalSize
+                            $freeB = [int64]$di.AvailableFreeSpace
+                            $usedB = [int64]([Math]::Max([int64]0, $totalB - $freeB))
+                        }
+                    }
+                } catch { }
+            }
+            $accExport += [ordered]@{
+                Id = $id
+                ProviderId = $prov
+                DisplayName = $name
+                MountPoint = $mp
+                TotalBytes = $totalB
+                UsedBytes = $usedB
+                FreeBytes = $freeB
+            }
+        }
+    }
+    [System.IO.File]::WriteAllText($accJsonPath, (ConvertTo-Json -InputObject $accExport -Depth 4), [System.Text.UTF8Encoding]::new($false))
+    return $accJsonPath
+}
+
 $script:ActiveModalOpen = $false
 
 function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
@@ -1387,7 +1437,7 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $pairTabsBar.CornerRadius = [System.Windows.CornerRadius]::new(9)
     $pairTabsBar.Padding = [System.Windows.Thickness]::new(4)
     $pairTabsBar.Margin = [System.Windows.Thickness]::new(0, 0, 0, 12)
-    $pairTabsGrid = [System.Windows.Controls.UniformGrid]::new()
+    $pairTabsGrid = [System.Windows.Controls.Primitives.UniformGrid]::new()
     $pairTabsGrid.Columns = 3
     $pairTabsBar.Child = $pairTabsGrid
     $tabPairBtn = [System.Windows.Controls.Button]::new()
@@ -1528,6 +1578,35 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $folderBtns.Children.Add($remFolderBtn) | Out-Null
     $panelFolders.Children.Add($folderBtns) | Out-Null
 
+    # Remote access (outside home network): Tailscale detection + optional HTTPS Tunnel URL
+    $remoteCard = [System.Windows.Controls.Border]::new()
+    $remoteCard.CornerRadius = [System.Windows.CornerRadius]::new(8)
+    $remoteCard.Padding = [System.Windows.Thickness]::new(10, 8, 10, 8)
+    $remoteCard.Margin = [System.Windows.Thickness]::new(0, 6, 0, 6)
+    $remoteCard.BorderThickness = [System.Windows.Thickness]::new(1)
+    $remoteCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBg)
+    $remoteCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBorder)
+    $remoteStack = [System.Windows.Controls.StackPanel]::new()
+    $remoteCard.Child = $remoteStack
+    $tsDetected = Get-TailscaleIpv4Address
+    $remoteBadgeTxt = if (-not [string]::IsNullOrWhiteSpace($tsDetected)) { "Remote Access: Tailscale Ready ($tsDetected)" } else { 'Remote Access: LAN Only (install Tailscale or add HTTPS Tunnel URL for outside Wi-Fi)' }
+    $remoteBadgeColor = if (-not [string]::IsNullOrWhiteSpace($tsDetected)) { '#10B981' } else { '#F59E0B' }
+    $remoteHdr = New-Label $remoteBadgeTxt 11 $remoteBadgeColor $true
+    $remoteHdr.TextWrapping = 'Wrap'
+    $remoteHdr.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+    $remoteStack.Children.Add($remoteHdr) | Out-Null
+    $tunnelLbl = New-Label 'Optional HTTPS Tunnel URL (e.g. Cloudflare Tunnel / Tailscale Funnel):' 10.5 $mp.TextSecondary
+    $tunnelLbl.Margin = [System.Windows.Thickness]::new(0, 0, 0, 3)
+    $remoteStack.Children.Add($tunnelLbl) | Out-Null
+    $tunnelBox = [System.Windows.Controls.TextBox]::new()
+    $tunnelBox.Text = if ($script:Settings.Contains('CompanionTunnelUrl')) { [string]$script:Settings.CompanionTunnelUrl } else { '' }
+    $tunnelBox.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
+    $tunnelBox.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
+    $tunnelBox.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputText)
+    $tunnelBox.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
+    $remoteStack.Children.Add($tunnelBox) | Out-Null
+    $panelFolders.Children.Add($remoteCard) | Out-Null
+
     $pairCard = [System.Windows.Controls.Border]::new()
     $pairCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBg)
     $pairCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBorder)
@@ -1554,7 +1633,7 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $pairGrid.Children.Add($pairInner) | Out-Null
 
     # Highlighted 8-Letter Code & 6-Digit PIN Badge Cards
-    $badgesGrid = [System.Windows.Controls.UniformGrid]::new()
+    $badgesGrid = [System.Windows.Controls.Primitives.UniformGrid]::new()
     $badgesGrid.Columns = 2
     $badgesGrid.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
     $codeBadge = [System.Windows.Controls.Border]::new()
@@ -1741,37 +1820,34 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
         try {
             $cleanPcName = $pcNameBox.Text.Trim()
             if ([string]::IsNullOrWhiteSpace($cleanPcName)) { $cleanPcName = [string]$env:COMPUTERNAME }
+            $cleanTunnel = $tunnelBox.Text.Trim()
+            if ($cleanTunnel -and $cleanTunnel -notmatch '^https://') {
+                throw 'Tunnel URL must start with https:// (required to protect Bearer tokens over the internet).'
+            }
             $script:Settings['CompanionPcName'] = $cleanPcName
             $script:Settings['CompanionEnabled'] = ($enableChk.IsChecked -eq $true)
             $script:Settings['CompanionFullAccess'] = ($fullAccessChk.IsChecked -eq $true)
+            $script:Settings['CompanionTunnelUrl'] = $cleanTunnel
             Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 
-            # Export non-secret metadata + mount points of configured desktop cloud accounts for /api/v1/drives
-            $dataDir = Get-CompanionDataDirectory
-            $stateDir = Join-Path $dataDir 'state'
-            if (-not (Test-Path -LiteralPath $stateDir)) { [void](New-Item -ItemType Directory -Path $stateDir -Force) }
-            $accJsonPath = Join-Path $stateDir 'companion-accounts.json'
-            $accExport = @()
-            try {
-                if (Get-Command Get-CloudAccounts -ErrorAction SilentlyContinue) {
-                    foreach ($ca in @(Get-CloudAccounts)) {
-                        $mp = if ($ca.MountPoint) { [string]$ca.MountPoint } elseif ($ca.DriveLetter) { "$($ca.DriveLetter)\" } else { '' }
-                        $accExport += [ordered]@{
-                            Id = [string]$ca.Id
-                            ProviderId = [string]$ca.ProviderId
-                            DisplayName = [string]$ca.DisplayName
-                            MountPoint = $mp
-                            TotalBytes = 0
-                            UsedBytes = 0
-                            FreeBytes = 0
-                        }
-                    }
-                }
-            } catch { }
-            [System.IO.File]::WriteAllText($accJsonPath, (ConvertTo-Json -InputObject $accExport -Depth 4), [System.Text.UTF8Encoding]::new($false))
+            # Export non-secret metadata + mount points of configured desktop cloud accounts for /api/v1/drives (StrictMode-safe!)
+            $accJsonPath = Export-CompanionAccountsMetadata
 
             $desiredPort = if ($script:Settings.Contains('CompanionPort') -and [int]$script:Settings.CompanionPort -gt 0) { [int]$script:Settings.CompanionPort } else { 0 }
-            $null = Start-CompanionServer -Port $desiredPort -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AccountsJsonPath $accJsonPath
+            $srvStarted = $null
+            try {
+                $srvStarted = Start-CompanionServer -Port $desiredPort -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl $cleanTunnel -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AccountsJsonPath $accJsonPath
+            } catch {
+                if ($desiredPort -gt 0) {
+                    $srvStarted = Start-CompanionServer -Port 0 -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl $cleanTunnel -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AccountsJsonPath $accJsonPath
+                } else {
+                    throw
+                }
+            }
+            if ($srvStarted -and [int]$srvStarted.Port -gt 0 -and [int]$srvStarted.Port -ne $desiredPort) {
+                $script:Settings['CompanionPort'] = [int]$srvStarted.Port
+                Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+            }
 
             $started = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/pair/start' -Body @{}
             $codeValLbl.Text = [string]$started.pairingCode
@@ -1819,6 +1895,7 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     [void]$dlg.ShowDialog()
     } finally {
         $script:ActiveModalOpen = $false
+        if (Get-Command Update-MobileCompanionCard -ErrorAction SilentlyContinue) { Update-MobileCompanionCard }
     }
 }
 
@@ -2375,6 +2452,127 @@ $bannerChipsStack.VerticalAlignment = 'Center'
 $bannerGrid.Children.Add($bannerChipsStack) | Out-Null
 
 $content.Children.Add($drivesSummaryBanner) | Out-Null
+
+# ==============================================================================
+# CONNECTED MOBILE COMPANION CARD (Home Page - single-glance phone status & revoke)
+# ==============================================================================
+$mobileCompanionCard = [System.Windows.Controls.Border]::new()
+$mobileCompanionCard.CornerRadius = [System.Windows.CornerRadius]::new(10)
+$mobileCompanionCard.Padding = [System.Windows.Thickness]::new(14, 10, 14, 10)
+$mobileCompanionCard.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+$mobileCompanionCard.BorderThickness = [System.Windows.Thickness]::new(1)
+$mobileCompanionCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$mobileCompanionCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
+
+$mcGrid = [System.Windows.Controls.Grid]::new()
+$mcCol0 = [System.Windows.Controls.ColumnDefinition]::new(); $mcCol0.Width = [System.Windows.GridLength]::Auto
+$mcCol1 = [System.Windows.Controls.ColumnDefinition]::new(); $mcCol1.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+$mcCol2 = [System.Windows.Controls.ColumnDefinition]::new(); $mcCol2.Width = [System.Windows.GridLength]::Auto
+$mcGrid.ColumnDefinitions.Add($mcCol0)
+$mcGrid.ColumnDefinitions.Add($mcCol1)
+$mcGrid.ColumnDefinitions.Add($mcCol2)
+$mobileCompanionCard.Child = $mcGrid
+
+$mcDot = New-Label ([char]::ConvertFromUtf32(0x25CF)) 13 '#64748B' $true
+$mcDot.VerticalAlignment = 'Center'
+$mcDot.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+[System.Windows.Controls.Grid]::SetColumn($mcDot, 0)
+$mcGrid.Children.Add($mcDot) | Out-Null
+
+$mcTextStack = [System.Windows.Controls.StackPanel]::new()
+$mcTextStack.VerticalAlignment = 'Center'
+[System.Windows.Controls.Grid]::SetColumn($mcTextStack, 1)
+$mcGrid.Children.Add($mcTextStack) | Out-Null
+$mcTitleLbl = New-Label 'No mobile device connected' 12.5 $script:Palette.TextPrimary $true
+$mcSubLbl = New-Label 'Click Pair Phone to connect your Android device over X25519 QR.' 11 $script:Palette.TextSecondary
+$mcTextStack.Children.Add($mcTitleLbl) | Out-Null
+$mcTextStack.Children.Add($mcSubLbl) | Out-Null
+
+$mcBtns = [System.Windows.Controls.StackPanel]::new()
+$mcBtns.Orientation = 'Horizontal'
+$mcBtns.VerticalAlignment = 'Center'
+[System.Windows.Controls.Grid]::SetColumn($mcBtns, 2)
+$mcGrid.Children.Add($mcBtns) | Out-Null
+
+$mcManageBtn = [System.Windows.Controls.Button]::new()
+$mcManageBtn.Content = 'Manage'
+$mcManageBtn.FontWeight = 'SemiBold'
+$mcManageBtn.FontSize = 11.5
+$mcManageBtn.Padding = [System.Windows.Thickness]::new(11, 5, 11, 5)
+$mcManageBtn.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+$mcManageBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#2563EB')
+$mcManageBtn.Foreground = [System.Windows.Media.Brushes]::White
+$mcManageBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$mcManageBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$mcManageBtn.Add_Click({
+    try { Show-PairMobileDeviceModal -Owner $window } catch { }
+})
+$mcBtns.Children.Add($mcManageBtn) | Out-Null
+
+$mcRevokeBtn = [System.Windows.Controls.Button]::new()
+$mcRevokeBtn.Content = 'Revoke'
+$mcRevokeBtn.FontWeight = 'SemiBold'
+$mcRevokeBtn.FontSize = 11.5
+$mcRevokeBtn.Padding = [System.Windows.Thickness]::new(11, 5, 11, 5)
+$mcRevokeBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#DC2626')
+$mcRevokeBtn.Foreground = [System.Windows.Media.Brushes]::White
+$mcRevokeBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$mcRevokeBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$mcRevokeBtn.Visibility = 'Collapsed'
+$mcRevokeBtn.Tag = ''
+$mcRevokeBtn.Add_Click({
+    $devId = [string]$mcRevokeBtn.Tag
+    if ([string]::IsNullOrWhiteSpace($devId)) { return }
+    $srvInfo = Get-CompanionServerInfo
+    if ($srvInfo.Running) {
+        try { $null = Invoke-CompanionAdminRequest -Method 'DELETE' -Path "/api/v1/devices/$devId" } catch { }
+    }
+    $null = Remove-CompanionPairedDevice -DeviceId $devId
+    Update-MobileCompanionCard
+})
+$mcBtns.Children.Add($mcRevokeBtn) | Out-Null
+
+$content.Children.Add($mobileCompanionCard) | Out-Null
+
+function Update-MobileCompanionCard {
+    try {
+        $devices = @(Get-CompanionPairedDevices)
+        $srv = Get-CompanionServerInfo
+        $p = $script:Palette
+        $mobileCompanionCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.CardBg)
+        $mobileCompanionCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.CardBorder)
+        $mcTitleLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
+        $mcSubLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary)
+        if ($devices.Count -eq 0) {
+            $mcDot.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#64748B')
+            $mcTitleLbl.Text = 'No mobile device connected'
+            $mcSubLbl.Text = if ($srv.Running) { "Companion server listening on port $($srv.Port) - click Pair Phone to connect." } else { 'Click Pair Phone to connect your Android device over X25519 QR.' }
+            $mcRevokeBtn.Visibility = 'Collapsed'
+            $mcRevokeBtn.Tag = ''
+            $mcManageBtn.Content = 'Pair Phone'
+        } else {
+            # Show most recently active mobile device on Home (extra devices accessible via Manage)
+            $sorted = @($devices | Sort-Object { [string]$_.LastSeenAt } -Descending)
+            $d = $sorted[0]
+            $seenText = 'recently'
+            if (-not [string]::IsNullOrWhiteSpace([string]$d.LastSeenAt)) {
+                try {
+                    $dtLocal = [DateTime]::Parse([string]$d.LastSeenAt).ToLocalTime()
+                    $seenText = $dtLocal.ToString('dd MMM, hh:mm tt')
+                } catch { }
+            }
+            $extra = if ($devices.Count -gt 1) { " (+$($devices.Count - 1) more in Manage)" } else { '' }
+            $srvText = if ($srv.Running) { "Server Live (:$($srv.Port))" } else { 'Server Standby' }
+            $mcDot.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($(if ($srv.Running) { '#10B981' } else { '#F59E0B' }))
+            $mcTitleLbl.Text = "Connected Mobile: $($d.Name) [$($d.Mode)]$extra"
+            $mcSubLbl.Text = "Last activity: $seenText  |  $srvText"
+            $mcRevokeBtn.Tag = [string]$d.Id
+            $mcRevokeBtn.Visibility = 'Visible'
+            $mcManageBtn.Content = 'Manage'
+        }
+    } catch { }
+}
+Update-MobileCompanionCard
 
 # ==============================================================================
 # LIVE BACKGROUND TRANSFER ACTIVITY MONITOR
@@ -7684,7 +7882,8 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
     }
     if ($starBarLabel) { $starBarLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
     if ($starBarDismissBtn) { $starBarDismissBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
-    foreach ($ubtn in @($updateNotesBtn, $optCheckUpdatesBtn, $optStarGithubBtn, $helpStarBtn, $helpCheckUpdateBtn, $starBarActionBtn, $pairPhoneBtn)) {
+    if (Get-Command Update-MobileCompanionCard -ErrorAction SilentlyContinue) { Update-MobileCompanionCard }
+    foreach ($ubtn in @($updateNotesBtn, $optCheckUpdatesBtn, $optStarGithubBtn, $helpStarBtn, $helpCheckUpdateBtn, $starBarActionBtn)) {
         if ($ubtn) {
             $ubtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.ButtonBorder)
             if ($ubtn -eq $optStarGithubBtn) {
@@ -13042,6 +13241,7 @@ $timer.Add_Tick({
         $refreshInterval = if ($script:StartupAutoMountPending -or $script:StartupAutoMountWorker) { 1 } else { 4 }
         if (([DateTime]::UtcNow - $script:LastFullUpdate).TotalSeconds -ge $refreshInterval) {
             Update-AllUIState
+            if (Get-Command Update-MobileCompanionCard -ErrorAction SilentlyContinue) { Update-MobileCompanionCard }
             $script:LastFullUpdate = [DateTime]::UtcNow
         }
     } elseif (-not $window.IsVisible) {
@@ -13072,6 +13272,46 @@ $timer.Add_Tick({
     }
 })
 $timer.Start()
+
+# Auto-start Companion Server in background when user opted in & has paired mobile device(s)
+try {
+    $keepCompanion = $script:Settings.Contains('CompanionEnabled') -and [bool]$script:Settings.CompanionEnabled
+    $existingPaired = @(Get-CompanionPairedDevices)
+    if ($keepCompanion -and $existingPaired.Count -gt 0 -and -not (Get-CompanionServerInfo).Running) {
+        $autoAccJson = Export-CompanionAccountsMetadata
+        $autoPort = if ($script:Settings.Contains('CompanionPort') -and [int]$script:Settings.CompanionPort -gt 0) { [int]$script:Settings.CompanionPort } else { 0 }
+        $autoName = if ($script:Settings.Contains('CompanionPcName') -and -not [string]::IsNullOrWhiteSpace([string]$script:Settings.CompanionPcName)) { [string]$script:Settings.CompanionPcName } else { [string]$env:COMPUTERNAME }
+        $autoFull = $script:Settings.Contains('CompanionFullAccess') -and [bool]$script:Settings.CompanionFullAccess
+        $autoSrv = $null
+        try {
+            $autoSrv = Start-CompanionServer -Port $autoPort -PcName $autoName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:$autoFull -AccountsJsonPath $autoAccJson
+        } catch {
+            if ($autoPort -gt 0) {
+                $autoSrv = Start-CompanionServer -Port 0 -PcName $autoName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:$autoFull -AccountsJsonPath $autoAccJson
+            } else {
+                throw
+            }
+        }
+        if ($autoSrv -and [int]$autoSrv.Port -gt 0 -and [int]$autoSrv.Port -ne $autoPort) {
+            $script:Settings['CompanionPort'] = [int]$autoSrv.Port
+            try { Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues } catch { }
+        }
+        Update-MobileCompanionCard
+    }
+} catch {
+    try {
+        $autoErr = if ($_.Exception) { Format-SanitizedDiagnosticMessage $_.Exception.Message } else { 'Unknown companion auto-start error' }
+        $autoLogDir = Join-Path $env:LOCALAPPDATA 'NSCloudDrive\logs'
+        if (Test-Path -LiteralPath $autoLogDir) {
+            $autoLine = ([ordered]@{
+                timestampUtc = [DateTime]::UtcNow.ToString('o')
+                event = 'companion_autostart_error'
+                message = $autoErr
+            } | ConvertTo-Json -Compress)
+            Add-Content -LiteralPath (Join-Path $autoLogDir 'startup-restore.jsonl') -Value $autoLine -Encoding UTF8 -ErrorAction SilentlyContinue
+        }
+    } catch { }
+}
 
 if ($MyInvocation.InvocationName -ne '.') {
     Invoke-MemoryTrim

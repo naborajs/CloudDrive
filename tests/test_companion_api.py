@@ -484,6 +484,56 @@ class CompanionApiTests(unittest.TestCase):
         grant = cs.decrypt_envelope(shared_key, json.loads(s2_raw)["envelope"], expected_purpose="grant")
         self.assertTrue(grant["token"].startswith("nscd_dev_"))
 
+    def test_streaming_upload_status_cancel_and_health_endpoints(self):
+        _, token, _ = self._pair_device(mode="pc-bridge", name="Stream Phone")
+        auth = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+        # Health includes endpoints list
+        code, _, h_raw = self.req("GET", "/api/v1/health")
+        self.assertEqual(code, 200)
+        h = json.loads(h_raw)
+        self.assertIsInstance(h.get("endpoints"), list)
+
+        # Streaming upload without pre-hashed sha256 (for 100 GB+ files)
+        payload = b"hello streaming 100gb-ready world!"
+        code, _, init_raw = self.req(
+            "POST",
+            "/api/v1/upload/init",
+            json.dumps({"drive": "pc_1", "path": "streamed.txt", "size": len(payload), "sha256": "", "streaming": True}).encode("utf-8"),
+            auth,
+        )
+        self.assertEqual(code, 200)
+        uid = json.loads(init_raw)["uploadId"]
+
+        code, _, _ = self.req("PUT", f"/api/v1/upload/chunk?uploadId={uid}&offset=0", payload[:10], {"Authorization": f"Bearer {token}"})
+        self.assertEqual(code, 200)
+
+        code, _, st_raw = self.req("GET", f"/api/v1/upload/status/{uid}", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(st_raw)["bytesWritten"], 10)
+
+        code, _, _ = self.req("PUT", f"/api/v1/upload/chunk?uploadId={uid}&offset=10", payload[10:], {"Authorization": f"Bearer {token}"})
+        self.assertEqual(code, 200)
+
+        code, _, done_raw = self.req("POST", "/api/v1/upload/complete", json.dumps({"uploadId": uid}).encode("utf-8"), auth)
+        self.assertEqual(code, 200)
+        done = json.loads(done_raw)
+        self.assertEqual(done["sha256"], hashlib.sha256(payload).hexdigest())
+
+        # Cancel cleans up partial session immediately
+        code, _, init2 = self.req(
+            "POST",
+            "/api/v1/upload/init",
+            json.dumps({"drive": "pc_1", "path": "abort.bin", "size": 100, "sha256": "", "streaming": True}).encode("utf-8"),
+            auth,
+        )
+        uid2 = json.loads(init2)["uploadId"]
+        code, _, c_raw = self.req("POST", "/api/v1/upload/cancel", json.dumps({"uploadId": uid2}).encode("utf-8"), auth)
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(c_raw)["cancelled"])
+        code, _, _ = self.req("GET", f"/api/v1/upload/status/{uid2}", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

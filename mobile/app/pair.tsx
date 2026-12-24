@@ -115,12 +115,17 @@ export default function PairScreen() {
             // PC-bridge still succeeds if sync bundle unavailable
           }
         }
+        const healthInfo = await authed.health().catch(() => null);
+        const allEndpoints = Array.from(
+          new Set([endpoint, ...(healthInfo?.endpoints ?? [])].filter((u) => /^https?:\/\//i.test(u)))
+        );
         await completeRealPairing(
           {
             id: grant.deviceId,
             name: pcName,
             mode: grant.mode,
             endpoint,
+            endpoints: allEndpoints,
             pairedAtUtc: grant.pairedAt || new Date().toISOString(),
           },
           grant.token,

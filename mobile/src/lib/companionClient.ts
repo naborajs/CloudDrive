@@ -119,6 +119,69 @@ export async function resolvePairingCodeViaRelay(
   }
 }
 
+export type EndpointTransport = 'LAN' | 'Tailscale' | 'Tunnel' | 'Offline';
+
+export function classifyEndpointTransport(endpoint: string): EndpointTransport {
+  const clean = String(endpoint || '').trim().toLowerCase();
+  if (!clean) return 'Offline';
+  if (clean.startsWith('https://')) return 'Tunnel';
+  try {
+    const match = clean.match(/^https?:\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::|\/|$)/);
+    if (match) {
+      const a = Number(match[1]);
+      const b = Number(match[2]);
+      if (a === 100 && b >= 64 && b <= 127) return 'Tailscale';
+      return 'LAN';
+    }
+  } catch {
+    // ignore
+  }
+  return clean.startsWith('http://') ? 'LAN' : 'Offline';
+}
+
+export async function resolveBestEndpoint(
+  endpoints: string[],
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 3500
+): Promise<{ endpoint: string; pcName: string; endpoints: string[]; transport: EndpointTransport }> {
+  const unique = Array.from(
+    new Set(endpoints.map((e) => normalizeEndpoint(e)).filter((e) => /^https?:\/\//i.test(e)))
+  );
+  if (unique.length === 0) {
+    throw new Error('No saved PC endpoints.');
+  }
+  const results = await Promise.allSettled(
+    unique.map(async (ep) => {
+      const client = new CompanionApiClient({ endpoint: ep, fetchImpl, timeoutMs });
+      const h = await client.health();
+      if (!h.ok) throw new Error('unhealthy');
+      return {
+        endpoint: ep,
+        pcName: h.pcName || 'Desktop PC',
+        endpoints:
+          Array.isArray(h.endpoints) && h.endpoints.length > 0
+            ? Array.from(
+                new Set(
+                  h.endpoints
+                    .filter((e): e is string => typeof e === 'string' && /^https?:\/\//i.test(e.trim()))
+                    .map((e) => normalizeEndpoint(e))
+                )
+              )
+            : unique,
+        transport: classifyEndpointTransport(ep),
+      };
+    })
+  );
+  const rank: Record<EndpointTransport, number> = { LAN: 0, Tailscale: 1, Tunnel: 2, Offline: 9 };
+  const ok = results
+    .filter((r): r is PromiseFulfilledResult<{ endpoint: string; pcName: string; endpoints: string[]; transport: EndpointTransport }> => r.status === 'fulfilled')
+    .map((r) => r.value)
+    .sort((a, b) => rank[a.transport] - rank[b.transport]);
+  if (ok.length > 0) return ok[0];
+  const firstErr = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  throw new Error(firstErr?.reason instanceof Error ? firstErr.reason.message : 'All endpoints unreachable');
+}
+
 export async function findReachableEndpoint(
   endpoints: string[],
   fetchImpl: typeof fetch = fetch,
@@ -187,7 +250,15 @@ export class CompanionApiClient {
     }
   }
 
-  health(): Promise<{ ok: boolean; protocol: string; pcName?: string; fullAccess?: boolean; cryptoAvailable: boolean }> {
+  health(): Promise<{
+    ok: boolean;
+    protocol: string;
+    pcName?: string;
+    fullAccess?: boolean;
+    cryptoAvailable: boolean;
+    endpoints?: string[];
+    tunnelUrl?: string;
+  }> {
     return this.requestJson('/api/v1/health');
   }
 
@@ -254,11 +325,35 @@ export class CompanionApiClient {
     return this.requestJson('/api/v1/transfers');
   }
 
-  initUpload(drive: string, path: string, size: number, sha256: string): Promise<{ uploadId: string }> {
+  initUpload(
+    drive: string,
+    path: string,
+    size: number,
+    sha256: string,
+    opts?: { streaming?: boolean }
+  ): Promise<{ uploadId: string }> {
     return this.requestJson('/api/v1/upload/init', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ drive, path, size, sha256 }),
+      body: JSON.stringify({
+        drive,
+        path,
+        size,
+        sha256: opts?.streaming ? sha256 || '' : sha256,
+        streaming: Boolean(opts?.streaming),
+      }),
+    });
+  }
+
+  uploadStatus(uploadId: string): Promise<{ uploadId: string; bytesWritten: number; expectedSize: number }> {
+    return this.requestJson(`/api/v1/upload/status/${encodeURIComponent(uploadId)}`);
+  }
+
+  cancelUpload(uploadId: string): Promise<{ ok: boolean; cancelled: boolean }> {
+    return this.requestJson('/api/v1/upload/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uploadId }),
     });
   }
 

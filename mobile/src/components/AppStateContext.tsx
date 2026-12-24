@@ -11,7 +11,13 @@ import {
   clearCachedReadyApk,
   getCachedReadyApk,
 } from '../lib/apkInstaller';
-import { CompanionApiClient, CompanionDrive } from '../lib/companionClient';
+import {
+  classifyEndpointTransport,
+  CompanionApiClient,
+  CompanionDrive,
+  EndpointTransport,
+  resolveBestEndpoint,
+} from '../lib/companionClient';
 import {
   clearAllCachedFiles,
   DEFAULT_MAX_CACHE_BYTES,
@@ -39,6 +45,7 @@ export interface PairedDeviceEntry {
   name: string;
   mode: 'pc-bridge' | 'e2ee-sync';
   endpoint: string;
+  endpoints?: string[];
   pairedAtUtc: string;
 }
 
@@ -67,6 +74,10 @@ export interface MonitoredShareLink {
 export interface PublicAppStats {
   totalInstalls: number | null;
   active30d: number | null;
+  desktopInstalls: number | null;
+  mobileInstalls: number | null;
+  windowsInstalls: number | null;
+  linuxInstalls: number | null;
   githubDownloads: number | null;
 }
 
@@ -121,6 +132,7 @@ interface AppStateContextValue {
   ) => Promise<void>;
   revokePairedDevice: (id: string) => Promise<{ ok: boolean; message: string }>;
   deviceOnlineMap: Record<string, boolean>;
+  deviceTransportMap: Record<string, EndpointTransport>;
   remoteDrives: RemoteDriveItem[];
   drivesRefreshing: boolean;
   drivesError: string | null;
@@ -178,6 +190,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [telemetryEnabled, setTelemetryEnabledState] = useState(true);
   const [pairedDevices, setPairedDevices] = useState<PairedDeviceEntry[]>([]);
   const [deviceOnlineMap, setDeviceOnlineMap] = useState<Record<string, boolean>>({});
+  const [deviceTransportMap, setDeviceTransportMap] = useState<Record<string, EndpointTransport>>({});
   const [remoteDrives, setRemoteDrives] = useState<RemoteDriveItem[]>([]);
   const [drivesRefreshing, setDrivesRefreshing] = useState(false);
   const [drivesError, setDrivesError] = useState<string | null>(null);
@@ -198,6 +211,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [publicStats, setPublicStats] = useState<PublicAppStats>({
     totalInstalls: null,
     active30d: null,
+    desktopInstalls: null,
+    mobileInstalls: null,
+    windowsInstalls: null,
+    linuxInstalls: null,
     githubDownloads: null,
   });
 
@@ -350,6 +367,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     if (pairedDevices.length === 0) {
       setRemoteDrives([]);
       setDeviceOnlineMap({});
+      setDeviceTransportMap({});
       setDrivesError(null);
       return;
     }
@@ -357,32 +375,55 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setDrivesError(null);
     const nextDrives: RemoteDriveItem[] = [];
     const nextOnline: Record<string, boolean> = {};
+    const nextTransport: Record<string, EndpointTransport> = {};
+    const updatedDevices = new Map<string, { endpoint: string; endpoints: string[] }>();
     let lastErr: string | null = null;
     for (const dev of pairedDevices) {
       const token = await getDeviceToken(dev.id);
       if (!token) {
         nextOnline[dev.id] = false;
+        nextTransport[dev.id] = 'Offline';
         lastErr = `Missing secure token for ${dev.name}. Please pair again.`;
         continue;
       }
-      const client = new CompanionApiClient({ endpoint: dev.endpoint, bearerToken: token, timeoutMs: 6000 });
+      const candidates = Array.from(new Set([dev.endpoint, ...(dev.endpoints ?? [])].filter(Boolean)));
       try {
+        const best = await resolveBestEndpoint(candidates);
+        const mergedEps = Array.from(new Set([best.endpoint, ...best.endpoints, ...candidates])).sort();
+        const prevEps = Array.from(new Set((dev.endpoints ?? [dev.endpoint]).filter(Boolean))).sort();
+        const epsChanged =
+          mergedEps.length !== prevEps.length || mergedEps.some((v, idx) => v !== prevEps[idx]);
+        if (best.endpoint !== dev.endpoint || epsChanged) {
+          updatedDevices.set(dev.id, { endpoint: best.endpoint, endpoints: mergedEps });
+        }
+        const client = new CompanionApiClient({ endpoint: best.endpoint, bearerToken: token, timeoutMs: 6000 });
         const res = await client.listDrives();
         nextOnline[dev.id] = true;
+        nextTransport[dev.id] = best.transport;
         for (const d of res.drives ?? []) {
           nextDrives.push({
             ...d,
             deviceId: dev.id,
             deviceName: dev.name,
-            endpoint: dev.endpoint,
+            endpoint: best.endpoint,
           });
         }
       } catch (err) {
         nextOnline[dev.id] = false;
+        nextTransport[dev.id] = 'Offline';
         lastErr = `${dev.name} offline (${err instanceof Error ? err.message : 'unreachable'})`;
       }
     }
+    if (updatedDevices.size > 0) {
+      setPairedDevices((prev) =>
+        prev.map((d) => {
+          const upd = updatedDevices.get(d.id);
+          return upd ? { ...d, endpoint: upd.endpoint, endpoints: upd.endpoints } : d;
+        })
+      );
+    }
     setDeviceOnlineMap(nextOnline);
+    setDeviceTransportMap(nextTransport);
     // Keep last-known drives visible offline so one-time paired drives never disappear when PC sleeps!
     setRemoteDrives((prev) => {
       const onlineIds = new Set(Object.keys(nextOnline).filter((k) => nextOnline[k]));
@@ -413,7 +454,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // 5-minute cooldown prevents hammering GitHub API on quick app switches.
     if (!force && now - lastUpdateCheckMsRef.current < 5 * 60 * 1000) return;
     lastUpdateCheckMsRef.current = now;
-    const appVer = Constants.expoConfig?.version ?? '2.2.5';
+    const appVer = Constants.expoConfig?.version ?? '2.2.6';
     try {
       const res = await checkForAppUpdate(appVer);
       if (res.hasUpdate) {
@@ -484,9 +525,31 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           0
         );
       }
+      const total = typeof sData?.total_installs === 'number' ? sData.total_installs : null;
+      const win = typeof sData?.windows_installs === 'number' ? sData.windows_installs : null;
+      const lin = typeof sData?.linux_installs === 'number' ? sData.linux_installs : null;
+      const androidNum = typeof sData?.android_installs === 'number' ? sData.android_installs : null;
+      const iosNum = typeof sData?.ios_installs === 'number' ? sData.ios_installs : null;
+      const mobExplicit =
+        typeof sData?.mobile_installs === 'number'
+          ? sData.mobile_installs
+          : androidNum !== null || iosNum !== null
+            ? (androidNum ?? 0) + (iosNum ?? 0)
+            : null;
+      const desktop = win !== null || lin !== null ? Number(win || 0) + Number(lin || 0) : null;
+      const mobile =
+        mobExplicit !== null
+          ? mobExplicit
+          : total !== null && desktop !== null
+            ? Math.max(0, total - desktop)
+            : null;
       setPublicStats({
-        totalInstalls: typeof sData?.total_installs === 'number' ? sData.total_installs : null,
+        totalInstalls: total,
         active30d: typeof sData?.active_30d === 'number' ? sData.active_30d : null,
+        desktopInstalls: desktop,
+        mobileInstalls: mobile,
+        windowsInstalls: win,
+        linuxInstalls: lin,
         githubDownloads: dlCount,
       });
     });
@@ -498,7 +561,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.5';
+    const appVer = Constants.expoConfig?.version ?? '2.2.6';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
 
@@ -535,8 +598,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           // Non-fatal
         }
       }
-      setPairedDevices((prev) => [device, ...prev.filter((x) => x.id !== device.id)]);
+      setPairedDevices((prev) => [
+        {
+          ...device,
+          endpoints: Array.from(new Set([device.endpoint, ...(device.endpoints ?? [])].filter(Boolean))),
+        },
+        ...prev.filter((x) => x.id !== device.id),
+      ]);
       setDeviceOnlineMap((prev) => ({ ...prev, [device.id]: true }));
+      setDeviceTransportMap((prev) => ({ ...prev, [device.id]: classifyEndpointTransport(device.endpoint) }));
       setRemoteDrives((prev) => [
         ...drives.map((d) => ({
           ...d,
@@ -573,6 +643,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setRemoteDrives((prev) => prev.filter((x) => x.deviceId !== id));
       setSyncedAccounts((prev) => prev.filter((x) => x.sourceDeviceId !== id));
       setDeviceOnlineMap((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setDeviceTransportMap((prev) => {
         const next = { ...prev };
         delete next[id];
         return next;
@@ -621,6 +696,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       completeRealPairing,
       revokePairedDevice,
       deviceOnlineMap,
+      deviceTransportMap,
       remoteDrives,
       drivesRefreshing,
       drivesError,

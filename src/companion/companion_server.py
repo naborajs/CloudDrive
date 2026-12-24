@@ -57,8 +57,8 @@ MAX_CODE_ATTEMPTS = 5
 MAX_JSON_BYTES = 1024 * 1024
 MAX_CHUNK_BYTES = 16 * 1024 * 1024
 MAX_ACTIVE_UPLOADS = 32
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024  # 10 GiB
-UPLOAD_TTL_SECONDS = 3600
+MAX_UPLOAD_BYTES = 250 * 1024 * 1024 * 1024  # 250 GiB
+UPLOAD_TTL_SECONDS = 86400  # 24h (refreshed on every chunk write)
 
 BLOCKED_ROOT_PREFIXES_POSIX = ("/etc", "/proc", "/sys", "/dev", "/boot", "/root")
 
@@ -943,14 +943,25 @@ class CompanionState:
                 })
         for acc in self.accounts_provider():
             if isinstance(acc, dict) and acc.get("Id"):
+                mp = str(acc.get("MountPoint") or "")
+                total = int(acc.get("TotalBytes") or 0)
+                used = int(acc.get("UsedBytes") or 0)
+                free = int(acc.get("FreeBytes") or 0)
+                online = bool(mp and os.path.isdir(mp))
+                if online and total <= 0:
+                    try:
+                        usage = shutil.disk_usage(mp)
+                        total, used, free = usage.total, usage.used, usage.free
+                    except OSError:
+                        pass
                 drives.append({
                     "id": str(acc["Id"]),
                     "provider": str(acc.get("ProviderId") or "cloud"),
                     "name": str(acc.get("DisplayName") or acc["Id"]),
-                    "totalBytes": int(acc.get("TotalBytes") or 0),
-                    "usedBytes": int(acc.get("UsedBytes") or 0),
-                    "freeBytes": int(acc.get("FreeBytes") or 0),
-                    "online": True,
+                    "totalBytes": total,
+                    "usedBytes": used,
+                    "freeBytes": free,
+                    "online": online,
                 })
         return drives
 
@@ -1069,6 +1080,7 @@ def make_companion_handler(state: CompanionState):
             qs = parse_qs(parsed.query)
 
             if path == "/api/v1/health":
+                eps = detect_lan_endpoints(state.bound_port, state.tunnel_url) if state.bound_port > 0 else []
                 self._send_json({
                     "ok": True,
                     "protocol": "v1",
@@ -1076,7 +1088,27 @@ def make_companion_handler(state: CompanionState):
                     "pcName": state.pc_name,
                     "fullAccess": state.full_access,
                     "cryptoAvailable": HAS_CRYPTOGRAPHY,
+                    "endpoints": eps,
+                    "tunnelUrl": state.tunnel_url,
                 })
+                return
+
+            if path.startswith("/api/v1/upload/status/"):
+                dev = self._require_device()
+                if not dev:
+                    return
+                uid = path[len("/api/v1/upload/status/"):].strip()
+                with state.lock:
+                    info = state.uploads.get(uid)
+                    if not info:
+                        self._send_json({"error": "Upload session not found"}, 404)
+                        return
+                    if info["deviceId"] != dev["id"]:
+                        self._send_json({"error": "Upload belongs to another device"}, 403)
+                        return
+                    bw = int(info.get("bytesWritten", 0))
+                    exp_sz = int(info.get("expectedSize", 0))
+                self._send_json({"uploadId": uid, "bytesWritten": bw, "expectedSize": exp_sz})
                 return
 
             if path == "/api/v1/pair/pending":
@@ -1358,12 +1390,16 @@ def make_companion_handler(state: CompanionState):
                 drive_id = str(body.get("drive", ""))
                 rel = str(body.get("path", ""))
                 expected_size = body.get("size")
+                streaming_mode = bool(body.get("streaming", False))
                 expected_sha = str(body.get("sha256", "")).strip().lower()
                 if isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size < 0 or expected_size > MAX_UPLOAD_BYTES:
                     self._send_json({"error": "Invalid size"}, 400)
                     return
-                if not re.match(r"^[0-9a-f]{64}$", expected_sha):
+                if not streaming_mode and not re.match(r"^[0-9a-f]{64}$", expected_sha):
                     self._send_json({"error": "Valid 64-char sha256 required"}, 400)
+                    return
+                if streaming_mode and expected_sha and not re.match(r"^[0-9a-f]{64}$", expected_sha):
+                    self._send_json({"error": "Invalid optional sha256"}, 400)
                     return
                 if not rel or rel.endswith(("/", "\\")):
                     self._send_json({"error": "Invalid destination path"}, 400)
@@ -1394,11 +1430,39 @@ def make_companion_handler(state: CompanionState):
                         "tempPath": temp_path,
                         "expectedSize": expected_size,
                         "expectedSha256": expected_sha,
+                        "streaming": streaming_mode,
                         "bytesWritten": 0,
                         "expiresAt": time.monotonic() + UPLOAD_TTL_SECONDS,
                         "lock": threading.Lock(),
                     }
                 self._send_json({"uploadId": upload_id})
+                return
+
+            if path == "/api/v1/upload/cancel":
+                dev = self._require_device()
+                if not dev:
+                    return
+                body = self._read_json()
+                if body is None:
+                    return
+                upload_id = str(body.get("uploadId", ""))
+                with state.lock:
+                    info = state.uploads.get(upload_id)
+                    if not info:
+                        self._send_json({"ok": True, "cancelled": False})
+                        return
+                    if info["deviceId"] != dev["id"]:
+                        self._send_json({"error": "Upload belongs to another device"}, 403)
+                        return
+                with info["lock"]:
+                    with state.lock:
+                        popped = state.uploads.pop(upload_id, None)
+                    if popped and os.path.isfile(popped["tempPath"]):
+                        try:
+                            os.unlink(popped["tempPath"])
+                        except OSError:
+                            pass
+                self._send_json({"ok": True, "cancelled": bool(popped)})
                 return
 
             if path == "/api/v1/upload/complete":
@@ -1435,7 +1499,7 @@ def make_companion_handler(state: CompanionState):
                             for block in iter(lambda: f.read(65536), b""):
                                 h.update(block)
                         actual_sha = h.hexdigest().lower()
-                        if not hmac.compare_digest(actual_sha, popped["expectedSha256"]):
+                        if popped["expectedSha256"] and not hmac.compare_digest(actual_sha, popped["expectedSha256"]):
                             os.unlink(temp_path)
                             self._send_json({"error": "SHA-256 verification failed"}, 400)
                             return
@@ -1521,6 +1585,7 @@ def make_companion_handler(state: CompanionState):
                     f.write(chunk)
                 with state.lock:
                     info["bytesWritten"] = max(info["bytesWritten"], offset + len(chunk))
+                    info["expiresAt"] = time.monotonic() + UPLOAD_TTL_SECONDS
                     state.bytes_received += len(chunk)
                 bw = info["bytesWritten"]
             self._send_json({"ok": True, "bytesWritten": bw})
@@ -1577,7 +1642,7 @@ if __name__ == "__main__":
         if not args.accounts_json or not os.path.isfile(args.accounts_json):
             return []
         try:
-            with open(args.accounts_json, "r", encoding="utf-8") as f:
+            with open(args.accounts_json, "r", encoding="utf-8-sig") as f:
                 data = json.load(f)
             return data if isinstance(data, list) else []
         except (OSError, ValueError):
