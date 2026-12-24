@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -22,6 +22,7 @@ import { getProviderIconSource } from '../../src/lib/providerIcons';
 import { CompanionApiClient } from '../../src/lib/companionClient';
 import { getDeviceToken } from '../../src/lib/secureTokens';
 import {
+  ApkInstallProgress,
   downloadAndInstallApkUpdate,
   isUpdateDownloadInFlight,
   subscribeUpdateProgress,
@@ -69,6 +70,14 @@ export default function DrivesScreen() {
   const [cloudInfoOpen, setCloudInfoOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [updateProg, setUpdateProg] = useState<ApkInstallProgress | null>(null);
+
+  useEffect(() => {
+    return subscribeUpdateProgress((p) => {
+      setUpdateProg(p);
+      if (p.stage === 'ready') refreshReadyApk().catch(() => {});
+    });
+  }, [refreshReadyApk]);
   const [clearingScope, setClearingScope] = useState<'Mobile' | 'PC' | 'Server' | null>(null);
 
   const showNotice = (msg: string, durationMs = 3500) => {
@@ -255,32 +264,56 @@ export default function DrivesScreen() {
 
         {availableUpdate?.hasUpdate &&
         dismissedUpdateVersion !== availableUpdate.latestVersion ? (
-          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.primary, borderRadius: theme.radius.card }]}>
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: readyApk ? '#10B981' : '#2563EB', borderRadius: theme.radius.card }]}>
             <View style={styles.row}>
               <View style={styles.info}>
                 <Text style={[styles.cardTitle, { color: c.foreground }]}>
-                  {readyApk ? `Update ready to install: v${availableUpdate.latestVersion}` : `Update available: v${availableUpdate.latestVersion}`}
-                </Text>
-                <Text style={[styles.cardSub, { color: c.mutedForeground }]}>
                   {readyApk
-                    ? 'Already downloaded & SHA-256 verified — no re-download needed.'
-                    : isUpdateDownloadInFlight(availableUpdate.latestVersion)
-                      ? 'Downloading in background...'
-                      : 'Downloads once in background with SHA-256 check.'}
+                    ? `Update ready to install: v${availableUpdate.latestVersion}`
+                    : updateProg?.stage === 'downloading' || updateProg?.stage === 'verifying'
+                      ? `Downloading v${availableUpdate.latestVersion} · ${updateProg.percent}%`
+                      : `Update available: v${availableUpdate.latestVersion}`}
+                </Text>
+                <Text style={[styles.cardSub, { color: updateProg?.stage === 'error' ? c.destructive : c.mutedForeground }]}>
+                  {readyApk
+                    ? 'Downloaded & SHA-256 verified — tap Install Now.'
+                    : updateProg?.message
+                      ? updateProg.message
+                      : isUpdateDownloadInFlight(availableUpdate.latestVersion)
+                        ? 'Downloading in background with live notification...'
+                        : 'Downloads in background with live progress & notification.'}
                 </Text>
               </View>
               <Pressable
+                disabled={
+                  !readyApk &&
+                  (updateProg?.stage === 'downloading' || updateProg?.stage === 'verifying')
+                }
                 onPress={() => {
                   playSfx('tap');
-                  const unsub = subscribeUpdateProgress((p) => showNotice(p.message));
                   downloadAndInstallApkUpdate(availableUpdate)
                     .then(() => refreshReadyApk().catch(() => {}))
-                    .finally(() => unsub());
+                    .catch(() => {});
                 }}
-                style={[styles.smBtn, { backgroundColor: readyApk ? '#10B981' : c.primary, borderRadius: 10 }]}
+                style={[
+                  styles.smBtn,
+                  {
+                    backgroundColor: readyApk ? '#10B981' : '#2563EB',
+                    borderRadius: 10,
+                    opacity:
+                      !readyApk &&
+                      (updateProg?.stage === 'downloading' || updateProg?.stage === 'verifying')
+                        ? 0.72
+                        : 1,
+                  },
+                ]}
               >
                 <Text style={[styles.smBtnText, { color: '#FFFFFF' }]}>
-                  {readyApk ? 'Install Now' : 'Download'}
+                  {readyApk
+                    ? 'Install Now'
+                    : updateProg?.stage === 'downloading' || updateProg?.stage === 'verifying'
+                      ? `${updateProg.percent}%`
+                      : 'Download'}
                 </Text>
               </Pressable>
               <Pressable
@@ -290,6 +323,19 @@ export default function DrivesScreen() {
                 <Text style={{ color: c.mutedForeground, fontSize: 12, fontWeight: '600' }}>Dismiss</Text>
               </Pressable>
             </View>
+            {!readyApk && (updateProg?.stage === 'downloading' || updateProg?.stage === 'verifying') ? (
+              <View style={[styles.barTrack, { backgroundColor: c.muted, marginTop: 8 }]}>
+                <View
+                  style={[
+                    styles.barFill,
+                    {
+                      width: `${Math.max(2, Math.min(100, updateProg.percent))}%`,
+                      backgroundColor: updateProg.stage === 'verifying' ? '#10B981' : '#2563EB',
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
           </View>
         ) : null}
 

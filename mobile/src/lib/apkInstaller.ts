@@ -10,11 +10,25 @@ import {
   UpdateCheckResult,
   verifyDigestMatch,
 } from './updateChecker';
+import {
+  notifyTransferComplete,
+  startKeepAliveService,
+  stopKeepAliveService,
+  updateKeepAliveService,
+} from './backgroundTransfer';
+import { requestNotificationPermission } from './notifications';
 
 export interface ApkInstallProgress {
   stage: 'downloading' | 'verifying' | 'ready' | 'installing' | 'error';
   percent: number;
   message: string;
+  bytesWritten?: number;
+  totalBytes?: number;
+}
+
+function formatMb(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export interface CachedReadyApk {
@@ -151,19 +165,39 @@ export async function launchCachedApkInstaller(ready: CachedReadyApk): Promise<{
 
 async function fetchExpectedSha256(update: UpdateCheckResult): Promise<string | undefined> {
   if (update.sha256Url && isTrustedReleaseUrl(update.sha256Url)) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    try {
-      const shaResp = await fetch(update.sha256Url, {
-        headers: { 'User-Agent': `NSCloudDrive-Mobile/${update.currentVersion}` },
-        signal: controller.signal,
-      });
-      if (shaResp.ok) {
-        const parsed = parseSha256Sidecar(await shaResp.text());
-        if (parsed) return parsed;
+    const cacheDir = FileSystem.cacheDirectory;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // Prefer native Android OkHttp (FileSystem.downloadAsync) to avoid RN AbortController redirect cancellations.
+      if (cacheDir) {
+        const tmpShaUri = `${cacheDir}nscd_sha_${Date.now()}_${attempt}.txt`;
+        try {
+          const dl = await FileSystem.downloadAsync(update.sha256Url, tmpShaUri);
+          if (dl.status >= 200 && dl.status < 300) {
+            const text = await FileSystem.readAsStringAsync(tmpShaUri);
+            const parsed = parseSha256Sidecar(text);
+            if (parsed) return parsed;
+          }
+        } catch {
+          // retry below
+        } finally {
+          await FileSystem.deleteAsync(tmpShaUri, { idempotent: true }).catch(() => {});
+        }
+      } else {
+        try {
+          const shaResp = await fetch(update.sha256Url, {
+            headers: { 'User-Agent': `NSCloudDrive-Mobile/${update.currentVersion}` },
+          });
+          if (shaResp.ok) {
+            const parsed = parseSha256Sidecar(await shaResp.text());
+            if (parsed) return parsed;
+          }
+        } catch {
+          // retry below
+        }
       }
-    } finally {
-      clearTimeout(timer);
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      }
     }
   }
   if (update.expectedSha256 && /^[0-9a-f]{64}$/i.test(update.expectedSha256)) {
@@ -216,16 +250,32 @@ export async function downloadAndInstallApkUpdate(
 
     inFlightVersion = update.latestVersion;
     inFlightDownload = (async (): Promise<{ ok: boolean; reason: string; ready?: CachedReadyApk }> => {
+      await requestNotificationPermission().catch(() => {});
+      let keepAliveStarted = false;
+      let lastNotifMs = 0;
+      const updateNotif = (title: string, body: string, pct: number, force = false) => {
+        const now = Date.now();
+        if (!keepAliveStarted) {
+          keepAliveStarted = true;
+          lastNotifMs = now;
+          startKeepAliveService(title, body, pct);
+        } else if (force || now - lastNotifMs >= 500) {
+          lastNotifMs = now;
+          updateKeepAliveService(title, body, pct);
+        }
+      };
+
       try {
-        emit({ stage: 'downloading', percent: 0, message: 'Fetching SHA-256 checksum...' });
+        emit({ stage: 'downloading', percent: 0, message: `Preparing update v${update.latestVersion}...` });
+        updateNotif(`Downloading NS Cloud Drive v${update.latestVersion}`, 'Checking SHA-256 checksum...', -1, true);
         const expectedSha = await fetchExpectedSha256(update);
         if (!expectedSha) {
           emit({
             stage: 'error',
             percent: 0,
-            message: 'Verified SHA-256 checksum unavailable. Opening GitHub release instead.',
+            message: 'Could not fetch SHA-256 checksum. Tap Retry or open GitHub.',
           });
-          await Linking.openURL(update.releaseUrl).catch(() => {});
+          notifyTransferComplete('Update download failed', `Could not verify checksum for v${update.latestVersion}. Tap to retry.`);
           return { ok: false, reason: 'missing_sha256' };
         }
 
@@ -247,15 +297,29 @@ export async function downloadAndInstallApkUpdate(
         }
 
         if (!skipDownload) {
-          emit({ stage: 'downloading', percent: 5, message: `Downloading v${update.latestVersion}...` });
+          emit({ stage: 'downloading', percent: 2, message: `Downloading v${update.latestVersion} (2%)...` });
+          updateNotif(`Downloading NS Cloud Drive v${update.latestVersion}`, 'Starting download...', 2, true);
+          let lastEmitMs = 0;
           const resumable = FileSystem.createDownloadResumable(
             update.apkUrl!,
             destUri,
             {},
             (prog) => {
+              const now = Date.now();
               if (prog.totalBytesExpectedToWrite > 0) {
-                const pct = Math.min(98, Math.round((prog.totalBytesWritten / prog.totalBytesExpectedToWrite) * 100));
-                emit({ stage: 'downloading', percent: pct, message: `Downloading v${update.latestVersion} (${pct}%)...` });
+                const pct = Math.min(98, Math.max(1, Math.round((prog.totalBytesWritten / prog.totalBytesExpectedToWrite) * 100)));
+                const sizeText = `${formatMb(prog.totalBytesWritten)} / ${formatMb(prog.totalBytesExpectedToWrite)}`;
+                if (now - lastEmitMs >= 250 || pct >= 98) {
+                  lastEmitMs = now;
+                  emit({
+                    stage: 'downloading',
+                    percent: pct,
+                    message: `Downloading v${update.latestVersion} · ${pct}% (${sizeText})`,
+                    bytesWritten: prog.totalBytesWritten,
+                    totalBytes: prog.totalBytesExpectedToWrite,
+                  });
+                }
+                updateNotif(`Downloading v${update.latestVersion} (${pct}%)`, `${sizeText} · runs in background`, pct);
               }
             }
           );
@@ -265,11 +329,13 @@ export async function downloadAndInstallApkUpdate(
           }
         }
 
-        emit({ stage: 'verifying', percent: 99, message: 'Verifying SHA-256 (low-memory stream)...' });
+        emit({ stage: 'verifying', percent: 99, message: 'Verifying SHA-256 checksum...' });
+        updateNotif(`Verifying NS Cloud Drive v${update.latestVersion}`, 'Checking SHA-256 integrity...', 99, true);
         const actualSha = await computeFileSha256Streaming(destUri);
         if (!verifyDigestMatch(expectedSha, actualSha)) {
           await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
           emit({ stage: 'error', percent: 0, message: 'SHA-256 checksum mismatch. Update aborted.' });
+          notifyTransferComplete('Update verification failed', `Checksum mismatch for v${update.latestVersion}.`);
           return { ok: false, reason: 'sha256_mismatch' };
         }
 
@@ -283,15 +349,23 @@ export async function downloadAndInstallApkUpdate(
           savedAtUtc: new Date().toISOString(),
         };
         await AsyncStorage.setItem(READY_APK_KEY, JSON.stringify(readyRec)).catch(() => {});
-        emit({ stage: 'ready', percent: 100, message: `v${update.latestVersion} downloaded & verified — tap Install anytime!` });
+        emit({ stage: 'ready', percent: 100, message: `v${update.latestVersion} ready — tap Install Now!` });
+        notifyTransferComplete(
+          `Update v${update.latestVersion} ready`,
+          'Download complete & verified. Tap to install NS Cloud Drive.'
+        );
 
         const installRes = await launchCachedApkInstaller(readyRec);
         return { ...installRes, ready: readyRec };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'install_failed';
-        emit({ stage: 'error', percent: 0, message: `Update error (${msg}). Tap Install to retry.` });
+        emit({ stage: 'error', percent: 0, message: `Update error (${msg}). Tap Download to retry.` });
+        notifyTransferComplete('Update download failed', `Tap inside NS Cloud Drive to retry v${update.latestVersion}.`);
         return { ok: false, reason: msg };
       } finally {
+        if (keepAliveStarted) {
+          stopKeepAliveService();
+        }
         inFlightDownload = null;
         inFlightVersion = '';
       }
