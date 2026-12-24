@@ -7,6 +7,7 @@ export interface QrPairingPayload {
   endpoints: string[];
   expiresAt?: string;
   mode?: PairingMode;
+  pcName?: string;
 }
 
 export interface PairedDesktop {
@@ -18,7 +19,7 @@ export interface PairedDesktop {
 }
 
 const FORBIDDEN_QR_KEY_RE = /(token|cookie|pin|password|ndus|secret)/i;
-const ALLOWED_QR_KEYS = new Set(['v', 'pairingId', 'serverPubKey', 'endpoints', 'expiresAt', 'mode']);
+const ALLOWED_QR_KEYS = new Set(['v', 'pairingId', 'serverPubKey', 'endpoints', 'expiresAt', 'mode', 'pcName']);
 
 function assertNoForbiddenKeys(val: unknown): void {
   if (!val || typeof val !== 'object') return;
@@ -102,6 +103,16 @@ export function validateQrPairingPayload(rawJson: string, nowMs: number = Date.n
   if (obj.mode !== undefined && obj.mode !== 'pc-bridge' && obj.mode !== 'e2ee-sync') {
     throw new Error('Invalid pairing mode.');
   }
+  let pcName: string | undefined;
+  if (obj.pcName !== undefined) {
+    if (typeof obj.pcName !== 'string') {
+      throw new Error('Invalid pcName.');
+    }
+    const sanitized = obj.pcName.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 64);
+    if (sanitized) {
+      pcName = sanitized;
+    }
+  }
   return {
     v: 1,
     pairingId: obj.pairingId.trim(),
@@ -109,6 +120,7 @@ export function validateQrPairingPayload(rawJson: string, nowMs: number = Date.n
     endpoints,
     ...(typeof obj.expiresAt === 'string' ? { expiresAt: obj.expiresAt } : {}),
     ...(obj.mode ? { mode: obj.mode } : {}),
+    ...(pcName ? { pcName } : {}),
   };
 }
 

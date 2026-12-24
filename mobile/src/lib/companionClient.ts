@@ -1,4 +1,5 @@
 import { normalizeEndpoint, PairingMode } from './pairing';
+import { sha256Hex } from './pairingCrypto';
 
 export interface CompanionDrive {
   id: string;
@@ -27,6 +28,16 @@ export interface CompanionTransfer {
   sha256?: string;
 }
 
+export interface CompanionStats {
+  bytesSent: number;
+  bytesReceived: number;
+  cacheBytes: number;
+  totalStorageBytes: number;
+  freeStorageBytes: number;
+  pairedDeviceCount: number;
+  activeShareCount: number;
+}
+
 export interface HandshakeRequest {
   pairingId: string;
   clientPubKey: string;
@@ -35,11 +46,98 @@ export interface HandshakeRequest {
   mode: PairingMode;
 }
 
+export interface CodeHandshakeRequest {
+  pairingCode: string;
+  clientPubKey: string;
+  deviceName: string;
+  mode: PairingMode;
+}
+
+export interface RelayResolveResult {
+  pairingId: string;
+  serverPubKey: string;
+  endpoints: string[];
+  pcName: string;
+  expiresAt: string;
+}
+
 export interface CompanionClientOptions {
   endpoint: string;
   bearerToken?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+}
+
+const DEFAULT_PAIR_RELAY_URL = 'https://api.naborajs.me/functions/v1/clouddrive-pair';
+
+export async function resolvePairingCodeViaRelay(
+  pairingCode: string,
+  fetchImpl: typeof fetch = fetch,
+  relayUrl: string = DEFAULT_PAIR_RELAY_URL,
+  timeoutMs = 10000
+): Promise<RelayResolveResult> {
+  const cleanCode = pairingCode.replace(/[^A-Za-z]/g, '').toUpperCase();
+  if (cleanCode.length !== 8) {
+    throw new Error('Pairing code must be 8 letters (excluding I and O).');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const codeHash = sha256Hex(`nscd-pair-code:${cleanCode}`);
+    const resp = await fetchImpl(relayUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ action: 'resolve', codeHash }),
+      signal: controller.signal,
+    });
+    let data: Record<string, unknown> | null = null;
+    try {
+      data = (await resp.json()) as Record<string, unknown>;
+    } catch {
+      data = null;
+    }
+    if (!resp.ok || !data?.ok) {
+      const msg = typeof data?.error === 'string' ? data.error : `Pairing lookup failed (HTTP ${resp.status}).`;
+      throw new Error(msg);
+    }
+    const endpoints = Array.isArray(data.endpoints)
+      ? data.endpoints.filter((e): e is string => typeof e === 'string' && /^https?:\/\//i.test(e))
+      : [];
+    if (endpoints.length === 0) {
+      throw new Error('No reachable PC endpoint was registered for that code.');
+    }
+    return {
+      pairingId: String(data.pairingId || ''),
+      serverPubKey: String(data.serverPubKey || ''),
+      endpoints,
+      pcName: String(data.pcName || 'Desktop PC'),
+      expiresAt: String(data.expiresAt || ''),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function findReachableEndpoint(
+  endpoints: string[],
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 4500
+): Promise<{ endpoint: string; pcName: string }> {
+  let lastErr = 'No reachable endpoint found.';
+  for (const ep of endpoints) {
+    const client = new CompanionApiClient({ endpoint: ep, fetchImpl, timeoutMs });
+    try {
+      const h = await client.health();
+      if (h.ok) {
+        return { endpoint: normalizeEndpoint(ep), pcName: h.pcName || 'Desktop PC' };
+      }
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+  throw new Error(
+    `Could not reach your PC (${endpoints.join(', ')}). Make sure your phone and PC are on the same Wi-Fi (or Tailscale) and Windows Firewall allows Python. (${lastErr})`
+  );
 }
 
 export class CompanionApiClient {
@@ -88,7 +186,7 @@ export class CompanionApiClient {
     }
   }
 
-  health(): Promise<{ ok: boolean; protocol: string; cryptoAvailable: boolean }> {
+  health(): Promise<{ ok: boolean; protocol: string; pcName?: string; fullAccess?: boolean; cryptoAvailable: boolean }> {
     return this.requestJson('/api/v1/health');
   }
 
@@ -100,8 +198,46 @@ export class CompanionApiClient {
     });
   }
 
+  handshakeByCode(
+    payload: CodeHandshakeRequest
+  ): Promise<{ status: string; pairingId: string; mode: PairingMode; serverPubKey: string; endpoints: string[] }> {
+    return this.requestJson('/api/v1/pair/code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  }
+
   pairingStatus(pairingId: string): Promise<{ status: string; envelope?: { nonce: string; ciphertext: string; purpose?: string } }> {
     return this.requestJson(`/api/v1/pair/status/${encodeURIComponent(pairingId)}`);
+  }
+
+  syncAccounts(): Promise<{ envelope: { nonce: string; ciphertext: string; purpose?: string } }> {
+    return this.requestJson('/api/v1/sync/accounts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  }
+
+  selfRevoke(): Promise<{ ok: boolean; revoked: string }> {
+    return this.requestJson('/api/v1/devices/self/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  }
+
+  clearCache(scope: 'pc' | 'server' = 'pc'): Promise<{ ok: boolean; scope: string; clearedBytes: number }> {
+    return this.requestJson('/api/v1/cache/clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope }),
+    });
+  }
+
+  stats(): Promise<CompanionStats> {
+    return this.requestJson('/api/v1/stats');
   }
 
   listDrives(): Promise<{ drives: CompanionDrive[] }> {
@@ -144,5 +280,9 @@ export class CompanionApiClient {
 
   downloadUrl(driveId: string, relPath: string): string {
     return `${this.baseUrl}/api/v1/download?drive=${encodeURIComponent(driveId)}&path=${encodeURIComponent(relPath)}`;
+  }
+
+  getAuthHeaders(): Record<string, string> {
+    return this.bearerToken ? { Authorization: `Bearer ${this.bearerToken}` } : {};
   }
 }

@@ -369,6 +369,49 @@ class CompanionApiTests(unittest.TestCase):
         code, _, _ = self.req("GET", "/api/v1/stats", headers=auth)
         self.assertEqual(code, 401)
 
+    def test_qr_encoder_pending_list_and_sensitive_subpath_guard(self):
+        from src.companion import qr_encoder
+
+        payload = '{"v":1,"pairingId":"abc","serverPubKey":"' + "A" * 43 + '","endpoints":["http://192.168.1.5:54321"],"pcName":"My PC"}'
+        mat = qr_encoder.encode_qr_matrix(payload)
+        size = len(mat)
+        self.assertGreaterEqual(size, 45)  # Version >= 7 for typical pairing payload
+        self.assertEqual(size, len(mat[0]))
+        # Timing pattern at (8, 6) must NOT be overwritten by format bit 8; (8, 7) holds format bit 8!
+        self.assertTrue(mat[8][6])
+        # Copy 1 & Copy 2 format bits 0..14 must be consistent (bit 8 is at (8,7) and (size-7,8))
+        self.assertEqual(mat[8][7], mat[size - 7][8])
+        # Verify alignment pattern center at (6, mid) is drawn (dark 1x1 center surrounded by light 3x3 ring)
+        ver = (size - 17) // 4
+        align = qr_encoder._VERSION_SPECS_M[ver][6]
+        self.assertGreaterEqual(len(align), 3)
+        mid = align[1]
+        self.assertTrue(mat[6][mid])
+        self.assertFalse(mat[6][mid - 1])
+        self.assertFalse(mat[6][mid + 1])
+
+        # Full-access sensitive subpath guard must always block credentials & .ssh
+        self.assertTrue(cs._is_sensitive_subpath(r"C:\Users\alice\.ssh\id_rsa"))
+        self.assertTrue(cs._is_sensitive_subpath(r"C:\Users\alice\AppData\Local\NSCloudDrive\credentials\google.xml"))
+        self.assertFalse(cs._is_sensitive_subpath(r"C:\Users\alice\Pictures\photo.jpg"))
+
+        # Pending pairing endpoint requires admin token
+        code, _, _ = self.req("GET", "/api/v1/pair/pending")
+        self.assertEqual(code, 403)
+        code, _, raw = self.req("GET", "/api/v1/pair/pending", headers=self.admin_headers())
+        self.assertEqual(code, 200)
+        self.assertIn("pending", json.loads(raw))
+
+        # Verify resolve_contained_path with full_access=True blocks .ssh & credentials on writes/reads
+        import shutil
+        fake_root = tempfile.mkdtemp(prefix="nscd_fa_")
+        try:
+            self.assertIsNotNone(cs.resolve_contained_path(fake_root, "normal/file.txt", full_access=True))
+            self.assertIsNone(cs.resolve_contained_path(fake_root, ".ssh/authorized_keys", full_access=True))
+            self.assertIsNone(cs.resolve_contained_path(fake_root, "NSCloudDrive/credentials/google.xml", full_access=True))
+        finally:
+            shutil.rmtree(fake_root, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

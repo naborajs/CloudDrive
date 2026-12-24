@@ -12,7 +12,7 @@ import { downloadAndInstallApkUpdate } from '../../src/lib/apkInstaller';
 import { requestNotificationPermission } from '../../src/lib/notifications';
 import { playSfx } from '../../src/lib/sfx';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.2';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.3';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
@@ -39,7 +39,8 @@ export default function SettingsScreen() {
     clearMobileCache,
     pairedDevices,
     revokePairedDevice,
-    accounts,
+    remoteDrives,
+    syncedAccounts,
     publicStats,
   } = useAppState();
   const insets = useSafeAreaInsets();
@@ -63,8 +64,8 @@ export default function SettingsScreen() {
     }
   }, [availableUpdate]);
 
-  const totalConfiguredBytes = accounts.reduce((s, a) => s + a.totalBytes, 0);
-  const usedConfiguredBytes = accounts.reduce((s, a) => s + a.usedBytes, 0);
+  const totalConfiguredBytes = remoteDrives.reduce((s, a) => s + a.totalBytes, 0) + syncedAccounts.reduce((s, a) => s + a.totalBytes, 0);
+  const usedConfiguredBytes = remoteDrives.reduce((s, a) => s + a.usedBytes, 0) + syncedAccounts.reduce((s, a) => s + a.usedBytes, 0);
 
   const handleCheckUpdate = async () => {
     playSfx('tap');
@@ -267,9 +268,10 @@ export default function SettingsScreen() {
                   <Text style={[styles.sub, { color: c.mutedForeground }]}>{d.mode}</Text>
                 </View>
                 <Pressable
-                  onPress={() => {
+                  onPress={async () => {
                     playSfx('lock');
-                    revokePairedDevice(d.id);
+                    const res = await revokePairedDevice(d.id);
+                    setUpdateMsg(res.message);
                   }}
                   style={[styles.smBtn, { borderColor: c.destructive }]}
                 >

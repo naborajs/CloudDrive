@@ -22,7 +22,7 @@ function formatBytes(v: number): string {
 
 export default function ActivityScreen() {
   const { theme } = useAppTheme();
-  const { shares, revokeShare, bandwidthSentBytes, bandwidthReceivedBytes, files } = useAppState();
+  const { shares, revokeShare, bandwidthSentBytes, bandwidthReceivedBytes, remoteDrives } = useAppState();
   const insets = useSafeAreaInsets();
   const c = theme.colors;
   const [rules, setRules] = useState<BackupFolderRule[]>(DEFAULT_BACKUP_RULES);
@@ -64,8 +64,8 @@ export default function ActivityScreen() {
               <Text style={[styles.bwVal, { color: c.foreground }]}>{formatBytes(bandwidthReceivedBytes)}</Text>
             </View>
             <View style={styles.bwCell}>
-              <Text style={[styles.sub, { color: c.mutedForeground }]}>Files</Text>
-              <Text style={[styles.bwVal, { color: c.foreground }]}>{files.length}</Text>
+              <Text style={[styles.sub, { color: c.mutedForeground }]}>Drives</Text>
+              <Text style={[styles.bwVal, { color: c.foreground }]}>{remoteDrives.length}</Text>
             </View>
           </View>
         </View>

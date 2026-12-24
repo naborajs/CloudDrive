@@ -1312,8 +1312,8 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $mp = Get-ModalThemePalette $script:Settings.Theme
     $dlg = [System.Windows.Window]::new()
     $dlg.Title = 'Pair Mobile Device - NS Cloud Drive'
-    $dlg.Width = 560
-    $dlg.Height = 620
+    $dlg.Width = 580
+    $dlg.Height = 760
     $dlg.WindowStartupLocation = 'CenterOwner'
     if ($Owner) { $dlg.Owner = $Owner }
     $dlg.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.Background)
@@ -1329,34 +1329,49 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
 
     $titleLbl = New-Label 'Pair Mobile Device' 18 $mp.TextPrimary $true
     $stack.Children.Add($titleLbl) | Out-Null
-    $subLbl = New-Label 'Connect the Liquid-Glass PWA or Android app with a short-lived X25519 pairing session (2-min TTL). No raw OAuth tokens or TeraBox cookies are ever stored inside QR codes.' 11 $mp.TextMuted
-    $subLbl.Margin = [System.Windows.Thickness]::new(0, 4, 0, 14)
+    $subLbl = New-Label 'Scan the live QR code with the NS Cloud Drive Android app (or enter the 8-letter code). X25519 encrypted; zero raw tokens or cookies ever appear in the QR code.' 11 $mp.TextMuted
+    $subLbl.Margin = [System.Windows.Thickness]::new(0, 4, 0, 12)
     $subLbl.TextWrapping = 'Wrap'
     $stack.Children.Add($subLbl) | Out-Null
 
+    $pcNameRow = [System.Windows.Controls.DockPanel]::new()
+    $pcNameRow.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+    $pcNameLbl = New-Label 'PC Name:' 12 $mp.TextPrimary $true
+    $pcNameLbl.VerticalAlignment = 'Center'
+    $pcNameLbl.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+    [System.Windows.Controls.DockPanel]::SetDock($pcNameLbl, 'Left')
+    $pcNameBox = [System.Windows.Controls.TextBox]::new()
+    $defaultPcName = if ($script:Settings.Contains('CompanionPcName') -and -not [string]::IsNullOrWhiteSpace([string]$script:Settings.CompanionPcName)) { [string]$script:Settings.CompanionPcName } else { [string]$env:COMPUTERNAME }
+    if ([string]::IsNullOrWhiteSpace($defaultPcName)) { $defaultPcName = 'Desktop PC' }
+    $pcNameBox.Text = $defaultPcName
+    $pcNameBox.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
+    $pcNameBox.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
+    $pcNameBox.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputText)
+    $pcNameBox.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
+    $pcNameRow.Children.Add($pcNameLbl) | Out-Null
+    $pcNameRow.Children.Add($pcNameBox) | Out-Null
+    $stack.Children.Add($pcNameRow) | Out-Null
+
     $enableChk = [System.Windows.Controls.CheckBox]::new()
-    $enableChk.Content = 'Enable Companion API (LAN-only unless Tailscale / tunnel is set)'
+    $enableChk.Content = 'Keep Companion API running after closing this window'
     $enableChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.TextPrimary)
-    $enableChk.IsChecked = if ($script:Settings.Contains('CompanionEnabled')) { [bool]$script:Settings.CompanionEnabled } else { $false }
-    $enableChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
-    $enableChk.Add_Click({
-        $script:Settings['CompanionEnabled'] = ($enableChk.IsChecked -eq $true)
-        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
-    })
+    $enableChk.IsChecked = if ($script:Settings.Contains('CompanionEnabled')) { [bool]$script:Settings.CompanionEnabled } else { $true }
+    $enableChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
     $stack.Children.Add($enableChk) | Out-Null
 
-    $tsIp = Get-TailscaleIpv4Address
-    $tsText = if ($tsIp) { "Detected Tailscale IP: $tsIp" } else { 'Tailscale not detected (optional for remote access outside Wi-Fi).' }
-    $tsLbl = New-Label $tsText 11 $mp.TextMuted
-    $tsLbl.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
-    $stack.Children.Add($tsLbl) | Out-Null
+    $fullAccessChk = [System.Windows.Controls.CheckBox]::new()
+    $fullAccessChk.Content = 'Share all local drives (Full System Access; credentials and .ssh stay blocked)'
+    $fullAccessChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.TextPrimary)
+    $fullAccessChk.IsChecked = if ($script:Settings.Contains('CompanionFullAccess')) { [bool]$script:Settings.CompanionFullAccess } else { $false }
+    $fullAccessChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $stack.Children.Add($fullAccessChk) | Out-Null
 
-    $foldersTitle = New-Label 'Allowlisted PC Folders (system, .ssh & credential dirs blocked)' 12 $mp.TextPrimary $true
-    $foldersTitle.Margin = [System.Windows.Thickness]::new(0, 6, 0, 4)
+    $foldersTitle = New-Label 'Additional Allowlisted Folders' 12 $mp.TextPrimary $true
+    $foldersTitle.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
     $stack.Children.Add($foldersTitle) | Out-Null
 
     $foldersList = [System.Windows.Controls.ListBox]::new()
-    $foldersList.Height = 90
+    $foldersList.Height = 68
     $foldersList.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
     $foldersList.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
     $foldersList.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputText)
@@ -1367,7 +1382,7 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
 
     $folderBtns = [System.Windows.Controls.StackPanel]::new()
     $folderBtns.Orientation = 'Horizontal'
-    $folderBtns.Margin = [System.Windows.Thickness]::new(0, 6, 0, 12)
+    $folderBtns.Margin = [System.Windows.Thickness]::new(0, 5, 0, 10)
     $addFolderBtn = [System.Windows.Controls.Button]::new()
     $addFolderBtn.Content = '+ Add Folder'
     $addFolderBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
@@ -1407,34 +1422,72 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $pairCard.BorderThickness = [System.Windows.Thickness]::new(1)
     $pairCard.CornerRadius = [System.Windows.CornerRadius]::new(10)
     $pairCard.Padding = [System.Windows.Thickness]::new(14)
-    $pairCard.Margin = [System.Windows.Thickness]::new(0, 0, 0, 12)
+    $pairCard.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $pairGrid = [System.Windows.Controls.DockPanel]::new()
+    $pairCard.Child = $pairGrid
+
+    $qrBorder = [System.Windows.Controls.Border]::new()
+    $qrBorder.Width = 176
+    $qrBorder.Height = 176
+    $qrBorder.Background = [System.Windows.Media.Brushes]::White
+    $qrBorder.CornerRadius = [System.Windows.CornerRadius]::new(8)
+    $qrBorder.Margin = [System.Windows.Thickness]::new(0, 0, 14, 0)
+    $qrImg = [System.Windows.Controls.Image]::new()
+    $qrImg.Stretch = 'Uniform'
+    $qrBorder.Child = $qrImg
+    [System.Windows.Controls.DockPanel]::SetDock($qrBorder, 'Left')
+    $pairGrid.Children.Add($qrBorder) | Out-Null
+
     $pairInner = [System.Windows.Controls.StackPanel]::new()
-    $pairCard.Child = $pairInner
-    $pairPinLbl = New-Label 'Code: ----  |  PIN: ------' 18 $mp.TextPrimary $true
+    $pairGrid.Children.Add($pairInner) | Out-Null
+    $pairPinLbl = New-Label 'Code: ----  |  PIN: ------' 16 $mp.TextPrimary $true
     $pairPinLbl.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
-    $pairMetaLbl = New-Label 'Click Generate Pairing Session to create a 2-minute one-time 8-letter code and PIN (works only while open; zero credentials in QR).' 11 $mp.TextMuted
+    $pairMetaLbl = New-Label 'Click Start Pairing to launch the live Companion server and generate a scannable QR code + 8-letter code (2-min TTL).' 11 $mp.TextMuted
     $pairMetaLbl.TextWrapping = 'Wrap'
     $pairInner.Children.Add($pairPinLbl) | Out-Null
     $pairInner.Children.Add($pairMetaLbl) | Out-Null
     $genPairBtn = [System.Windows.Controls.Button]::new()
-    $genPairBtn.Content = 'Generate Pairing Session'
+    $genPairBtn.Content = 'Start Pairing & Show QR'
     $genPairBtn.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
     $genPairBtn.Margin = [System.Windows.Thickness]::new(0, 10, 0, 0)
     $genPairBtn.HorizontalAlignment = 'Left'
-    $genPairBtn.Add_Click({
-        $preview = New-CompanionPairingPreview -Port ([int]$script:Settings.CompanionPort) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -AllowedFolders @($script:Settings.CompanionAllowedFolders)
-        $pairPinLbl.Text = "Code: $($preview.PairingCode)  |  PIN: $($preview.Pin)"
-        $epText = if (@($preview.Endpoints).Count -gt 0) { (@($preview.Endpoints) -join ', ') } else { 'Start companion_server.py to bind LAN port' }
-        $pairMetaLbl.Text = "8-letter code works only while this pairing window is open (2 min TTL).`nPairing ID: $($preview.PairingId)`nExpires (UTC): $($preview.ExpiresAtUtc)`nEndpoints: $epText"
-    })
     $pairInner.Children.Add($genPairBtn) | Out-Null
     $stack.Children.Add($pairCard) | Out-Null
 
+    # Inline Pending Approval Banner (shown when a real phone completes handshake)
+    $approvalBanner = [System.Windows.Controls.Border]::new()
+    $approvalBanner.Visibility = 'Collapsed'
+    $approvalBanner.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.CardBg)
+    $approvalBanner.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#2563EB')
+    $approvalBanner.BorderThickness = [System.Windows.Thickness]::new(1.5)
+    $approvalBanner.CornerRadius = [System.Windows.CornerRadius]::new(10)
+    $approvalBanner.Padding = [System.Windows.Thickness]::new(12)
+    $approvalBanner.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $approvalStack = [System.Windows.Controls.StackPanel]::new()
+    $approvalBanner.Child = $approvalStack
+    $approvalText = New-Label 'Incoming pairing request' 12 $mp.TextPrimary $true
+    $approvalText.TextWrapping = 'Wrap'
+    $approvalBtns = [System.Windows.Controls.StackPanel]::new()
+    $approvalBtns.Orientation = 'Horizontal'
+    $approvalBtns.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+    $allowPairBtn = [System.Windows.Controls.Button]::new()
+    $allowPairBtn.Content = 'Allow Device'
+    $allowPairBtn.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
+    $allowPairBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+    $denyPairBtn = [System.Windows.Controls.Button]::new()
+    $denyPairBtn.Content = 'Deny'
+    $denyPairBtn.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
+    $approvalBtns.Children.Add($allowPairBtn) | Out-Null
+    $approvalBtns.Children.Add($denyPairBtn) | Out-Null
+    $approvalStack.Children.Add($approvalText) | Out-Null
+    $approvalStack.Children.Add($approvalBtns) | Out-Null
+    $stack.Children.Add($approvalBanner) | Out-Null
+
     $devTitle = New-Label 'Paired Devices' 12 $mp.TextPrimary $true
-    $devTitle.Margin = [System.Windows.Thickness]::new(0, 4, 0, 4)
+    $devTitle.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
     $stack.Children.Add($devTitle) | Out-Null
     $devList = [System.Windows.Controls.ListBox]::new()
-    $devList.Height = 90
+    $devList.Height = 86
     $devList.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBg)
     $devList.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputBorder)
     $devList.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($mp.InputText)
@@ -1456,7 +1509,12 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $revokeBtn.Add_Click({
         $sel = [string]$devList.SelectedItem
         if ($sel -match ' - ([0-9a-fA-F\-]{36})$') {
-            $null = Remove-CompanionPairedDevice -DeviceId $Matches[1]
+            $devId = $Matches[1]
+            $srvInfo = Get-CompanionServerInfo
+            if ($srvInfo.Running) {
+                try { $null = Invoke-CompanionAdminRequest -Method 'DELETE' -Path "/api/v1/devices/$devId" } catch { }
+            }
+            $null = Remove-CompanionPairedDevice -DeviceId $devId
             & $refreshPairDevices
         }
     })
@@ -1468,6 +1526,131 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $devBtnRow.Children.Add($closePairBtn) | Out-Null
     $devBtnRow.Children.Add($revokeBtn) | Out-Null
     $stack.Children.Add($devBtnRow) | Out-Null
+
+    $modalState = [hashtable]::Synchronized(@{
+        PendingId = ''
+        ExpiresAt = [DateTime]::MinValue
+        QrPath = ''
+    })
+
+    $allowPairBtn.Add_Click({
+        $pidToApprove = [string]$modalState.PendingId
+        if (-not $pidToApprove) { return }
+        try {
+            $res = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/pair/approve' -Body @{ pairingId = $pidToApprove }
+            $modalState.PendingId = ''
+            $approvalBanner.Visibility = 'Collapsed'
+            $pairMetaLbl.Text = "Approved '$($res.deviceName)'! Device is now connected."
+            & $refreshPairDevices
+        } catch {
+            $pairMetaLbl.Text = "Approval error: $($_.Exception.Message)"
+        }
+    })
+    $denyPairBtn.Add_Click({
+        $pidToDeny = [string]$modalState.PendingId
+        if (-not $pidToDeny) { return }
+        try { $null = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/pair/deny' -Body @{ pairingId = $pidToDeny } } catch { }
+        $modalState.PendingId = ''
+        $approvalBanner.Visibility = 'Collapsed'
+        $pairMetaLbl.Text = 'Pairing request denied.'
+    })
+
+    $pollTimer = [System.Windows.Threading.DispatcherTimer]::new()
+    $pollTimer.Interval = [TimeSpan]::FromMilliseconds(1200)
+    $pollTimer.Add_Tick({
+        $srvInfo = Get-CompanionServerInfo
+        if (-not $srvInfo.Running) { return }
+        try {
+            $pend = Invoke-CompanionAdminRequest -Method 'GET' -Path '/api/v1/pair/pending'
+            $items = if ($pend -and $pend.pending) { @($pend.pending) } else { @() }
+            if ($items.Count -gt 0) {
+                $first = $items[0]
+                $modalState.PendingId = [string]$first.pairingId
+                $approvalText.Text = "Incoming request from '$($first.deviceName)' [$($first.mode)]. Allow access to $($pcNameBox.Text.Trim())?"
+                $approvalBanner.Visibility = 'Visible'
+            } elseif (-not $modalState.PendingId) {
+                $approvalBanner.Visibility = 'Collapsed'
+            }
+        } catch { }
+    })
+
+    $genPairBtn.Add_Click({
+        $genPairBtn.IsEnabled = $false
+        $pairMetaLbl.Text = 'Starting Companion API server and generating QR...'
+        try {
+            $cleanPcName = $pcNameBox.Text.Trim()
+            if ([string]::IsNullOrWhiteSpace($cleanPcName)) { $cleanPcName = [string]$env:COMPUTERNAME }
+            $script:Settings['CompanionPcName'] = $cleanPcName
+            $script:Settings['CompanionEnabled'] = ($enableChk.IsChecked -eq $true)
+            $script:Settings['CompanionFullAccess'] = ($fullAccessChk.IsChecked -eq $true)
+            Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+
+            # Export non-secret metadata + mount points of configured desktop cloud accounts for /api/v1/drives
+            $dataDir = Get-CompanionDataDirectory
+            $stateDir = Join-Path $dataDir 'state'
+            if (-not (Test-Path -LiteralPath $stateDir)) { [void](New-Item -ItemType Directory -Path $stateDir -Force) }
+            $accJsonPath = Join-Path $stateDir 'companion-accounts.json'
+            $accExport = @()
+            try {
+                if (Get-Command Get-CloudAccounts -ErrorAction SilentlyContinue) {
+                    foreach ($ca in @(Get-CloudAccounts)) {
+                        $mp = if ($ca.MountPoint) { [string]$ca.MountPoint } elseif ($ca.DriveLetter) { "$($ca.DriveLetter)\" } else { '' }
+                        $accExport += [ordered]@{
+                            Id = [string]$ca.Id
+                            ProviderId = [string]$ca.ProviderId
+                            DisplayName = [string]$ca.DisplayName
+                            MountPoint = $mp
+                            TotalBytes = 0
+                            UsedBytes = 0
+                            FreeBytes = 0
+                        }
+                    }
+                }
+            } catch { }
+            [System.IO.File]::WriteAllText($accJsonPath, (ConvertTo-Json -InputObject $accExport -Depth 4), [System.Text.UTF8Encoding]::new($false))
+
+            $srvInfo = Get-CompanionServerInfo
+            $desiredPort = if ($script:Settings.Contains('CompanionPort') -and [int]$script:Settings.CompanionPort -gt 0) { [int]$script:Settings.CompanionPort } else { 0 }
+            $null = Start-CompanionServer -Port $desiredPort -PcName $cleanPcName -AllowedFolders @($script:Settings.CompanionAllowedFolders) -TunnelUrl ([string]$script:Settings.CompanionTunnelUrl) -FullAccess:($fullAccessChk.IsChecked -eq $true) -EnableRelay -AccountsJsonPath $accJsonPath
+
+            $started = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/pair/start' -Body @{}
+            $pairPinLbl.Text = "Code: $($started.pairingCode)  |  PIN: $($started.pin)"
+            $qrPayloadJson = $started.qrPayload | ConvertTo-Json -Compress -Depth 6
+            $qrPath = Join-Path $env:TEMP ('nscd-pair-qr-' + [Guid]::NewGuid().ToString('N') + '.png')
+            if (New-CompanionQrPng -PayloadJson $qrPayloadJson -OutputPath $qrPath) {
+                if ($modalState.QrPath -and (Test-Path -LiteralPath $modalState.QrPath)) {
+                    Remove-Item -LiteralPath $modalState.QrPath -Force -ErrorAction SilentlyContinue
+                }
+                $modalState.QrPath = $qrPath
+                $bmp = [System.Windows.Media.Imaging.BitmapImage]::new()
+                $bmp.BeginInit()
+                $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+                $bmp.UriSource = [System.Uri]::new($qrPath)
+                $bmp.EndInit()
+                $bmp.Freeze()
+                $qrImg.Source = $bmp
+            }
+            $epArr = @($started.qrPayload.endpoints)
+            $epText = if ($epArr.Count -gt 0) { $epArr -join ', ' } else { 'none' }
+            $scopeText = if ($fullAccessChk.IsChecked -eq $true) { 'All local drives + mounted clouds' } else { 'Allowlisted folders + mounted clouds' }
+            $pairMetaLbl.Text = "PC: $cleanPcName`nScope: $scopeText`nLAN/Tailscale: $epText`nScan the QR or enter $($started.pairingCode) on mobile (expires in 2 min)."
+            $pollTimer.Start()
+        } catch {
+            $pairMetaLbl.Text = "Error: $($_.Exception.Message)"
+        } finally {
+            $genPairBtn.IsEnabled = $true
+        }
+    })
+
+    $dlg.Add_Closed({
+        try { $pollTimer.Stop() } catch { }
+        if ($modalState.QrPath -and (Test-Path -LiteralPath $modalState.QrPath)) {
+            Remove-Item -LiteralPath $modalState.QrPath -Force -ErrorAction SilentlyContinue
+        }
+        if ($enableChk.IsChecked -ne $true) {
+            Stop-CompanionServer
+        }
+    })
 
     [void](Enable-ModalGlassBackdrop $dlg)
     [void]$dlg.ShowDialog()
