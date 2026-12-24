@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
-import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
+import { ThemeSliderToggle } from '../../src/components/ThemeSliderToggle';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { ThemeModePreference } from '../../src/theme/registry';
 import { useAppState } from '../../src/components/AppStateContext';
@@ -39,13 +39,11 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const c = theme.colors;
 
-  const [themeDropdownOpen, setThemeDropdownOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [updateMsg, setUpdateMsg] = useState(`v${APP_VERSION}`);
   const [pendingUpdate, setPendingUpdate] = useState<UpdateCheckResult | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
 
-  const currentFamilyName = families.find((f) => f.familyId === familyId)?.familyName ?? 'Graphite Mono';
   const totalConfiguredBytes = accounts.reduce((s, a) => s + a.totalBytes, 0);
   const usedConfiguredBytes = accounts.reduce((s, a) => s + a.usedBytes, 0);
 
@@ -83,56 +81,44 @@ export default function SettingsScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
-      <View pointerEvents="none" style={[styles.orbA, { backgroundColor: c.ambientA }]} />
-
       <View style={[styles.headerWrap, { paddingTop: Math.max(10, insets.top + 6) }]}>
         <LiquidGlassSurface theme={theme} borderRadius={22} contentStyle={styles.headerBody}>
           <Text style={[styles.title, { color: c.foreground }]}>Settings</Text>
-          <Text style={[styles.sub, { color: c.mutedForeground }]}>Compact controls for theme, cache &amp; privacy</Text>
+          <Text style={[styles.sub, { color: c.mutedForeground }]}>Themes, updates &amp; privacy</Text>
         </LiquidGlassSurface>
       </View>
 
       <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 104 }]}>
-        {/* Compact Theme Name Dropdown + Light/Dark/System toggle */}
-        <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Appearance</Text>
+        {/* Draggable Theme Name Toggle + Light/Dark/System Toggle */}
+        <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Theme</Text>
         <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-          <View style={styles.row}>
-            <Text style={[styles.rowTitle, { color: c.foreground }]}>Color Theme</Text>
-            <Pressable
-              onPress={() => {
-                playSfx('tap');
-                setThemeDropdownOpen(true);
-              }}
-              style={[styles.dropdownBtn, { backgroundColor: c.secondary, borderColor: c.border }]}
-            >
-              <Text style={{ color: c.foreground, fontSize: 13.5, fontWeight: '600' }}>
-                {currentFamilyName} ▾
-              </Text>
-            </Pressable>
-          </View>
-          <View style={[styles.segRow, { backgroundColor: c.muted, borderColor: c.border }]}>
-            {(['light', 'dark', 'system'] as ThemeModePreference[]).map((m) => {
-              const active = mode === m;
-              return (
-                <Pressable
-                  key={m}
-                  onPress={() => {
-                    playSfx('tap');
-                    Haptics.selectionAsync().catch(() => {});
-                    setMode(m);
-                  }}
-                  style={[
-                    styles.segBtn,
-                    active && { backgroundColor: c.card },
-                  ]}
-                >
-                  <Text style={{ color: active ? c.foreground : c.mutedForeground, fontSize: 12.5, fontWeight: '600', textTransform: 'capitalize' }}>
-                    {m}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <Text style={[styles.sub, { color: c.mutedForeground }]}>Drag or tap to switch theme</Text>
+          <ThemeSliderToggle
+            theme={theme}
+            accessibilityLabel="Color theme"
+            options={families.map((fam) => ({
+              id: fam.familyId,
+              label: fam.familyName.replace('Graphite Mono', 'Graphite').replace('Signal Ember', 'Signal'),
+            }))}
+            selectedId={familyId}
+            onSelect={(id) => {
+              playSfx('tap');
+              setFamilyId(id);
+            }}
+          />
+          <ThemeSliderToggle
+            theme={theme}
+            accessibilityLabel="Appearance mode"
+            options={(['light', 'dark', 'system'] as ThemeModePreference[]).map((m) => ({
+              id: m,
+              label: m.charAt(0).toUpperCase() + m.slice(1),
+            }))}
+            selectedId={mode}
+            onSelect={(id) => {
+              playSfx('tap');
+              setMode(id as ThemeModePreference);
+            }}
+          />
           <View style={[styles.row, styles.sep, { borderTopColor: c.border }]}>
             <Text style={[styles.rowTitle, { color: c.foreground }]}>Sound Effects</Text>
             <Switch
@@ -292,38 +278,6 @@ export default function SettingsScreen() {
         </View>
       </ScrollView>
 
-      {/* Simple Name-Only Theme Dropdown Modal */}
-      <Modal visible={themeDropdownOpen} transparent animationType="fade" onRequestClose={() => setThemeDropdownOpen(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setThemeDropdownOpen(false)}>
-          <LiquidGlassSurface theme={theme} borderRadius={22} contentStyle={styles.dropdownSheet}>
-            <Text style={[styles.modalTitle, { color: c.foreground }]}>Select Color Theme</Text>
-            {families.map((fam) => {
-              const active = fam.familyId === familyId;
-              return (
-                <Pressable
-                  key={fam.familyId}
-                  onPress={() => {
-                    playSfx('tap');
-                    Haptics.selectionAsync().catch(() => {});
-                    setFamilyId(fam.familyId);
-                    setThemeDropdownOpen(false);
-                  }}
-                  style={[
-                    styles.dropdownOption,
-                    active && { backgroundColor: c.secondary },
-                  ]}
-                >
-                  <Text style={{ color: c.foreground, fontSize: 15, fontWeight: active ? '700' : '500' }}>
-                    {fam.familyName}
-                  </Text>
-                  {active ? <Text style={{ color: c.primary, fontWeight: '700' }}>✓</Text> : null}
-                </Pressable>
-              );
-            })}
-          </LiquidGlassSurface>
-        </Pressable>
-      </Modal>
-
       {/* Privacy Policy Modal */}
       <Modal visible={privacyOpen} transparent animationType="fade" onRequestClose={() => setPrivacyOpen(false)}>
         <View style={styles.modalBackdrop}>
@@ -351,7 +305,6 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  orbA: { position: 'absolute', width: 260, height: 260, borderRadius: 130, top: -70, right: -60 },
   headerWrap: { paddingHorizontal: 14, paddingBottom: 8 },
   headerBody: { padding: 14 },
   title: { fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },

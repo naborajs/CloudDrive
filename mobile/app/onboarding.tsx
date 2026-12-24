@@ -74,13 +74,10 @@ export default function OnboardingScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
-      <View pointerEvents="none" style={[styles.orbA, { backgroundColor: c.ambientA }]} />
-      <View pointerEvents="none" style={[styles.orbB, { backgroundColor: c.ambientB }]} />
-
       <View style={[styles.center, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 28 }]}>
         <View style={styles.logoStage}>
-          <Animated.View style={[styles.halo, { borderColor: c.glassBorder, backgroundColor: c.ambientA }, haloAnim]} />
-          <Animated.View style={[styles.circleLogoWrap, { borderColor: c.glassBorder }, logoAnim]}>
+          <Animated.View style={[styles.halo, { borderColor: c.border }, haloAnim]} />
+          <Animated.View style={[styles.circleLogoWrap, { borderColor: c.border }, logoAnim]}>
             <Image source={require('../assets/icon.png')} style={styles.logoImg} resizeMode="cover" />
           </Animated.View>
         </View>
@@ -126,8 +123,6 @@ export default function OnboardingScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  orbA: { position: 'absolute', width: 340, height: 340, borderRadius: 170, top: -90, right: -80 },
-  orbB: { position: 'absolute', width: 320, height: 320, borderRadius: 160, bottom: -80, left: -80 },
   center: { flex: 1, paddingHorizontal: 26, justifyContent: 'space-between', alignItems: 'center' },
   logoStage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   halo: { position: 'absolute', width: 204, height: 204, borderRadius: 102, borderWidth: 1, opacity: 0.5 },

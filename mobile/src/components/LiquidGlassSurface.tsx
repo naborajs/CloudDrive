@@ -16,9 +16,9 @@ export interface LiquidGlassSurfaceProps {
 }
 
 /**
- * 4-Layer Ultra-Glossy Translucent Liquid-Glass Surface.
+ * 4-Layer Glossy Translucent Liquid-Glass Surface.
  * - iOS 26+: native `expo-glass-effect` GlassView.
- * - Android / older iOS: static `expo-blur` + luminous tint + diagonal specular sheen + crisp rim.
+ * - Android / older iOS: static `expo-blur` + diagonal gloss sheen + 1px rim hairline.
  * - Budget rule: mount on floating chrome ONLY (never inside 40+ scrolling list rows).
  * - Never animate BlurView intensity.
  */
@@ -27,7 +27,7 @@ export function LiquidGlassSurface({
   children,
   style,
   contentStyle,
-  borderRadius = 22,
+  borderRadius = 20,
   isInteractive = false,
   reduceTransparency = false,
 }: LiquidGlassSurfaceProps) {
@@ -48,7 +48,11 @@ export function LiquidGlassSurface({
       <View
         style={[
           styles.base,
-          { borderRadius, backgroundColor: c.card, borderColor: c.border },
+          {
+            borderRadius,
+            backgroundColor: c.card,
+            borderColor: c.border,
+          },
           style,
         ]}
       >
@@ -61,62 +65,52 @@ export function LiquidGlassSurface({
     return (
       <GlassView
         isInteractive={isInteractive}
-        style={[styles.base, { borderRadius, borderColor: c.glassBorder }, style]}
+        style={[
+          styles.base,
+          {
+            borderRadius,
+            borderColor: c.glassBorder,
+          },
+          style,
+        ]}
       >
         <View style={[styles.content, contentStyle]}>{children}</View>
       </GlassView>
     );
   }
 
-  const isLight = theme.polarity === 'light';
   return (
     <View
       style={[
         styles.base,
         {
           borderRadius,
-          borderColor: isLight ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.28)',
-          backgroundColor: isLight ? 'rgba(255,255,255,0.52)' : 'rgba(18,20,26,0.52)',
+          borderColor: c.glassBorder,
+          backgroundColor: c.glassTint,
         },
         style,
       ]}
     >
       {/* Layer 1: Static Backdrop Blur (intensity never animated) */}
       <BlurView
-        intensity={Math.min(40, (c.blurIntensity || 24) + 10)}
-        tint={isLight ? 'light' : 'dark'}
+        intensity={c.blurIntensity}
+        tint={theme.polarity === 'light' ? 'light' : 'dark'}
         style={StyleSheet.absoluteFill}
       />
-      {/* Layer 2: Translucent Theme Tint (more airy & glassy) */}
+      {/* Layer 2: Theme Translucent Tint */}
       <View
         pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          { backgroundColor: c.glassTint, opacity: isLight ? 0.56 : 0.48 },
-        ]}
+        style={[StyleSheet.absoluteFill, { backgroundColor: c.glassTint, opacity: 0.72 }]}
       />
-      {/* Layer 3: Glossy Specular Sheen (top diagonal highlight) */}
+      {/* Layer 3: Glossy Specular Sheen (top 46%) */}
       <LinearGradient
         pointerEvents="none"
-        colors={[
-          isLight ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.34)',
-          c.glassSheenEnd,
-        ]}
-        start={{ x: 0.08, y: 0 }}
-        end={{ x: 0.65, y: 1 }}
+        colors={[c.glassSheenTop, c.glassSheenEnd]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0.6, y: 1 }}
         style={styles.sheen}
       />
-      {/* Layer 4: Inner Bottom Specular Rim */}
-      <View
-        pointerEvents="none"
-        style={[
-          styles.innerRim,
-          {
-            borderRadius,
-            borderColor: isLight ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.14)',
-          },
-        ]}
-      />
+      {/* Layer 4: Crisp Foreground Content */}
       <View style={[styles.content, contentStyle]}>{children}</View>
     </View>
   );
@@ -125,23 +119,15 @@ export function LiquidGlassSurface({
 const styles = StyleSheet.create({
   base: {
     overflow: 'hidden',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth * 1.5,
   },
   sheen: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    height: '52%',
-    opacity: 0.48,
-  },
-  innerRim: {
-    position: 'absolute',
-    top: 1,
-    left: 1,
-    right: 1,
-    bottom: 1,
-    borderWidth: StyleSheet.hairlineWidth,
+    height: '46%',
+    opacity: 0.34,
   },
   content: {
     position: 'relative',

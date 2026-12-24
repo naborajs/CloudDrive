@@ -70,9 +70,6 @@ export default function DrivesScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
-      <View pointerEvents="none" style={[styles.orbA, { backgroundColor: c.ambientA }]} />
-      <View pointerEvents="none" style={[styles.orbB, { backgroundColor: c.ambientB }]} />
-
       <View style={[styles.headerWrap, { paddingTop: Math.max(10, insets.top + 6) }]}>
         <LiquidGlassSurface theme={theme} borderRadius={22} contentStyle={styles.headerRow}>
           <View>
@@ -304,8 +301,6 @@ export default function DrivesScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  orbA: { position: 'absolute', width: 320, height: 320, borderRadius: 160, top: -90, right: -70 },
-  orbB: { position: 'absolute', width: 290, height: 290, borderRadius: 145, bottom: -70, left: -80 },
   headerWrap: { paddingHorizontal: 14, paddingBottom: 8 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
   title: { fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },

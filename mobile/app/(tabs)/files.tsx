@@ -160,8 +160,6 @@ export default function FilesScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: c.canvas }]}>
-      <View pointerEvents="none" style={[styles.orbA, { backgroundColor: c.ambientA }]} />
-
       <View style={[styles.headerWrap, { paddingTop: Math.max(10, insets.top + 6) }]}>
         <LiquidGlassSurface theme={theme} borderRadius={22} contentStyle={styles.headerBody}>
           <View style={styles.titleRow}>
@@ -226,7 +224,7 @@ export default function FilesScreen() {
               <Text style={{ fontSize: 16 }}>🔒</Text>
             </View>
             <View style={styles.meta}>
-              <Text style={[styles.name, { color: c.foreground }]}>Personal Encrypted Vault</Text>
+              <Text style={[styles.name, { color: c.foreground }]}>Personal Vault (Preview)</Text>
               <Text style={[styles.sub, { color: c.mutedForeground }]}>
                 {vaultVerifier ? `Locked · ${vaultItems.length} encrypted file(s)` : 'Set password + fingerprint lock'}
               </Text>
@@ -412,7 +410,6 @@ export default function FilesScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  orbA: { position: 'absolute', width: 280, height: 280, borderRadius: 140, top: -80, left: -70 },
   headerWrap: { paddingHorizontal: 14, paddingBottom: 10 },
   headerBody: { padding: 14, gap: 10 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
