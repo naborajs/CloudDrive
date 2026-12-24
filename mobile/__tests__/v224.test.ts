@@ -12,6 +12,11 @@ jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 import { validateQrPairingPayload } from '../src/lib/pairing';
 import { guessMimeType, selectLruEvictions } from '../src/lib/cacheManager';
 import {
+  extractSafEntryName,
+  groupItemsByFolder,
+  parseDevicePathLocation,
+} from '../src/lib/pathGrouping';
+import {
   buildGoogleOAuthUrl,
   formatTeraBoxCookieHeader,
   resolveTeraBoxRegionalBaseUrl,
@@ -86,5 +91,25 @@ describe('v2.2.4 QR challenge, standalone clouds & source badges', () => {
     const victims = selectLruEvictions(items, 120);
     expect(victims.map((v) => v.name)).toEqual(['old.bin']);
     expect(selectLruEvictions(items, 200)).toEqual([]);
+  });
+
+  test('parseDevicePathLocation & groupItemsByFolder separate Internal, SD Card, and rank visual folders first', () => {
+    const intInfo = parseDevicePathLocation('file:///storage/emulated/0/DCIM/Camera/IMG_001.jpg');
+    expect(intInfo.storageLabel).toBe('Internal Storage');
+    expect(intInfo.folderPath).toBe('DCIM/Camera');
+
+    const sdInfo = parseDevicePathLocation('file:///storage/4A2B-1C0D/Movies/clip.mp4');
+    expect(sdInfo.storageLabel).toBe('SD Card (4A2B-1C0D)');
+    expect(sdInfo.folderPath).toBe('Movies');
+
+    const grouped = groupItemsByFolder([
+      { uri: 'file:///storage/emulated/0/Audio/voice1.m4a', mediaType: 'audio' },
+      { uri: 'file:///storage/emulated/0/DCIM/Camera/IMG_1.jpg', mediaType: 'photo' },
+      { uri: 'file:///storage/4A2B-1C0D/Download/doc.pdf', mediaType: 'unknown' },
+    ]);
+    expect(grouped[0].folderPath).toBe('DCIM/Camera');
+    expect(grouped[1].folderPath).toBe('Download');
+    expect(grouped[2].folderPath).toBe('Audio');
+    expect(extractSafEntryName('content://com.android.externalstorage.documents/document/primary%3ADownload%2Freport.pdf')).toBe('report.pdf');
   });
 });

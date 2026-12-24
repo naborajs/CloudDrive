@@ -1308,7 +1308,11 @@ $rightToolbar.Orientation = 'Horizontal'
 [System.Windows.Controls.DockPanel]::SetDock($rightToolbar, 'Right')
 $toolbar.Children.Add($rightToolbar) | Out-Null
 
+$script:ActiveModalOpen = $false
+
 function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
+    $script:ActiveModalOpen = $true
+    try {
     $mp = Get-ModalThemePalette $script:Settings.Theme
     $dlg = [System.Windows.Window]::new()
     $dlg.Title = 'Pair Mobile Device - NS Cloud Drive'
@@ -1813,6 +1817,9 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
 
     [void](Enable-ModalGlassBackdrop $dlg)
     [void]$dlg.ShowDialog()
+    } finally {
+        $script:ActiveModalOpen = $false
+    }
 }
 
 $pairPhoneBtn = [System.Windows.Controls.Button]::new()
@@ -1827,7 +1834,11 @@ $pairPhoneBtn.BorderThickness = [System.Windows.Thickness]::new(1)
 $pairPhoneBtn.Cursor = [System.Windows.Input.Cursors]::Hand
 $pairPhoneBtn.ToolTip = 'Pair Mobile App or PWA using a short-lived QR code (zero cookies in QR)'
 $pairPhoneBtn.Add_Click({
-    Show-PairMobileDeviceModal -Owner $window
+    try {
+        Show-PairMobileDeviceModal -Owner $window
+    } catch {
+        [System.Windows.MessageBox]::Show("Could not open Pair Phone window: $($_.Exception.Message)", 'Pair Phone Error', [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Error) | Out-Null
+    }
 })
 $rightToolbar.Children.Add($pairPhoneBtn) | Out-Null
 
@@ -12025,8 +12036,9 @@ function Format-CacheCleanupSummary {
 }
 
 function Update-LiveTransferActivity {
+    if ($script:ActiveModalOpen) { return }
     $now = [DateTime]::UtcNow
-    $interval = if ($script:LastActiveTransferInfo -or $script:HasPendingTransferSync) { 1.5 } else { 3.5 }
+    $interval = if ($script:LastActiveTransferInfo -or $script:HasPendingTransferSync) { 4.0 } else { 15.0 }
     if (($now - $script:LastTransferCheck).TotalSeconds -lt $interval) { return }
     $script:LastTransferCheck = $now
 
@@ -13026,13 +13038,13 @@ $timer.Add_Tick({
         }
     }
 
-    if ($window.IsVisible) {
+    if ($window.IsVisible -and -not $script:ActiveModalOpen) {
         $refreshInterval = if ($script:StartupAutoMountPending -or $script:StartupAutoMountWorker) { 1 } else { 4 }
         if (([DateTime]::UtcNow - $script:LastFullUpdate).TotalSeconds -ge $refreshInterval) {
             Update-AllUIState
             $script:LastFullUpdate = [DateTime]::UtcNow
         }
-    } else {
+    } elseif (-not $window.IsVisible) {
         $hiddenInterval = if ($script:StartupAutoMountPending -or $script:StartupAutoMountWorker) { 1 } else { 30 }
         if (([DateTime]::UtcNow - $script:LastFullUpdate).TotalSeconds -ge $hiddenInterval) {
             $script:LastFullUpdate = [DateTime]::UtcNow

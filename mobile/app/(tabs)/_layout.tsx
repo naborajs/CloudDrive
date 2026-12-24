@@ -23,10 +23,9 @@ function GlassTabBar({
   navigateToTab: (routeKey: string) => void;
 }) {
   const { theme } = useAppTheme();
-  const { availableUpdate, dismissedUpdateVersion, notificationsEnabled } = useAppState();
+  const { availableUpdate, dismissedUpdateVersion } = useAppState();
   const insets = useSafeAreaInsets();
   const hasUpdateDot =
-    notificationsEnabled &&
     Boolean(availableUpdate?.hasUpdate) &&
     dismissedUpdateVersion !== availableUpdate?.latestVersion;
 

@@ -19,7 +19,11 @@ import { useAppState } from '../../src/components/AppStateContext';
 import { getProviderBadge } from '../../src/lib/sourceBadges';
 import { CompanionApiClient } from '../../src/lib/companionClient';
 import { getDeviceToken } from '../../src/lib/secureTokens';
-import { downloadAndInstallApkUpdate } from '../../src/lib/apkInstaller';
+import {
+  downloadAndInstallApkUpdate,
+  isUpdateDownloadInFlight,
+  subscribeUpdateProgress,
+} from '../../src/lib/apkInstaller';
 import { playSfx } from '../../src/lib/sfx';
 
 const DOWNLOAD_CACHE_SUBDIR = 'nscd-downloads';
@@ -35,8 +39,9 @@ export default function DrivesScreen() {
   const { theme } = useAppTheme();
   const {
     userName,
-    notificationsEnabled,
     availableUpdate,
+    readyApk,
+    refreshReadyApk,
     dismissedUpdateVersion,
     dismissUpdateBanner,
     pairedDevices,
@@ -245,28 +250,35 @@ export default function DrivesScreen() {
           </View>
         ) : null}
 
-        {notificationsEnabled &&
-        availableUpdate?.hasUpdate &&
+        {availableUpdate?.hasUpdate &&
         dismissedUpdateVersion !== availableUpdate.latestVersion ? (
           <View style={[styles.card, { backgroundColor: c.card, borderColor: c.primary, borderRadius: theme.radius.card }]}>
             <View style={styles.row}>
               <View style={styles.info}>
                 <Text style={[styles.cardTitle, { color: c.foreground }]}>
-                  Update ready: v{availableUpdate.latestVersion}
+                  {readyApk ? `Update ready to install: v${availableUpdate.latestVersion}` : `Update available: v${availableUpdate.latestVersion}`}
                 </Text>
                 <Text style={[styles.cardSub, { color: c.mutedForeground }]}>
-                  Install verified update right from the app.
+                  {readyApk
+                    ? 'Already downloaded & SHA-256 verified — no re-download needed.'
+                    : isUpdateDownloadInFlight(availableUpdate.latestVersion)
+                      ? 'Downloading in background...'
+                      : 'Downloads once in background with SHA-256 check.'}
                 </Text>
               </View>
               <Pressable
                 onPress={() => {
                   playSfx('tap');
-                  showNotice(`Preparing v${availableUpdate.latestVersion}...`);
-                  downloadAndInstallApkUpdate(availableUpdate, (p) => showNotice(p.message)).catch(() => {});
+                  const unsub = subscribeUpdateProgress((p) => showNotice(p.message));
+                  downloadAndInstallApkUpdate(availableUpdate)
+                    .then(() => refreshReadyApk().catch(() => {}))
+                    .finally(() => unsub());
                 }}
-                style={[styles.smBtn, { backgroundColor: c.primary, borderRadius: 10 }]}
+                style={[styles.smBtn, { backgroundColor: readyApk ? '#10B981' : c.primary, borderRadius: 10 }]}
               >
-                <Text style={[styles.smBtnText, { color: c.primaryForeground }]}>Install</Text>
+                <Text style={[styles.smBtnText, { color: '#FFFFFF' }]}>
+                  {readyApk ? 'Install Now' : 'Download'}
+                </Text>
               </Pressable>
               <Pressable
                 onPress={() => dismissUpdateBanner(availableUpdate.latestVersion)}

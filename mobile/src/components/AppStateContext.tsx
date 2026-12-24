@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
@@ -6,6 +6,11 @@ import { EncryptedVaultItem, VaultVerifier } from '../lib/vault';
 import { setSoundEffectsEnabled } from '../lib/sfx';
 import { sendAnonymousUsagePing } from '../lib/telemetry';
 import { checkForAppUpdate, UpdateCheckResult } from '../lib/updateChecker';
+import {
+  CachedReadyApk,
+  clearCachedReadyApk,
+  getCachedReadyApk,
+} from '../lib/apkInstaller';
 import { CompanionApiClient, CompanionDrive } from '../lib/companionClient';
 import {
   clearAllCachedFiles,
@@ -71,6 +76,23 @@ export interface RemoteDriveItem extends CompanionDrive {
   endpoint: string;
 }
 
+export interface FileClipboardItem {
+  op: 'copy' | 'move';
+  sourceKind: 'phone' | 'saf' | 'cached' | 'pc' | 'standalone';
+  name: string;
+  sizeBytes: number;
+  sourceLabel: string;
+  uri?: string;
+  deviceId?: string;
+  deviceName?: string;
+  endpoint?: string;
+  driveId?: string;
+  relPath?: string;
+  standaloneId?: string;
+  providerId?: string;
+  downloadUrl?: string;
+}
+
 interface AppStateContextValue {
   hydrated: boolean;
   onboardingDone: boolean;
@@ -82,6 +104,8 @@ interface AppStateContextValue {
   notificationsEnabled: boolean;
   setNotificationsEnabled: (v: boolean) => void;
   availableUpdate: UpdateCheckResult | null;
+  readyApk: CachedReadyApk | null;
+  refreshReadyApk: () => Promise<void>;
   dismissedUpdateVersion: string | null;
   dismissUpdateBanner: (version: string) => void;
   soundEnabled: boolean;
@@ -127,6 +151,8 @@ interface AppStateContextValue {
   bandwidthSentBytes: number;
   bandwidthReceivedBytes: number;
   recordBandwidth: (sent: number, received: number) => void;
+  fileClipboard: FileClipboardItem | null;
+  setFileClipboard: (item: FileClipboardItem | null) => void;
   publicStats: PublicAppStats;
   refreshPublicStats: () => void;
 }
@@ -145,6 +171,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [privacyAccepted, setPrivacyAcceptedState] = useState(false);
   const [notificationsEnabled, setNotificationsEnabledState] = useState(true);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [readyApk, setReadyApk] = useState<CachedReadyApk | null>(null);
+  const lastUpdateCheckMsRef = useRef<number>(0);
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabledState] = useState(true);
   const [telemetryEnabled, setTelemetryEnabledState] = useState(true);
@@ -166,6 +194,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [backupConstraints, setBackupConstraints] = useState<BackupConstraints>(DEFAULT_BACKUP_CONSTRAINTS);
   const [bandwidthSentBytes, setBandwidthSentBytes] = useState(0);
   const [bandwidthReceivedBytes, setBandwidthReceivedBytes] = useState(0);
+  const [fileClipboard, setFileClipboard] = useState<FileClipboardItem | null>(null);
   const [publicStats, setPublicStats] = useState<PublicAppStats>({
     totalInstalls: null,
     active30d: null,
@@ -379,6 +408,43 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, [hydrated, maxCacheBytes]);
 
+  const runUpdateCheck = useCallback(async (force = false) => {
+    const now = Date.now();
+    // 5-minute cooldown prevents hammering GitHub API on quick app switches.
+    if (!force && now - lastUpdateCheckMsRef.current < 5 * 60 * 1000) return;
+    lastUpdateCheckMsRef.current = now;
+    const appVer = Constants.expoConfig?.version ?? '2.2.5';
+    try {
+      const res = await checkForAppUpdate(appVer);
+      if (res.hasUpdate) {
+        setAvailableUpdate(res);
+        const cached = await getCachedReadyApk(res.latestVersion);
+        setReadyApk(cached);
+      } else {
+        setAvailableUpdate(null);
+        setReadyApk(null);
+        // Clean up any stale already-installed APK left in cache.
+        await clearCachedReadyApk();
+      }
+    } catch {
+      // Keep previous update state on transient offline failure.
+    }
+  }, []);
+
+  const refreshReadyApk = useCallback(async () => {
+    if (!availableUpdate?.latestVersion) {
+      setReadyApk(null);
+      return;
+    }
+    const cached = await getCachedReadyApk(availableUpdate.latestVersion);
+    setReadyApk(cached);
+  }, [availableUpdate?.latestVersion]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    runUpdateCheck(true).catch(() => {});
+  }, [hydrated, runUpdateCheck]);
+
   useEffect(() => {
     if (!hydrated) return;
     const sub = AppState.addEventListener('change', (state) => {
@@ -386,13 +452,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (pairedDevices.length > 0) {
           refreshRemoteDrives().catch(() => {});
         }
+        runUpdateCheck(false).catch(() => {});
         enforceCacheBudget(maxCacheBytes)
           .then((res) => setTempCacheBytes(res.remainingBytes))
           .catch(() => {});
       }
     });
     return () => sub.remove();
-  }, [hydrated, maxCacheBytes, pairedDevices.length, refreshRemoteDrives]);
+  }, [hydrated, maxCacheBytes, pairedDevices.length, refreshRemoteDrives, runUpdateCheck]);
 
   useEffect(() => {
     if (hydrated && pairedDevices.length > 0) {
@@ -431,25 +498,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.3';
+    const appVer = Constants.expoConfig?.version ?? '2.2.5';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.3';
-    let cancelled = false;
-    checkForAppUpdate(appVer)
-      .then((res) => {
-        if (!cancelled && res.hasUpdate) {
-          setAvailableUpdate(res);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [hydrated]);
 
   const completeRealPairing = useCallback(
     async (
@@ -555,6 +606,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       notificationsEnabled,
       setNotificationsEnabled: setNotificationsEnabledState,
       availableUpdate,
+      readyApk,
+      refreshReadyApk,
       dismissedUpdateVersion,
       dismissUpdateBanner: (version: string) => setDismissedUpdateVersion(version),
       soundEnabled,
@@ -606,6 +659,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setBandwidthSentBytes((b) => b + sent);
         setBandwidthReceivedBytes((b) => b + received);
       },
+      fileClipboard,
+      setFileClipboard,
       publicStats,
       refreshPublicStats,
     }),
@@ -621,6 +676,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       dismissedUpdateVersion,
       drivesError,
       drivesRefreshing,
+      fileClipboard,
       hydrated,
       maxCacheBytes,
       notificationsEnabled,
@@ -628,8 +684,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       pairedDevices,
       privacyAccepted,
       publicStats,
+      readyApk,
       refreshCacheStats,
       refreshPublicStats,
+      refreshReadyApk,
       refreshRemoteDrives,
       remoteDrives,
       revokePairedDevice,
