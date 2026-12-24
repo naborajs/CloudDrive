@@ -35,10 +35,72 @@ jobs:
     name: Static Checks & Linux Web UI Tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.changes.outputs.desktop }}
+      mobile: ${{ steps.changes.outputs.mobile }}
+      python: ${{ steps.changes.outputs.python }}
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Detect Changed Areas (Skip Unneeded Runners)
+        id: changes
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            echo "mobile=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            echo "workflow_dispatch: running all suites."
+            exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+            HEAD="${{ github.sha }}"
+          fi
+
+          if [[ -z "$BASE" || "$BASE" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            echo "mobile=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            echo "Base commit unavailable: running all suites safely."
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only "$BASE" "$HEAD")"
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          DESKTOP=false
+          MOBILE=false
+          PYTHON=false
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            if [[ "$f" =~ ^mobile/ ]]; then
+              MOBILE=true
+            elif [[ "$f" =~ ^(src/companion/|src/web/|tests/.*\.py$) ]]; then
+              PYTHON=true
+            elif [[ "$f" =~ ^(src/|scripts/|tests/|patches/|config/|lib/) || "$f" =~ \.(ps1|psm1|cs|csproj)$ ]]; then
+              DESKTOP=true
+            fi
+          done <<< "$CHANGED"
+
+          # Companion server / tests changes should also validate PowerShell integration when relevant
+          if echo "$CHANGED" | grep -qE '^(src/services/CompanionPairingService\.ps1|tests/Test-CompanionPairing\.ps1)$'; then
+            DESKTOP=true
+          fi
+
+          echo "desktop=$DESKTOP" >> "$GITHUB_OUTPUT"
+          echo "mobile=$MOBILE" >> "$GITHUB_OUTPUT"
+          echo "python=$PYTHON" >> "$GITHUB_OUTPUT"
+          echo "Detected: desktop=$DESKTOP mobile=$MOBILE python=$PYTHON"
 
       - name: PowerShell Syntax & AST Parse Validation
         shell: pwsh
@@ -104,14 +166,45 @@ jobs:
           Write-Host "Secret scan passed cleanly. Zero unredacted credentials found."
 
       - name: Linux Web Dashboard & Companion API Unit Tests
+        if: steps.changes.outputs.python == 'true'
         run: |
           python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet cryptography
           python3 -m unittest tests/test_linux_web_dashboard.py -v
           python3 -m unittest tests/test_companion_api.py -v
 
+  mobile-tests:
+    name: Mobile TypeScript & Jest Tests
+    needs: preflight-and-linux
+    if: needs.preflight-and-linux.outputs.mobile == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install Mobile Dependencies
+        run: npm ci
+
+      - name: TypeScript & Jest Checks
+        run: |
+          npx tsc --noEmit
+          npx jest --ci
+
   windows-tests:
     name: Windows PowerShell Automated Tests
     needs: preflight-and-linux
+    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && needs.preflight-and-linux.outputs.desktop == 'true'
     runs-on: windows-latest
     timeout-minutes: 25
 
