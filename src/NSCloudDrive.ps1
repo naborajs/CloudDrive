@@ -1059,28 +1059,7 @@ function Get-MainThemePalette([string]$ThemeName) {
             }
         }
         default {
-            return @{
-                Name = 'PureBlack'
-                WindowBg = '#000000'
-                SidebarBg = '#080808'
-                SidebarBorder = '#18181A'
-                CardBg = '#0E0E10'
-                CardBorder = '#22242A'
-                TextPrimary = '#FFFFFF'
-                TextSecondary = '#9E9E9E'
-                TextMuted = '#6B7280'
-                InputBg = '#141518'
-                InputBorder = '#2D3039'
-                ButtonBg = '#1A1B20'
-                ButtonBorder = '#2E323D'
-                Accent = '#22C55E'
-                Danger = '#DC2626'
-                PillConnected = '#60A5FA'
-                PillMounted = '#4ADE80'
-                PillWarning = '#FBBF24'
-                NavActiveBg = '#18181C'
-                NavInactiveForeground = '#949BA4'
-            }
+            return (Get-MainThemePalette 'PureBlack')
         }
     }
 }
@@ -7225,11 +7204,10 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
     $overviewCard.Accent.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#3B82F6')
     $storageCard.Accent.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F59E0B')
     $resourceCard.Accent.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#14B8A6')
+    $analyticsDarkPalette = $p.Name -in @('PureBlack', 'Translucent')
     $themeMeta = if (Get-Command 'Get-ThemeMetadata' -ErrorAction SilentlyContinue) { Get-ThemeMetadata -ThemeName $p.Name } else { $null }
-    $analyticsDarkPalette = if ($themeMeta -and $themeMeta.PSObject.Properties['polarity']) {
-        [string]$themeMeta.polarity -eq 'dark'
-    } else {
-        $p.Name -in @('PureBlack', 'Translucent')
+    if ($themeMeta -and $themeMeta.PSObject.Properties['polarity']) {
+        $analyticsDarkPalette = ([string]$themeMeta.polarity -eq 'dark')
     }
     $analyticsBlue = if ($analyticsDarkPalette) { '#93C5FD' } else { '#2563EB' }
     $analyticsGreen = if ($analyticsDarkPalette) { '#86EFAC' } else { '#15803D' }
