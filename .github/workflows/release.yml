@@ -1,0 +1,214 @@
+name: NS Cloud Drive Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 2.2.7)'
+        required: true
+        type: string
+      draft:
+        description: 'Create release as draft'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      draft: ${{ steps.ver.outputs.draft }}
+    steps:
+      - id: ver
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VER="${{ github.event.inputs.version }}"
+            VER="${VER#v}"
+            DRAFT="${{ github.event.inputs.draft }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+            DRAFT="false"
+          fi
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version format: $VER (expected X.Y.Z)"
+            exit 1
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: v$VER (draft=$DRAFT)"
+
+  build-windows-linux:
+    name: Build Windows & Linux Packages
+    needs: resolve-version
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Package Windows x64 & Linux x64 Releases
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\scripts\Package-Release.ps1 -Version '${{ needs.resolve-version.outputs.version }}'
+
+      - name: Upload Windows & Linux Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-assets
+          if-no-files-found: error
+          path: |
+            dist/NSCloudDrive.exe
+            dist/NSCloudDrive.exe.sha256
+            dist/NSCloudDrive-v${{ needs.resolve-version.outputs.version }}-Windows-x64.zip
+            dist/NSCloudDrive-v${{ needs.resolve-version.outputs.version }}-Windows-x64.zip.sha256
+            dist/NSCloudDrive-v${{ needs.resolve-version.outputs.version }}-Linux-x64.tar.gz
+            dist/NSCloudDrive-v${{ needs.resolve-version.outputs.version }}-Linux-x64.tar.gz.sha256
+
+  build-android:
+    name: Build Signed Android APK
+    needs: resolve-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Install Mobile Dependencies
+        run: npm ci
+
+      - name: TypeScript & Jest Checks
+        run: |
+          npx tsc --noEmit
+          npx jest --ci
+
+      - name: Prebuild Android Project (runs withNsCloudNative plugin)
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Decode Android Signing Keystore (Encrypted Secret)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/nscd-release.keystore"
+            echo "NSCD_KEYSTORE_PATH=$RUNNER_TEMP/nscd-release.keystore" >> "$GITHUB_ENV"
+            echo "Loaded encrypted ANDROID_KEYSTORE_B64 signing keystore."
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secret not configured — falling back to generated debug.keystore (in-place upgrades require the original keystore!)."
+          fi
+
+      - name: Build Release APK (arm64-v8a)
+        env:
+          NSCD_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          NSCD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NSCD_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+
+      - name: Verify APK Signature (V2+V3) & Generate SHA-256
+        run: |
+          VER="${{ needs.resolve-version.outputs.version }}"
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          mkdir -p ../dist-android
+          APK_DST="../dist-android/NSCloudDrive-v${VER}-Android.apk"
+          cp "$APK_SRC" "$APK_DST"
+          BUILD_TOOLS="$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK_DST" | grep -E 'Verified using|SHA-256 digest'
+          SHA="$(sha256sum "$APK_DST" | awk '{print toupper($1)}')"
+          printf '%s  NSCloudDrive-v%s-Android.apk\n' "$SHA" "$VER" > "${APK_DST}.sha256"
+          cat "${APK_DST}.sha256"
+          ls -lh "$APK_DST"
+
+      - name: Clean Up Keystore File
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nscd-release.keystore"
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-assets
+          if-no-files-found: error
+          path: |
+            dist-android/NSCloudDrive-v${{ needs.resolve-version.outputs.version }}-Android.apk
+            dist-android/NSCloudDrive-v${{ needs.resolve-version.outputs.version }}-Android.apk.sha256
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [resolve-version, build-windows-linux, build-android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate Release Notes with Checksums
+        shell: bash
+        run: |
+          VER="${{ needs.resolve-version.outputs.version }}"
+          cat > release-notes.md <<EOF
+          ## NS Cloud Drive v${VER}
+
+          Built and signed automatically by GitHub Actions (Windows x64, Linux x64, Android arm64-v8a).
+
+          ### SHA-256 Checksums
+          \`\`\`
+          $(cat release-assets/*.sha256)
+          \`\`\`
+          EOF
+          cat release-notes.md
+
+      - name: Create / Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve-version.outputs.tag }}
+          name: NS Cloud Drive ${{ needs.resolve-version.outputs.tag }}
+          body_path: release-notes.md
+          draft: ${{ needs.resolve-version.outputs.draft }}
+          prerelease: false
+          generate_release_notes: true
+          make_latest: true
+          files: release-assets/*

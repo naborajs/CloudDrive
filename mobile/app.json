@@ -23,6 +23,7 @@
     },
     "android": {
       "package": "me.naborajs.nsclouddrive",
+      "versionCode": 8,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#101828"
@@ -81,7 +82,8 @@
       ],
       "expo-image",
       "expo-audio",
-      "expo-media-library"
+      "expo-media-library",
+      "./plugins/withNsCloudNative"
     ]
   }
 }
