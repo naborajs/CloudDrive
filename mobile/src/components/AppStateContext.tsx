@@ -454,7 +454,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // 5-minute cooldown prevents hammering GitHub API on quick app switches.
     if (!force && now - lastUpdateCheckMsRef.current < 5 * 60 * 1000) return;
     lastUpdateCheckMsRef.current = now;
-    const appVer = Constants.expoConfig?.version ?? '2.2.6';
+    const appVer = Constants.expoConfig?.version ?? '2.2.7';
     try {
       const res = await checkForAppUpdate(appVer);
       if (res.hasUpdate) {
@@ -561,7 +561,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.6';
+    const appVer = Constants.expoConfig?.version ?? '2.2.7';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
 

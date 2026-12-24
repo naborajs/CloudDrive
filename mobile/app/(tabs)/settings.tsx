@@ -21,7 +21,7 @@ import {
 } from '../../src/lib/backgroundTransfer';
 import { playSfx } from '../../src/lib/sfx';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.6';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.7';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
@@ -67,6 +67,7 @@ export default function SettingsScreen() {
   const [updateMsg, setUpdateMsg] = useState(`v${APP_VERSION}`);
   const [pendingUpdate, setPendingUpdate] = useState<UpdateCheckResult | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [updatePercent, setUpdatePercent] = useState(0);
   const [batteryExempt, setBatteryExempt] = useState(false);
 
   useEffect(() => {
@@ -95,6 +96,7 @@ export default function SettingsScreen() {
   useEffect(() => {
     return subscribeUpdateProgress((p) => {
       setUpdateMsg(p.message);
+      setUpdatePercent(p.percent || 0);
       if (p.stage === 'downloading' || p.stage === 'verifying') {
         setDownloadingUpdate(true);
       } else {
@@ -435,10 +437,10 @@ export default function SettingsScreen() {
                 <Pressable
                   onPress={handleInstallUpdate}
                   disabled={downloadingUpdate && !readyApk}
-                  style={[styles.smBtn, { backgroundColor: readyApk ? '#10B981' : c.primary, borderColor: 'transparent' }]}
+                  style={[styles.smBtn, { backgroundColor: readyApk ? '#10B981' : '#2563EB', borderColor: 'transparent' }]}
                 >
-                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }}>
-                    {readyApk ? 'Install Now' : downloadingUpdate ? 'Downloading...' : 'Download'}
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                    {readyApk ? 'Install Now' : downloadingUpdate ? `${updatePercent}%` : 'Download'}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -454,6 +456,11 @@ export default function SettingsScreen() {
               </Pressable>
             )}
           </View>
+          {downloadingUpdate && !readyApk ? (
+            <View style={{ height: 6, borderRadius: 3, backgroundColor: c.muted, overflow: 'hidden', marginTop: 4 }}>
+              <View style={{ height: 6, borderRadius: 3, width: `${Math.max(2, Math.min(100, updatePercent))}%`, backgroundColor: '#2563EB' }} />
+            </View>
+          ) : null}
           <View style={[styles.row, styles.sep, { borderTopColor: c.border }]}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.rowTitle, { color: c.foreground }]}>Update Data Protection</Text>

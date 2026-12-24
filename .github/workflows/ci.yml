@@ -194,7 +194,7 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
 
       - name: Install Mobile Dependencies
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: TypeScript & Jest Checks
         run: |
