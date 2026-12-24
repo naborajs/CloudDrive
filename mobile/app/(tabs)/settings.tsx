@@ -17,7 +17,7 @@ import { requestNotificationPermission } from '../../src/lib/notifications';
 import { CACHE_BUDGET_OPTIONS } from '../../src/lib/cacheManager';
 import { playSfx } from '../../src/lib/sfx';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.4';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.5';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';

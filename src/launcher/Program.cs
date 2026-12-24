@@ -2288,7 +2288,7 @@ try {
                 }
             }
             catch { }
-            return "2.2.4";
+            return "2.2.5";
         }
 
         private static bool IsTrustedUrl(string url)
