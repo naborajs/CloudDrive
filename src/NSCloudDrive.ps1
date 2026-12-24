@@ -3520,7 +3520,7 @@ $h4 = New-HelpSectionCard 'Lightweight Performance & Resource Footprint' "NS Clo
 $helpPerfCard = $h4.Card; $helpPerfTitle = $h4.Title; $helpPerfText = $h4.Text
 $helpContent.Children.Add($helpPerfCard) | Out-Null
 
-$hAbout = New-HelpSectionCard 'About NS Cloud Drive' "NS Cloud Drive v2.1.3`nDeveloped by NABORAJ SARKAR`nCopyright $([char]0x00A9) 2026 NABORAJ SARKAR. All rights reserved.`nLicense: Source-Available (Non-Commercial Redistribution)`n`nCommunity Discussions: https://github.com/naborajs/CloudDrive/discussions/1`nDeveloper Contact: nishant.ns.business@gmail.com`n`nA lightweight virtual filesystem mounting Google Drive, TeraBox, Linux VPS (SSH/SFTP), Proton Drive, MEGA, and S3-compatible storage as native local drives with verified SSD staging, jitter-free transfer telemetry, adaptive bandwidth throttling, and SHA-256 verified updates."
+$hAbout = New-HelpSectionCard 'About NS Cloud Drive' "NS Cloud Drive v2.1.3`nDeveloped by NABORAJ SARKAR`nCopyright $([char]0x00A9) 2026 NABORAJ SARKAR.`nLicense: GNU General Public License v3.0 (GPL-3.0)`n`nCommunity Discussions: https://github.com/naborajs/CloudDrive/discussions/1`nDeveloper Contact: nishant.ns.business@gmail.com`n`nA lightweight virtual filesystem mounting Google Drive, TeraBox, Linux VPS (SSH/SFTP), Proton Drive, MEGA, and S3-compatible storage as native local drives with verified SSD staging, jitter-free transfer telemetry, adaptive bandwidth throttling, and SHA-256 verified updates."
 $helpAboutCard = $hAbout.Card; $helpAboutTitle = $hAbout.Title; $helpAboutText = $hAbout.Text
 $helpActionRow = [System.Windows.Controls.StackPanel]::new()
 $helpActionRow.Orientation = 'Horizontal'

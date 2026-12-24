@@ -12,7 +12,7 @@ Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / Min
   <a href="#windows-vs-linux-cli-scope"><img src="https://img.shields.io/badge/Linux-pwsh%20CLI%20%2B%20FUSE%203-0f766e.svg?logo=linux&logoColor=white" alt="Linux CLI and FUSE 3 Mounts" /></a>
   <a href="#architecture--technology-stack"><img src="https://img.shields.io/badge/Engine-rclone%20%2B%20WinFsp%20%2F%20FUSE-ea580c.svg" alt="rclone WinFsp FUSE Virtual Filesystem Engine" /></a>
   <a href="https://github.com/naborajs/CloudDrive/releases/latest"><img src="https://img.shields.io/badge/Release-v2.1.3-2ea44f.svg" alt="Latest Release v2.1.3" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source--Available-2563eb.svg" alt="Source-Available Non-Commercial License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="GNU General Public License v3.0" /></a>
 </p>
 
 <p>
@@ -541,7 +541,7 @@ NS Cloud Drive is engineered to keep all cloud drives mounted 24/7 with minimal 
 
 ### Privacy & Anonymous Usage Telemetry
 
-Because **NS Cloud Drive is public, source-available software** (see [License & Permitted Use](#license--permitted-use)), we keep telemetry minimal, transparent, and strictly **user-controlled**:
+Because **NS Cloud Drive is free, open-source software (GPLv3)** (see [License & Brand Policy](#license--permitted-use)), we keep telemetry minimal, transparent, and strictly **user-controlled**:
 
 - **What IS sent (at most once every 24 hours, only when enabled):**
   1. `hash` — a 64-character SHA-256 hash of a randomly generated local install UUID (the raw UUID is never transmitted)
@@ -623,28 +623,21 @@ NS Cloud Drive includes an automated regression suite executed under `Set-Strict
 
 Contributions, bug reports, and suggestions are welcome! Please review [CONTRIBUTING.md](CONTRIBUTING.md) for coding standards, strict mode guidelines, and PR procedures.
 
-By contributing to NS Cloud Drive, you agree that your contributions will be licensed under the project's [NS Cloud Drive Source-Available, Non-Commercial Redistribution License](LICENSE).
+By contributing to NS Cloud Drive, you agree that your contributions will be licensed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).
 
 ---
 
 ## License & Permitted Use
 
-**NS Cloud Drive** is licensed under the custom **NS Cloud Drive Source-Available, Non-Commercial Redistribution License**.
+**NS Cloud Drive** is free and open-source software licensed under the **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** (an OSI-approved copyleft license).
 
 ### Plain English Summary:
-- **Public & Source-Available**: The complete source code is publicly accessible for learning, study, inspection, academic research, and personal use free of charge.
-- **Permitted Modification**: You may freely modify the source code and build derivative versions for personal, educational, or internal operational use.
-- **Free Redistribution & Community Forks**: You may share, redistribute, and publish copies of the original or modified code free of charge, provided that:
-  1. All copies preserve the original copyright notice (`Copyright © 2026 NABORAJ SARKAR. All rights reserved.`), the full [LICENSE](LICENSE) text, and the official repository URL ([https://github.com/naborajs/CloudDrive](https://github.com/naborajs/CloudDrive)).
-  2. Prominent author attribution to **NABORAJ SARKAR** is retained in all distributions, documentation, and user interfaces.
-  3. Derivative works are clearly identified as modified forks and are not misrepresented as the official NS Cloud Drive product.
-  4. No one may falsely claim or imply original authorship of this software.
-- **Commercial Restrictions**: You may **NOT** sell, rent, monetize, charge access fees for, or commercially redistribute this software or any derivative works without prior express written permission from NABORAJ SARKAR.
-- **Permitted Internal Use**: Businesses and organizations may run and use NS Cloud Drive internally for their own operations free of charge, provided they do not resell or commercially redistribute it to third parties.
-- **Not OSI-Approved Open Source**: This is a source-available license with non-commercial restrictions, not an Open Source Initiative (OSI) approved open-source license.
-- **Commercial Licensing**: Anyone interested in commercial distribution, white-labeling, or resale authorization should contact the copyright holder directly.
+- **Free & Open Source (`GPL-3.0`)**: You are free to inspect, run, modify, share, and redistribute the source code and binaries for personal, educational, or organizational use.
+- **Copyleft Protection**: Any distributed derivative or modified version must **also** disclose its complete corresponding source code under **GPL-3.0** and preserve the original copyright notices (`Copyright © 2026 NABORAJ SARKAR`). Nobody can take NS Cloud Drive, modify it, and redistribute it as a closed-source proprietary app.
+- **Brand & Name Protection ([TRADEMARK.md](TRADEMARK.md))**: Forks are welcome, but modified versions must use a distinct name and icon and must not imply they are official NS Cloud Drive builds.
+- **Commercial Dual-Licensing**: If your organization needs a commercial exception outside GPL-3.0 terms, contact **NABORAJ SARKAR** directly.
 
-For the full legal terms, please read the complete [LICENSE](LICENSE) file.
+For the full legal terms, read [LICENSE](LICENSE) and [TRADEMARK.md](TRADEMARK.md).
 
 ---
 
