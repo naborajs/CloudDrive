@@ -103,7 +103,10 @@ export async function checkForAppUpdate(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const resp = await fetchImpl(apiUrl, {
-        headers: { Accept: 'application/vnd.github+json' },
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': `NSCloudDrive-Mobile/${currentVersion}`,
+        },
         signal: controller.signal,
       });
       if (!resp.ok) {

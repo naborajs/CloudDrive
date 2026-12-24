@@ -8,7 +8,11 @@ import { useAppTheme } from '../../src/theme/ThemeContext';
 import { ThemeModePreference } from '../../src/theme/registry';
 import { useAppState } from '../../src/components/AppStateContext';
 import { checkForAppUpdate, UpdateCheckResult } from '../../src/lib/updateChecker';
-import { downloadAndInstallApkUpdate } from '../../src/lib/apkInstaller';
+import {
+  downloadAndInstallApkUpdate,
+  isUpdateDownloadInFlight,
+  subscribeUpdateProgress,
+} from '../../src/lib/apkInstaller';
 import { requestNotificationPermission } from '../../src/lib/notifications';
 import { CACHE_BUDGET_OPTIONS } from '../../src/lib/cacheManager';
 import { playSfx } from '../../src/lib/sfx';
@@ -30,6 +34,8 @@ export default function SettingsScreen() {
     notificationsEnabled,
     setNotificationsEnabled,
     availableUpdate,
+    readyApk,
+    refreshReadyApk,
     soundEnabled,
     setSoundEnabled,
     telemetryEnabled,
@@ -65,9 +71,27 @@ export default function SettingsScreen() {
   useEffect(() => {
     if (availableUpdate?.hasUpdate) {
       setPendingUpdate(availableUpdate);
-      setUpdateMsg(`v${availableUpdate.latestVersion} ready`);
+      setUpdateMsg(
+        readyApk
+          ? `v${availableUpdate.latestVersion} downloaded & ready to install`
+          : isUpdateDownloadInFlight(availableUpdate.latestVersion)
+            ? `Downloading v${availableUpdate.latestVersion}...`
+            : `v${availableUpdate.latestVersion} available`
+      );
     }
-  }, [availableUpdate]);
+  }, [availableUpdate, readyApk]);
+
+  useEffect(() => {
+    return subscribeUpdateProgress((p) => {
+      setUpdateMsg(p.message);
+      if (p.stage === 'downloading' || p.stage === 'verifying') {
+        setDownloadingUpdate(true);
+      } else {
+        setDownloadingUpdate(false);
+        if (p.stage === 'ready') refreshReadyApk().catch(() => {});
+      }
+    });
+  }, [refreshReadyApk]);
 
   const totalConfiguredBytes = remoteDrives.reduce((s, a) => s + a.totalBytes, 0) + syncedAccounts.reduce((s, a) => s + a.totalBytes, 0);
   const usedConfiguredBytes = remoteDrives.reduce((s, a) => s + a.usedBytes, 0) + syncedAccounts.reduce((s, a) => s + a.usedBytes, 0);
@@ -92,11 +116,13 @@ export default function SettingsScreen() {
   };
 
   const handleInstallUpdate = async () => {
-    if (!pendingUpdate || downloadingUpdate) return;
+    if (!pendingUpdate) return;
+    if (downloadingUpdate && !readyApk) return;
     playSfx('tap');
-    setDownloadingUpdate(true);
+    if (!readyApk) setDownloadingUpdate(true);
     try {
-      const res = await downloadAndInstallApkUpdate(pendingUpdate, (p) => setUpdateMsg(p.message));
+      const res = await downloadAndInstallApkUpdate(pendingUpdate);
+      await refreshReadyApk();
       if (res.ok) playSfx('success');
       else playSfx('error');
     } finally {
@@ -364,11 +390,11 @@ export default function SettingsScreen() {
               <View style={{ flexDirection: 'row', gap: 6 }}>
                 <Pressable
                   onPress={handleInstallUpdate}
-                  disabled={downloadingUpdate}
-                  style={[styles.smBtn, { backgroundColor: c.primary, borderColor: 'transparent' }]}
+                  disabled={downloadingUpdate && !readyApk}
+                  style={[styles.smBtn, { backgroundColor: readyApk ? '#10B981' : c.primary, borderColor: 'transparent' }]}
                 >
-                  <Text style={{ color: c.primaryForeground, fontSize: 12, fontWeight: '600' }}>
-                    {downloadingUpdate ? 'Updating...' : 'Install'}
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }}>
+                    {readyApk ? 'Install Now' : downloadingUpdate ? 'Downloading...' : 'Download'}
                   </Text>
                 </Pressable>
                 <Pressable
