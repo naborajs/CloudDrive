@@ -3,4 +3,9 @@
   <item name="nscd_video_uri_tag" type="id"/>
   <item name="nscd_video_headers_tag" type="id"/>
   <item name="nscd_video_applied_tag" type="id"/>
+  <item name="nscd_pdf_uri_tag" type="id"/>
+  <item name="nscd_pdf_loaded_uri_tag" type="id"/>
+  <item name="nscd_pdf_page_tag" type="id"/>
+  <item name="nscd_pdf_fd_tag" type="id"/>
+  <item name="nscd_pdf_renderer_tag" type="id"/>
 </resources>

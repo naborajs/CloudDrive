@@ -55,7 +55,7 @@ export default function PairScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [tab, setTab] = useState<'camera' | 'code'>('camera');
   const [torch, setTorch] = useState(false);
-  const [mode, setMode] = useState<PairingMode>('pc-bridge');
+  const [mode, setMode] = useState<PairingMode>('e2ee-sync');
   const [codeInput, setCodeInput] = useState('');
   const [scannedPayload, setScannedPayload] = useState<QrPairingPayload | null>(null);
   const [pinInput, setPinInput] = useState('');

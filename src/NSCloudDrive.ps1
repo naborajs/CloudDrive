@@ -1358,6 +1358,78 @@ function Export-CompanionAccountsMetadata {
     return $accJsonPath
 }
 
+function Get-CompanionE2EESyncBundle {
+    # Builds an in-memory-only bundle of cloud accounts + credentials for one-time X25519+AES-256-GCM transfer.
+    # NEVER written to disk and NEVER logged.
+    $bundleAccounts = @()
+    if (-not (Get-Command Get-CloudAccounts -ErrorAction SilentlyContinue)) {
+        return @{ accounts = @() }
+    }
+    foreach ($ca in @(Get-CloudAccounts)) {
+        $id = [string](Get-SafeProperty $ca 'Id' '')
+        if ([string]::IsNullOrWhiteSpace($id)) { continue }
+        $prov = [string](Get-SafeProperty $ca 'ProviderId' 'cloud')
+        $name = [string](Get-SafeProperty $ca 'DisplayName' $id)
+        $dl = [string](Get-SafeProperty $ca 'DriveLetter' '')
+        $mp = if (-not [string]::IsNullOrWhiteSpace($dl)) { ($dl.Trim().TrimEnd('\').TrimEnd(':') + ':\') } else { '' }
+        $totalB = [int64]0; $usedB = [int64]0; $freeB = [int64]0
+        if (-not [string]::IsNullOrWhiteSpace($mp) -and $mp -match '^[A-Za-z]:\\?$') {
+            try {
+                if (Test-Path -LiteralPath $mp) {
+                    $di = [System.IO.DriveInfo]::new($mp.Substring(0, 1))
+                    if ($di.IsReady) {
+                        $totalB = [int64]$di.TotalSize
+                        $freeB = [int64]$di.AvailableFreeSpace
+                        $usedB = [int64]([Math]::Max([int64]0, $totalB - $freeB))
+                    }
+                }
+            } catch { }
+        }
+        $credPayload = $null
+        if ($prov -eq 'gdrive' -and (Get-Command Get-GoogleDriveStoredTokens -ErrorAction SilentlyContinue)) {
+            $gt = Get-GoogleDriveStoredTokens -AccountId $id
+            if ($gt) {
+                $at = [string](Get-SafeProperty $gt 'access_token' '')
+                if (-not [string]::IsNullOrWhiteSpace($at)) {
+                    $credPayload = [ordered]@{
+                        kind = 'gdrive'
+                        accessToken = $at
+                        refreshToken = [string](Get-SafeProperty $gt 'refresh_token' '')
+                        clientId = [string](Get-SafeProperty $gt 'client_id' '')
+                    }
+                }
+            }
+        } elseif ($prov -eq 'terabox' -and (Get-Command Get-TeraBoxStoredSession -ErrorAction SilentlyContinue)) {
+            $tb = Get-TeraBoxStoredSession -AccountId $id
+            if ($tb) {
+                $ck = [string](Get-SafeProperty $tb 'Secret' '')
+                if (-not [string]::IsNullOrWhiteSpace($ck)) {
+                    $baseU = [string](Get-SafeProperty $tb 'BaseUrl' 'https://www.terabox.com')
+                    if ([string]::IsNullOrWhiteSpace($baseU)) { $baseU = 'https://www.terabox.com' }
+                    $credPayload = [ordered]@{
+                        kind = 'terabox'
+                        cookie = $ck
+                        jsToken = [string](Get-SafeProperty $tb 'JsToken' '')
+                        baseUrl = $baseU
+                    }
+                }
+            }
+        }
+        $entry = [ordered]@{
+            Id = $id
+            ProviderId = $prov
+            DisplayName = $name
+            MountPoint = $mp
+            TotalBytes = $totalB
+            UsedBytes = $usedB
+            FreeBytes = $freeB
+        }
+        if ($null -ne $credPayload) { $entry['credential'] = $credPayload }
+        $bundleAccounts += $entry
+    }
+    return @{ accounts = $bundleAccounts; ttlSeconds = 300 }
+}
+
 $script:ActiveModalOpen = $false
 
 function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
@@ -1533,8 +1605,16 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
     $allowCtrlChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#10B981')
     $allowCtrlChk.FontWeight = 'SemiBold'
     $allowCtrlChk.IsChecked = if ($script:Settings.Contains('CompanionAllowDriveControl')) { [bool]$script:Settings.CompanionAllowDriveControl } else { $true }
-    $allowCtrlChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $allowCtrlChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
     $panelFolders.Children.Add($allowCtrlChk) | Out-Null
+
+    $syncKeysChk = [System.Windows.Controls.CheckBox]::new()
+    $syncKeysChk.Content = 'Sync cloud keys (E2EE) so phone keeps Google Drive & TeraBox when PC is off'
+    $syncKeysChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#60A5FA')
+    $syncKeysChk.FontWeight = 'SemiBold'
+    $syncKeysChk.IsChecked = if ($script:Settings.Contains('CompanionSyncKeysEnabled')) { [bool]$script:Settings.CompanionSyncKeysEnabled } else { $true }
+    $syncKeysChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+    $panelFolders.Children.Add($syncKeysChk) | Out-Null
 
     $foldersTitle = New-Label 'Additional Allowlisted Folders' 12 $mp.TextPrimary $true
     $foldersTitle.Margin = [System.Windows.Thickness]::new(0, 2, 0, 4)
@@ -1760,6 +1840,12 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
         $pidToApprove = [string]$modalState.PendingId
         if (-not $pidToApprove) { return }
         try {
+            if ($syncKeysChk.IsChecked -eq $true) {
+                try {
+                    $syncBundle = Get-CompanionE2EESyncBundle
+                    $null = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/admin/sync-bundle' -Body $syncBundle
+                } catch { }
+            }
             $res = Invoke-CompanionAdminRequest -Method 'POST' -Path '/api/v1/pair/approve' -Body @{ pairingId = $pidToApprove }
             $modalState.PendingId = ''
             $modalState.LastAlertedId = ''
@@ -1836,6 +1922,7 @@ function Show-PairMobileDeviceModal([System.Windows.Window]$Owner = $null) {
             $script:Settings['CompanionEnabled'] = ($enableChk.IsChecked -eq $true)
             $script:Settings['CompanionFullAccess'] = ($fullAccessChk.IsChecked -eq $true)
             $script:Settings['CompanionAllowDriveControl'] = ($allowCtrlChk.IsChecked -eq $true)
+            $script:Settings['CompanionSyncKeysEnabled'] = ($syncKeysChk.IsChecked -eq $true)
             $script:Settings['CompanionTunnelUrl'] = $cleanTunnel
             Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
 

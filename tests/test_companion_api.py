@@ -566,6 +566,36 @@ class CompanionApiTests(unittest.TestCase):
         _, _, q2_raw = self.req("GET", "/api/v1/admin/control-queue", headers=self.admin_headers())
         self.assertEqual(json.loads(q2_raw)["commands"], [])
 
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_in_memory_e2ee_sync_bundle_wiped_after_delivery(self):
+        # Non-admin rejected
+        code, _, _ = self.req("POST", "/api/v1/admin/sync-bundle", json.dumps({"accounts": []}).encode("utf-8"), {"Content-Type": "application/json"})
+        self.assertEqual(code, 403)
+
+        # Stage real in-memory credential bundle via loopback admin
+        bundle_payload = {
+            "accounts": [
+                {
+                    "Id": "terabox_test",
+                    "ProviderId": "terabox",
+                    "DisplayName": "Test TeraBox",
+                    "credential": {"kind": "terabox", "cookie": "ndus=UNITTEST_DUMMY", "baseUrl": "https://www.terabox.com"},
+                }
+            ],
+            "ttlSeconds": 120,
+        }
+        code, _, _ = self.req("POST", "/api/v1/admin/sync-bundle", json.dumps(bundle_payload).encode("utf-8"), self.admin_headers())
+        self.assertEqual(code, 200)
+
+        _, token, shared_key = self._pair_device(mode="e2ee-sync", name="Offline Cloud Phone")
+        code, _, raw = self.req("POST", "/api/v1/sync/accounts", b"{}", {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        self.assertEqual(code, 200)
+        dec = cs.decrypt_envelope(shared_key, json.loads(raw)["envelope"], expected_purpose="sync")
+        self.assertEqual(dec["accounts"][0]["Id"], "terabox_test")
+        self.assertEqual(dec["accounts"][0]["credential"]["kind"], "terabox")
+        # Immediately wiped from RAM after one-time fetch!
+        self.assertIsNone(self.state._e2ee_sync_bundle)
+
 
 if __name__ == "__main__":
     unittest.main()

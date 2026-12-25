@@ -11,6 +11,7 @@ const KOTLIN_FILES = [
   'TransferKeepAliveService.kt',
   'TransferKeepAliveModule.kt',
   'NativeVideoPlayerViewManager.kt',
+  'NativePdfViewManager.kt',
   'NsCloudNativePackage.kt',
 ];
 
