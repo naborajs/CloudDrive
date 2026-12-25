@@ -10,5 +10,5 @@ class NsCloudNativePackage : ReactPackage {
     listOf(TransferKeepAliveModule(reactContext))
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
-    listOf(NativeVideoPlayerViewManager())
+    listOf(NativeVideoPlayerViewManager(), NativePdfViewManager())
 }

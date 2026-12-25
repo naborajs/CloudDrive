@@ -132,12 +132,15 @@ function GlassTabBar({
 }
 
 export default function TabsLayout() {
+  const { theme } = useAppTheme();
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        // Peer tabs crossfade cleanly rather than sliding (follows animate-expo & iOS HIG).
-        animation: 'fade',
+        // Eliminates the white background flash completely during tab swaps!
+        sceneStyle: { backgroundColor: theme.colors.canvas },
+        // Horizontal directional swap transition between Drives, Files, Backup, Settings.
+        animation: 'shift',
       }}
       tabBar={(props) => <GlassTabBar state={props.state} navigateToTab={props.navigateToTab} />}
     >

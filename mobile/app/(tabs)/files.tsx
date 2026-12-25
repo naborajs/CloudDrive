@@ -23,6 +23,7 @@ import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../../src/components/GlidingCaretInput';
 import { isEditableTextFile, MediaPreviewModal, PreviewTarget } from '../../src/components/MediaPreviewModal';
+import { installLocalApk, isApkFileName, saveFileToDeviceFolder } from '../../src/lib/saveToDevice';
 import { TransferQueueBar } from '../../src/components/TransferQueueBar';
 import { useTransferQueue } from '../../src/components/TransferQueueContext';
 import { useAppTheme } from '../../src/theme/ThemeContext';
@@ -156,6 +157,36 @@ export default function FilesScreen() {
   const { jobs: transferJobs, enqueuePcDownload, enqueueStandaloneDownload, enqueuePcUpload } = useTransferQueue();
   const [downloadInsteadRef, setDownloadInsteadRef] = useState<(() => void) | null>(null);
   const [saveBackTarget, setSaveBackTarget] = useState<{ drive: RemoteDriveItem; remotePath: string } | null>(null);
+  const lastTapRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
+
+  const openInFullViewer = useCallback(
+    (opts: {
+      uri: string;
+      name: string;
+      subtitle?: string;
+      sizeLabel?: string;
+      drive?: RemoteDriveItem;
+      remotePath?: string;
+      startEdit?: boolean;
+    }) => {
+      router.push({
+        pathname: '/viewer',
+        params: {
+          uri: opts.uri,
+          name: opts.name,
+          subtitle: opts.subtitle || '',
+          sizeLabel: opts.sizeLabel || '',
+          driveId: opts.drive?.id || '',
+          deviceId: opts.drive?.deviceId || '',
+          deviceName: opts.drive?.deviceName || '',
+          endpoint: opts.drive?.endpoint || '',
+          remotePath: opts.remotePath || '',
+          startEdit: opts.startEdit ? '1' : '0',
+        },
+      });
+    },
+    [router]
+  );
   const [addCloudOpen, setAddCloudOpen] = useState(false);
   const params = useLocalSearchParams<{ driveId?: string; deviceId?: string; standaloneId?: string }>();
   const insets = useSafeAreaInsets();
@@ -678,15 +709,18 @@ export default function FilesScreen() {
           !fi.isDirectory &&
           (Boolean(doneJob) || entry.sizeBytes <= 0 || (typeof fi.size === 'number' && fi.size === entry.sizeBytes));
         if (matchesSize) {
-          setDownloadInsteadRef(null);
-          setSaveBackTarget(isEditableTextFile(entry.name) ? { drive, remotePath: fullPath } : null);
-          setPreviewTarget({
-            name: entry.name,
+          if (isApkFileName(entry.name)) {
+            const inst = await installLocalApk(candidateUri);
+            if (!inst.ok) flashToast(inst.error || 'Could not launch APK installer.');
+            return true;
+          }
+          openInFullViewer({
             uri: candidateUri,
+            name: entry.name,
             subtitle: `Cached from ${drive.name}`,
             sizeLabel: formatBytes(typeof fi.size === 'number' ? fi.size : entry.sizeBytes),
-            canDelete: true,
-            canSaveBack: isEditableTextFile(entry.name),
+            drive,
+            remotePath: fullPath,
           });
           return true;
         }
@@ -705,15 +739,19 @@ export default function FilesScreen() {
       remotePath: fullPath,
       onComplete: shouldAutoOpen
         ? (destUri, savedSize) => {
-            setDownloadInsteadRef(null);
-            setSaveBackTarget(isEditableTextFile(entry.name) ? { drive, remotePath: fullPath } : null);
-            setPreviewTarget({
-              name: entry.name,
+            if (isApkFileName(entry.name)) {
+              installLocalApk(destUri).then((r) => {
+                if (!r.ok) flashToast(r.error || 'Could not launch installer.');
+              });
+              return;
+            }
+            openInFullViewer({
               uri: destUri,
+              name: entry.name,
               subtitle: `Cached from ${drive.name}`,
               sizeLabel: formatBytes(savedSize),
-              canDelete: true,
-              canSaveBack: isEditableTextFile(entry.name),
+              drive,
+              remotePath: fullPath,
             });
           }
         : undefined,
@@ -979,12 +1017,17 @@ export default function FilesScreen() {
     }
     if (item.rawCached) {
       playSfx('tap');
-      setPreviewTarget({
-        name: item.rawCached.name,
+      if (isApkFileName(item.rawCached.name)) {
+        installLocalApk(item.rawCached.uri).then((r) => {
+          if (!r.ok) flashToast(r.error || 'Could not launch installer.');
+        });
+        return;
+      }
+      openInFullViewer({
         uri: item.rawCached.uri,
+        name: item.rawCached.name,
         sizeLabel: formatBytes(item.rawCached.sizeBytes),
         subtitle: 'Cached on device',
-        canDelete: true,
       });
       return;
     }
@@ -1003,9 +1046,9 @@ export default function FilesScreen() {
     }
     if (item.rawPhone) {
       playSfx('tap');
-      setPreviewTarget({
-        name: item.rawPhone.filename,
+      openInFullViewer({
         uri: item.rawPhone.uri,
+        name: item.rawPhone.filename,
         subtitle: item.locationLabel,
       });
       return;
@@ -1385,15 +1428,23 @@ export default function FilesScreen() {
         ListHeaderComponent={
           <View>
             <TransferQueueBar
+              onStatus={(m) => flashToast(m)}
               onOpenCompleted={(job) => {
                 if (job.destUri) {
-                  setDownloadInsteadRef(null);
-                  setPreviewTarget({
-                    name: job.fileName,
+                  if (isApkFileName(job.fileName)) {
+                    installLocalApk(job.destUri).then((r) => {
+                      if (!r.ok) flashToast(r.error || 'Could not launch installer.');
+                    });
+                    return;
+                  }
+                  const matchedDrive = remoteDrives.find((d) => d.id === job.driveId && d.deviceId === job.deviceId);
+                  openInFullViewer({
                     uri: job.destUri,
+                    name: job.fileName,
                     sizeLabel: formatBytes(job.totalBytes),
                     subtitle: 'Saved in device cache',
-                    canDelete: true,
+                    drive: matchedDrive,
+                    remotePath: job.remotePath,
                   });
                 }
               }}
@@ -1495,7 +1546,23 @@ export default function FilesScreen() {
 
           return (
             <Pressable
-              onPress={() => handleItemPress(item)}
+              onPress={() => {
+                if (item.isDir || item.isVirtualFolder) {
+                  handleItemPress(item);
+                  return;
+                }
+                const now = Date.now();
+                const isDouble = lastTapRef.current.key === item.key && now - lastTapRef.current.at < 360;
+                lastTapRef.current = { key: item.key, at: now };
+                if (isDouble && item.rawCached && isApkFileName(item.name)) {
+                  playSfx('tap');
+                  installLocalApk(item.rawCached.uri).then((r) => {
+                    if (!r.ok) flashToast(r.error || 'Could not launch installer.');
+                  });
+                  return;
+                }
+                handleItemPress(item);
+              }}
               onLongPress={() => {
                 if (!item.isVirtualFolder && !item.isDir) {
                   playSfx('tap');
@@ -1746,6 +1813,20 @@ export default function FilesScreen() {
             <Text numberOfLines={2} style={[styles.sub, { color: c.mutedForeground }]}>
               {actionItem?.locationLabel || actionItem?.subtitle}
             </Text>
+            {actionItem && isApkFileName(actionItem.name) && (actionItem.rawCached || actionItem.safUri) ? (
+              <Pressable
+                onPress={() => {
+                  const uri = actionItem.rawCached?.uri || actionItem.safUri!;
+                  setActionItem(null);
+                  installLocalApk(uri).then((r) => {
+                    if (!r.ok) flashToast(r.error || 'Could not launch installer.');
+                  });
+                }}
+                style={[styles.sheetActionBtn, { backgroundColor: '#10B981', borderColor: 'transparent' }]}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>Install APK</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={() => {
                 const it = actionItem;
@@ -1754,8 +1835,46 @@ export default function FilesScreen() {
               }}
               style={[styles.sheetActionBtn, { backgroundColor: c.secondary, borderColor: c.border }]}
             >
-              <Text style={{ color: c.foreground, fontWeight: '600', fontSize: 14 }}>Open / Play / Download</Text>
+              <Text style={{ color: c.foreground, fontWeight: '600', fontSize: 14 }}>View / Open / Download</Text>
             </Pressable>
+            {actionItem && (actionItem.rawCached || actionItem.rawPhone) && (isEditableTextFile(actionItem.name) || /\.csv$|\.pdf$/i.test(actionItem.name)) ? (
+              <Pressable
+                onPress={() => {
+                  const it = actionItem;
+                  setActionItem(null);
+                  const uri = it.rawCached?.uri || it.rawPhone?.uri;
+                  if (uri) {
+                    openInFullViewer({
+                      uri,
+                      name: it.name,
+                      subtitle: it.locationLabel || it.subtitle,
+                      startEdit: true,
+                    });
+                  }
+                }}
+                style={[styles.sheetActionBtn, { backgroundColor: '#10B981', borderColor: 'transparent' }]}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                  {/\.csv$/i.test(actionItem.name) ? 'Edit CSV / View Chart' : /\.pdf$/i.test(actionItem.name) ? 'Read / Annotate PDF' : 'Edit in Full Editor'}
+                </Text>
+              </Pressable>
+            ) : null}
+            {actionItem && (actionItem.rawCached || actionItem.rawPhone || actionItem.safUri) ? (
+              <Pressable
+                onPress={async () => {
+                  const it = actionItem;
+                  setActionItem(null);
+                  const uri = it.rawCached?.uri || it.rawPhone?.uri || it.safUri;
+                  if (!uri) return;
+                  const res = await saveFileToDeviceFolder(uri, it.name);
+                  if (res.ok) flashToast(`Saved ${it.name} to device.`);
+                  else if (res.error !== 'Folder selection cancelled.') flashToast(res.error || 'Save failed.');
+                }}
+                style={[styles.sheetActionBtn, { backgroundColor: '#4F46E5', borderColor: 'transparent' }]}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>Save to Device</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={() => actionItem && putInClipboard(actionItem, 'copy')}
               style={[styles.sheetActionBtn, { backgroundColor: '#2563EB', borderColor: 'transparent' }]}

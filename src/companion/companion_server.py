@@ -471,6 +471,8 @@ class CompanionState:
         self.register_relay: bool = bool(register_relay)
         self.allow_drive_control: bool = bool(allow_drive_control)
         self.control_queue: List[Dict[str, Any]] = []
+        self._e2ee_sync_bundle: Optional[Dict[str, Any]] = None
+        self._e2ee_sync_expires_at: float = 0.0
 
         self.allowed_folders: Dict[str, str] = {}
         self._full_access_drives: Dict[str, str] = {}
@@ -1568,6 +1570,27 @@ def make_companion_handler(state: CompanionState):
                 self._send_json({"ok": True, "commandId": cmd_id, "driveId": drive_id, "action": action, "status": "queued"})
                 return
 
+            if path == "/api/v1/admin/sync-bundle":
+                if not self._require_loopback_admin():
+                    return
+                body = self._read_json()
+                if body is None:
+                    return
+                accounts = body.get("accounts")
+                if not isinstance(accounts, list):
+                    self._send_json({"error": "accounts list required"}, 400)
+                    return
+                try:
+                    ttl = max(30, min(900, int(body.get("ttlSeconds", SYNC_KEY_TTL_SECONDS))))
+                except (ValueError, TypeError):
+                    ttl = SYNC_KEY_TTL_SECONDS
+                with state.lock:
+                    # Strictly in-memory only; wiped immediately after one-time E2EE fetch or TTL expiry.
+                    state._e2ee_sync_bundle = {"accounts": accounts}
+                    state._e2ee_sync_expires_at = time.monotonic() + ttl
+                self._send_json({"ok": True, "count": len(accounts), "ttlSeconds": ttl})
+                return
+
             if path == "/api/v1/sync/accounts":
                 dev = self._require_device()
                 if not dev:
@@ -1578,11 +1601,16 @@ def make_companion_handler(state: CompanionState):
                 with state.lock:
                     state._prune_expired_locked()
                     entry = state._sync_keys.pop(dev["id"], None)
+                    mem_bundle = None
+                    if state._e2ee_sync_bundle is not None and time.monotonic() <= state._e2ee_sync_expires_at:
+                        mem_bundle = state._e2ee_sync_bundle
+                    state._e2ee_sync_bundle = None
+                    state._e2ee_sync_expires_at = 0.0
                 if not entry:
                     self._send_json({"error": "One-time sync bundle already consumed or unavailable"}, 410)
                     return
                 key, _exp = entry
-                bundle = state.sync_bundle_provider()
+                bundle = mem_bundle if mem_bundle is not None else state.sync_bundle_provider()
                 self._send_json({"envelope": encrypt_envelope(key, bundle, purpose="sync")})
                 return
 

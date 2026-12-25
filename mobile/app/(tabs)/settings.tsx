@@ -21,7 +21,7 @@ import {
 } from '../../src/lib/backgroundTransfer';
 import { playSfx } from '../../src/lib/sfx';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.8';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.9';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';

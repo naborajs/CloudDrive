@@ -37,6 +37,7 @@ import {
   getDeviceToken,
   getSyncedAccounts,
   saveDeviceToken,
+  saveStandaloneCredential,
   saveSyncedAccounts,
 } from '../lib/secureTokens';
 
@@ -454,7 +455,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // 5-minute cooldown prevents hammering GitHub API on quick app switches.
     if (!force && now - lastUpdateCheckMsRef.current < 5 * 60 * 1000) return;
     lastUpdateCheckMsRef.current = now;
-    const appVer = Constants.expoConfig?.version ?? '2.2.8';
+    const appVer = Constants.expoConfig?.version ?? '2.2.9';
     try {
       const res = await checkForAppUpdate(appVer);
       if (res.hasUpdate) {
@@ -561,7 +562,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.8';
+    const appVer = Constants.expoConfig?.version ?? '2.2.9';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
 
@@ -574,25 +575,66 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     ) => {
       await saveDeviceToken(device.id, bearerToken);
       if (syncedAccountsJson) {
-        await saveSyncedAccounts(device.id, syncedAccountsJson);
         try {
           const parsed = JSON.parse(syncedAccountsJson);
           if (Array.isArray(parsed)) {
-            const mapped: ConnectedCloudAccount[] = parsed
-              .filter((a) => a && a.Id)
-              .map((a) => ({
-                id: String(a.Id),
-                providerId: String(a.ProviderId || 'cloud'),
-                displayName: String(a.DisplayName || a.Id),
+            const metaOnly: unknown[] = [];
+            const mapped: ConnectedCloudAccount[] = [];
+            const importedStandalone: ConnectedCloudAccount[] = [];
+            for (const a of parsed) {
+              if (!a || !a.Id) continue;
+              const accId = String(a.Id);
+              const provId = String(a.ProviderId || 'cloud');
+              const disp = String(a.DisplayName || a.Id);
+              const tot = Number(a.TotalBytes || 0);
+              const usd = Number(a.UsedBytes || 0);
+              // Strip raw credential before saving metadata record!
+              metaOnly.push({
+                Id: accId,
+                ProviderId: provId,
+                DisplayName: disp,
+                TotalBytes: tot,
+                UsedBytes: usd,
+              });
+              mapped.push({
+                id: accId,
+                providerId: provId,
+                displayName: disp,
                 sourceDeviceId: device.id,
-                totalBytes: Number(a.TotalBytes || 0),
-                usedBytes: Number(a.UsedBytes || 0),
+                totalBytes: tot,
+                usedBytes: usd,
                 addedAtUtc: device.pairedAtUtc,
-              }));
+              });
+              // Import real E2EE-synced Google Drive / TeraBox credentials into Android Keystore for PC-off access!
+              if (a.credential && typeof a.credential === 'object' && (provId === 'gdrive' || provId === 'terabox')) {
+                const saId = `synced_${accId}`;
+                await saveStandaloneCredential(saId, JSON.stringify(a.credential));
+                importedStandalone.push({
+                  id: saId,
+                  providerId: provId,
+                  displayName: disp,
+                  sourceDeviceId: device.id,
+                  isStandalone: true,
+                  totalBytes: tot,
+                  usedBytes: usd,
+                  addedAtUtc: device.pairedAtUtc,
+                });
+              }
+            }
+            await saveSyncedAccounts(device.id, JSON.stringify(metaOnly));
             setSyncedAccounts((prev) => [
               ...mapped,
               ...prev.filter((x) => x.sourceDeviceId !== device.id),
             ]);
+            if (importedStandalone.length > 0) {
+              setStandaloneAccounts((prev) => {
+                const importedIds = new Set(importedStandalone.map((x) => x.id));
+                return [
+                  ...importedStandalone,
+                  ...prev.filter((x) => !importedIds.has(x.id)),
+                ];
+              });
+            }
           }
         } catch {
           // Non-fatal

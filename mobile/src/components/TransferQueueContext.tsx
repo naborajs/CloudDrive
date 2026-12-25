@@ -292,6 +292,13 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
         });
         playSfx('success');
         notifyTransferComplete('Download complete', `${jobSnapshot.fileName} is saved in cache and ready to open.`);
+        const isApk = /\.apk$/i.test(jobSnapshot.fileName);
+        if (!isApk) {
+          // Auto-clear completed non-APK download rows cleanly after brief confirmation!
+          setTimeout(() => {
+            commitJobs((prev) => prev.filter((j) => j.id !== jobSnapshot.id), true);
+          }, 1800);
+        }
         const cb = onCompleteMapRef.current.get(jobSnapshot.id);
         onCompleteMapRef.current.delete(jobSnapshot.id);
         if (cb) {

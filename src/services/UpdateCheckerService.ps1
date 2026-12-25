@@ -9,7 +9,7 @@ $script:UpdateRepoOwner = 'naborajs'
 $script:UpdateRepoName = 'CloudDrive'
 $script:UpdateRepoHtmlUrl = 'https://github.com/naborajs/CloudDrive'
 $script:UpdateLatestApiUrl = 'https://api.github.com/repos/naborajs/CloudDrive/releases/latest'
-$script:UpdateDefaultVersion = '2.2.8'
+$script:UpdateDefaultVersion = '2.2.9'
 $script:UpdateCheckMinIntervalHours = 4
 $script:UpdateAllowedHosts = @(
     'api.github.com',

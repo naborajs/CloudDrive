@@ -35,6 +35,7 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="pair" options={{ presentation: 'modal', headerShown: false }} />
+        <Stack.Screen name="viewer" options={{ headerShown: false, animation: 'slide_from_right' }} />
       </Stack>
     </>
   );

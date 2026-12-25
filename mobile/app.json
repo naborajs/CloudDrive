@@ -2,7 +2,7 @@
   "expo": {
     "name": "NS Cloud Drive",
     "slug": "ns-cloud-drive",
-    "version": "2.2.8",
+    "version": "2.2.9",
     "scheme": "nsclouddrive",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -23,7 +23,7 @@
     },
     "android": {
       "package": "me.naborajs.nsclouddrive",
-      "versionCode": 10,
+      "versionCode": 11,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#101828"
