@@ -24,7 +24,7 @@ import { ClientSecurityReport, inspectClientSecurity } from '../../src/lib/secur
 import { CompanionApiClient, CompanionSecurityStatus } from '../../src/lib/companionClient';
 import { getDeviceToken } from '../../src/lib/secureTokens';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.10';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.11';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';

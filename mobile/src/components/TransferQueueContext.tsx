@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import { File as ExpoFile, FileMode } from 'expo-file-system';
-import { CompanionApiClient } from '../lib/companionClient';
+import { CompanionApiClient, friendlyNetworkError } from '../lib/companionClient';
 import { DOWNLOAD_CACHE_SUBDIR, enforceCacheBudget } from '../lib/cacheManager';
 import { getDeviceToken, getStandaloneCredential, saveStandaloneCredential } from '../lib/secureTokens';
 import {
@@ -92,7 +92,11 @@ function bytesToHex(bytes: Uint8Array): string {
 }
 
 export function TransferQueueProvider({ children }: { children: React.ReactNode }) {
-  const { maxCacheBytes, recordBandwidth, refreshCacheStats } = useAppState();
+  const { maxCacheBytes, pairedDevices, recordBandwidth, refreshCacheStats } = useAppState();
+  const pairedDevicesRef = useRef(pairedDevices);
+  useEffect(() => {
+    pairedDevicesRef.current = pairedDevices;
+  }, [pairedDevices]);
   // Keep theme hook subscribed cleanly if needed; unused here beyond mounting safety.
   void useAppTheme;
 
@@ -212,7 +216,9 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
           }
           const token = await getDeviceToken(jobSnapshot.deviceId);
           if (!token) throw new Error(`Missing secure token for ${jobSnapshot.deviceName || 'PC'}.`);
-          const client = new CompanionApiClient({ endpoint: jobSnapshot.endpoint, bearerToken: token });
+          const liveDev = pairedDevicesRef.current.find((d) => d.id === jobSnapshot.deviceId);
+          const ep = liveDev?.endpoint || jobSnapshot.endpoint;
+          const client = new CompanionApiClient({ endpoint: ep, bearerToken: token });
           url = client.downloadUrl(jobSnapshot.driveId, jobSnapshot.remotePath);
           headers = client.getAuthHeaders();
         } else {
@@ -318,7 +324,7 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
           patchJob(jobSnapshot.id, {
             status: 'failed',
             speedBps: 0,
-            error: err instanceof Error ? err.message : 'Download failed.',
+            error: friendlyNetworkError(err, 'request'),
           });
           playSfx('error');
         }
@@ -347,6 +353,7 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
 
       let handle: ReturnType<ExpoFile['open']> | null = null;
       let activeUploadId = jobSnapshot.uploadId || '';
+      let stagedContentCopy: string | null = null;
 
       try {
         if (!jobSnapshot.deviceId || !jobSnapshot.endpoint || !jobSnapshot.driveId || !jobSnapshot.remotePath || !jobSnapshot.localUri) {
@@ -354,10 +361,21 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
         }
         const token = await getDeviceToken(jobSnapshot.deviceId);
         if (!token) throw new Error(`Missing secure token for ${jobSnapshot.deviceName || 'PC'}.`);
-        const client = new CompanionApiClient({ endpoint: jobSnapshot.endpoint, bearerToken: token, timeoutMs: 30000 });
+        const liveDev = pairedDevicesRef.current.find((d) => d.id === jobSnapshot.deviceId);
+        const ep = liveDev?.endpoint || jobSnapshot.endpoint;
+        const client = new CompanionApiClient({ endpoint: ep, bearerToken: token, timeoutMs: 30000 });
 
-        const file = new ExpoFile(jobSnapshot.localUri);
-        const totalSize = jobSnapshot.totalBytes > 0 ? jobSnapshot.totalBytes : (file.size ?? 0);
+        // Copy Android content:// URIs into app cache so random-offset chunk reads always succeed.
+        let readableUri = jobSnapshot.localUri;
+        if (readableUri.startsWith('content://') && FileSystem.cacheDirectory) {
+          const safeName = safeCacheFileName(jobSnapshot.fileName);
+          stagedContentCopy = `${FileSystem.cacheDirectory}upload_stage_${jobSnapshot.id}_${Date.now()}_${safeName}`;
+          await FileSystem.copyAsync({ from: readableUri, to: stagedContentCopy });
+          readableUri = stagedContentCopy;
+        }
+
+        const file = new ExpoFile(readableUri);
+        const totalSize = file.size && file.size > 0 ? file.size : Math.max(0, jobSnapshot.totalBytes);
         const useStreamingHash = totalSize > STREAMING_HASH_THRESHOLD_BYTES;
 
         let offset = 0;
@@ -462,7 +480,7 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
             status: 'failed',
             speedBps: 0,
             uploadId: activeUploadId || undefined,
-            error: err instanceof Error ? err.message : 'Upload failed.',
+            error: friendlyNetworkError(err, 'request'),
           });
           playSfx('error');
         }
@@ -471,6 +489,9 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
           handle?.close();
         } catch {
           // already closed
+        }
+        if (stagedContentCopy) {
+          await FileSystem.deleteAsync(stagedContentCopy, { idempotent: true }).catch(() => {});
         }
         activeWorkersRef.current.delete(jobSnapshot.id);
         if (resumeRequestedRef.current.delete(jobSnapshot.id)) {
@@ -656,7 +677,9 @@ export function TransferQueueProvider({ children }: { children: React.ReactNode 
       } else if (target?.direction === 'upload' && target.uploadId && target.deviceId && target.endpoint) {
         const tok = await getDeviceToken(target.deviceId).catch(() => null);
         if (tok) {
-          const client = new CompanionApiClient({ endpoint: target.endpoint, bearerToken: tok, timeoutMs: 6000 });
+          const liveDev = pairedDevicesRef.current.find((d) => d.id === target.deviceId);
+          const ep = liveDev?.endpoint || target.endpoint;
+          const client = new CompanionApiClient({ endpoint: ep, bearerToken: tok, timeoutMs: 6000 });
           await client.cancelUpload(target.uploadId).catch(() => {});
         }
       }

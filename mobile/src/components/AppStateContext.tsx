@@ -19,6 +19,7 @@ import {
   friendlyNetworkError,
   resolveBestEndpoint,
 } from '../lib/companionClient';
+import * as Crypto from 'expo-crypto';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
@@ -159,7 +160,7 @@ interface AppStateContextValue {
   remoteDrives: RemoteDriveItem[];
   drivesRefreshing: boolean;
   drivesError: string | null;
-  refreshRemoteDrives: () => Promise<void>;
+  refreshRemoteDrives: () => Promise<Record<string, string>>;
   syncedAccounts: ConnectedCloudAccount[];
   standaloneAccounts: ConnectedCloudAccount[];
   addStandaloneAccount: (account: ConnectedCloudAccount) => void;
@@ -422,18 +423,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     vaultVerifier,
   ]);
 
-  const refreshRemoteDrives = useCallback(async () => {
-    if (isRefreshingRef.current) return;
+  const refreshRemoteDrives = useCallback(async (): Promise<Record<string, string>> => {
+    if (isRefreshingRef.current) return {};
     const snapshot = pairedDevicesRef.current;
     if (snapshot.length === 0) {
       setRemoteDrives([]);
       setDeviceOnlineMap({});
       setDeviceTransportMap({});
       setDrivesError(null);
-      return;
+      return {};
     }
     isRefreshingRef.current = true;
     setDrivesRefreshing(true);
+    const resolvedEndpoints: Record<string, string> = {};
     try {
       const nextDrives: RemoteDriveItem[] = [];
       const nextOnline: Record<string, boolean> = {};
@@ -465,6 +467,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           }
           nextOnline[dev.id] = true;
           nextTransport[dev.id] = best.transport;
+          resolvedEndpoints[dev.id] = best.endpoint;
           for (const d of res.drives ?? []) {
             nextDrives.push({
               ...d,
@@ -498,7 +501,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
               try {
                 // Zero bearer token sent during identity proof!
                 const unauth = new CompanionApiClient({ endpoint: candidateEp, timeoutMs: 3500 });
-                const nonce = `${Date.now().toString(16)}${Math.random().toString(16).slice(2).padEnd(16, '0')}`;
+                const nonce = bytesToHex(Crypto.getRandomBytes(16));
                 const proofRes = await unauth.proveIdentity(dev.id, nonce);
                 const expectedProof = bytesToHex(
                   hmac(sha256, utf8ToBytes(tokenHash), utf8ToBytes(`nscd-prove-v1:${dev.id}:${nonce}`))
@@ -513,6 +516,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
                 updatedDevices.set(dev.id, { endpoint: candidateEp, endpoints: mergedEps });
                 nextOnline[dev.id] = true;
                 nextTransport[dev.id] = classifyEndpointTransport(candidateEp);
+                resolvedEndpoints[dev.id] = candidateEp;
                 for (const d of res.drives ?? []) {
                   nextDrives.push({
                     ...d,
@@ -570,6 +574,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         return [...filteredDrives, ...staleKept];
       });
       setDrivesError(anyOnline ? null : lastErr);
+      return resolvedEndpoints;
     } finally {
       isRefreshingRef.current = false;
       setDrivesRefreshing(false);
@@ -611,7 +616,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // 5-minute cooldown prevents hammering GitHub API on quick app switches.
     if (!force && now - lastUpdateCheckMsRef.current < 5 * 60 * 1000) return;
     lastUpdateCheckMsRef.current = now;
-    const appVer = Constants.expoConfig?.version ?? '2.2.10';
+    const appVer = Constants.expoConfig?.version ?? '2.2.11';
     try {
       const res = await checkForAppUpdate(appVer);
       if (res.hasUpdate) {
@@ -718,7 +723,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.10';
+    const appVer = Constants.expoConfig?.version ?? '2.2.11';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
 

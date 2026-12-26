@@ -33,7 +33,7 @@ import {
   RemoteDriveItem,
   useAppState,
 } from '../../src/components/AppStateContext';
-import { CompanionApiClient, CompanionFileEntry } from '../../src/lib/companionClient';
+import { CompanionApiClient, CompanionFileEntry, friendlyNetworkError } from '../../src/lib/companionClient';
 import { getDeviceToken, getStandaloneCredential, saveStandaloneCredential } from '../../src/lib/secureTokens';
 import { getFileTypeBadge, getProviderBadge } from '../../src/lib/sourceBadges';
 import { getProviderIconSource } from '../../src/lib/providerIcons';
@@ -140,6 +140,8 @@ function driveSourceKey(d: { deviceId: string; id: string }): string {
 export default function FilesScreen() {
   const { theme } = useAppTheme();
   const {
+    pairedDevices,
+    refreshRemoteDrives,
     remoteDrives,
     standaloneAccounts,
     addStandaloneAccount,
@@ -214,9 +216,16 @@ export default function FilesScreen() {
 
   const lastParamRef = useRef('');
   const saReqSeqRef = useRef(0);
+  const remoteReqSeqRef = useRef(0);
 
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
+  const [uploadSheetOpen, setUploadSheetOpen] = useState(false);
+  const [uploadTargetKey, setUploadTargetKey] = useState<string>('');
   const [actionItem, setActionItem] = useState<DisplayFileItem | null>(null);
+  const pairedDevicesRef = useRef(pairedDevices);
+  useEffect(() => {
+    pairedDevicesRef.current = pairedDevices;
+  }, [pairedDevices]);
 
   const [query, setQuery] = useState('');
   const [gridView, setGridView] = useState(false);
@@ -383,29 +392,49 @@ export default function FilesScreen() {
     }
   }, [readSafDirectory]);
 
-  const loadRemoteFiles = useCallback(async (drive: RemoteDriveItem, relPath: string) => {
+  const loadRemoteFiles = useCallback(async (drive: RemoteDriveItem, relPath: string, isRetry = false) => {
+    const seq = ++remoteReqSeqRef.current;
     setRemoteLoading(true);
     setRemoteError(null);
+    const liveDev = pairedDevicesRef.current.find((d) => d.id === drive.deviceId);
+    const ep = liveDev?.endpoint || drive.endpoint;
     try {
       const token = await getDeviceToken(drive.deviceId);
+      if (seq !== remoteReqSeqRef.current) return;
       if (!token) {
         setRemoteEntries([]);
         setRemoteError(`Missing secure token for ${drive.deviceName}. Please pair again.`);
         return;
       }
-      const client = new CompanionApiClient({ endpoint: drive.endpoint, bearerToken: token });
+      const client = new CompanionApiClient({ endpoint: ep, bearerToken: token, timeoutMs: 12000 });
       const res = await client.listFiles(drive.id, relPath);
+      if (seq !== remoteReqSeqRef.current) return;
       const sorted = [...(res.entries ?? [])].sort((a, b) =>
         a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name)
       );
       setRemoteEntries(sorted);
     } catch (err) {
+      if (seq !== remoteReqSeqRef.current) return;
+      if (!isRetry) {
+        try {
+          const freshMap = await refreshRemoteDrives();
+          if (seq !== remoteReqSeqRef.current) return;
+          const freshEp = freshMap[drive.deviceId];
+          if (freshEp && freshEp !== ep) {
+            await loadRemoteFiles({ ...drive, endpoint: freshEp, online: true }, relPath, true);
+            return;
+          }
+        } catch {
+          // fall through to friendly error below
+        }
+      }
+      if (seq !== remoteReqSeqRef.current) return;
       setRemoteEntries([]);
-      setRemoteError(err instanceof Error ? err.message : 'Could not list files from PC.');
+      setRemoteError(friendlyNetworkError(err, 'request'));
     } finally {
-      setRemoteLoading(false);
+      if (seq === remoteReqSeqRef.current) setRemoteLoading(false);
     }
-  }, []);
+  }, [refreshRemoteDrives]);
 
   const loadStandaloneFiles = useCallback(
     async (acc: ConnectedCloudAccount, targetId: string) => {
@@ -1077,31 +1106,66 @@ export default function FilesScreen() {
     handleDownloadRemoteFile(activeDrive, item.rawRemote).catch(() => {});
   };
 
-  const handleUpload = async () => {
+  const resolvedUploadDrive: RemoteDriveItem | null = useMemo(() => {
+    if (uploadTargetKey) {
+      const found = remoteDrives.find((d) => driveSourceKey(d) === uploadTargetKey);
+      if (found) return found;
+    }
+    if (activeDrive) return activeDrive;
+    return remoteDrives.find((d) => d.online) ?? remoteDrives[0] ?? null;
+  }, [activeDrive, remoteDrives, uploadTargetKey]);
+
+  const handleUpload = () => {
     playSfx('tap');
-    if (!activeDrive) {
-      flashToast('Select a PC or cloud-mounted drive from the dropdown to upload files.');
+    if (activeDrive) {
+      setUploadTargetKey(driveSourceKey(activeDrive));
+    } else if (remoteDrives.length > 0 && !uploadTargetKey) {
+      const firstLive = remoteDrives.find((d) => d.online) ?? remoteDrives[0];
+      setUploadTargetKey(driveSourceKey(firstLive));
+    }
+    setUploadSheetOpen(true);
+  };
+
+  const runUploadPicker = async (mimeTypes: string | string[]) => {
+    setUploadSheetOpen(false);
+    const targetDrive = resolvedUploadDrive;
+    if (!targetDrive) {
+      playSfx('error');
+      flashToast('Pair your PC first to choose a destination drive (VPS, Google Drive, TeraBox, or PC).', 4500);
       return;
     }
     try {
-      const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: false });
-      if (res.canceled || !res.assets?.length) return;
-      const asset = res.assets[0];
-      const remoteRel = joinRelPath(currentPath, asset.name);
-      await enqueuePcUpload({
-        fileName: asset.name,
-        sizeBytes: typeof asset.size === 'number' ? asset.size : 0,
-        localUri: asset.uri,
-        deviceId: activeDrive.deviceId,
-        deviceName: activeDrive.deviceName,
-        endpoint: activeDrive.endpoint,
-        driveId: activeDrive.id,
-        remotePath: remoteRel,
+      const res = await DocumentPicker.getDocumentAsync({
+        type: mimeTypes,
+        multiple: true,
+        copyToCacheDirectory: false,
       });
-      flashToast(`Uploading ${asset.name} in background (Pause / Cancel available).`);
+      if (res.canceled || !res.assets?.length) return;
+      const folderBase = activeDrive && driveSourceKey(activeDrive) === driveSourceKey(targetDrive)
+        ? currentPath
+        : 'MobileUploads';
+      let queued = 0;
+      for (const asset of res.assets) {
+        const remoteRel = joinRelPath(folderBase, asset.name);
+        await enqueuePcUpload({
+          fileName: asset.name,
+          sizeBytes: typeof asset.size === 'number' ? asset.size : 0,
+          localUri: asset.uri,
+          deviceId: targetDrive.deviceId,
+          deviceName: targetDrive.deviceName,
+          endpoint: targetDrive.endpoint,
+          driveId: targetDrive.id,
+          remotePath: remoteRel,
+        });
+        queued += 1;
+      }
+      playSfx('success');
+      flashToast(
+        `Queued ${queued} file${queued === 1 ? '' : 's'} → ${targetDrive.name}${folderBase ? `/${folderBase}` : ''}`
+      );
     } catch (err) {
       playSfx('error');
-      flashToast(err instanceof Error ? err.message : 'Could not queue upload.', 4500);
+      flashToast(friendlyNetworkError(err, 'request'), 4500);
     }
   };
 
@@ -1492,8 +1556,27 @@ export default function FilesScreen() {
             </Pressable>
 
             {activeError ? (
-              <View style={[styles.errorBox, { backgroundColor: c.card, borderColor: c.destructive, borderRadius: theme.radius.card }]}>
+              <View style={[styles.errorBox, { backgroundColor: c.card, borderColor: c.destructive, borderRadius: theme.radius.card, gap: 8 }]}>
                 <Text style={{ color: c.destructive, fontSize: 12.5, lineHeight: 18 }}>{activeError}</Text>
+                {activeDrive ? (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Pressable
+                      onPress={async () => {
+                        playSfx('tap');
+                        const freshMap = await refreshRemoteDrives().catch(() => ({} as Record<string, string>));
+                        const freshEp = freshMap[activeDrive.deviceId] || pairedDevicesRef.current.find((d) => d.id === activeDrive.deviceId)?.endpoint;
+                        await loadRemoteFiles(
+                          freshEp ? { ...activeDrive, endpoint: freshEp } : activeDrive,
+                          currentPath,
+                          true
+                        );
+                      }}
+                      style={[styles.iconPill, { backgroundColor: c.primary, borderColor: 'transparent', alignSelf: 'flex-start' }]}
+                    >
+                      <Text style={{ color: c.primaryForeground, fontSize: 12, fontWeight: '700' }}>Reconnect &amp; Retry</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
               </View>
             ) : null}
 
@@ -1948,6 +2031,119 @@ export default function FilesScreen() {
             : undefined
         }
       />
+
+      {/* Universal Upload Sheet (Gallery / Files / Audio / SD Card + Destination Picker) */}
+      <Modal
+        visible={uploadSheetOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setUploadSheetOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setUploadSheetOpen(false)}>
+          <Pressable onPress={() => {}}>
+            <LiquidGlassSurface theme={theme} borderRadius={24} contentStyle={styles.modalSheet}>
+              <Text style={[styles.modalTitle, { color: c.foreground }]}>Upload Files</Text>
+              {remoteDrives.length === 0 ? (
+                <>
+                  <Text style={[styles.sub, { color: c.mutedForeground, lineHeight: 18 }]}>
+                    Pair your PC to upload files directly to your VPS, Google Drive, TeraBox, or PC folders. (Standalone cloud accounts are currently read-only.)
+                  </Text>
+                  <View style={styles.modalActions}>
+                    <Pressable
+                      onPress={() => {
+                        setUploadSheetOpen(false);
+                        router.push('/pair');
+                      }}
+                      style={[styles.modalBtn, { backgroundColor: c.primary, borderRadius: 12 }]}
+                    >
+                      <Text style={{ color: c.primaryForeground, fontWeight: '700' }}>Pair PC</Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text style={[styles.sub, { color: c.mutedForeground }]}>Destination drive</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 2 }}>
+                    {remoteDrives.map((d) => {
+                      const key = driveSourceKey(d);
+                      const selected = resolvedUploadDrive && driveSourceKey(resolvedUploadDrive) === key;
+                      const b = getProviderBadge(d.provider, isDark);
+                      return (
+                        <Pressable
+                          key={key}
+                          onPress={() => {
+                            playSfx('tap');
+                            setUploadTargetKey(key);
+                          }}
+                          style={[
+                            styles.filterChip,
+                            {
+                              backgroundColor: selected ? b.color : b.bg,
+                              borderColor: selected ? 'transparent' : b.border,
+                              paddingVertical: 7,
+                            },
+                          ]}
+                        >
+                          <Text style={{ color: selected ? '#FFFFFF' : c.foreground, fontSize: 12, fontWeight: '700' }}>
+                            {d.name}{d.online ? '' : ' (Offline)'}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                  {resolvedUploadDrive ? (
+                    <Text style={[styles.sub, { color: c.mutedForeground }]}>
+                      Target: {resolvedUploadDrive.name} /{' '}
+                      {activeDrive && driveSourceKey(activeDrive) === driveSourceKey(resolvedUploadDrive)
+                        ? currentPath || 'Root'
+                        : 'MobileUploads'}
+                    </Text>
+                  ) : null}
+
+                  <Pressable
+                    onPress={() => runUploadPicker(['image/*', 'video/*'])}
+                    style={[styles.sheetActionBtn, { backgroundColor: '#2563EB', borderColor: 'transparent' }]}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                      Photos &amp; Videos (Gallery)
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => runUploadPicker('*/*')}
+                    style={[styles.sheetActionBtn, { backgroundColor: '#10B981', borderColor: 'transparent' }]}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                      Files &amp; Documents (PDF, ZIP, APK, Any)
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => runUploadPicker('audio/*')}
+                    style={[styles.sheetActionBtn, { backgroundColor: '#8B5CF6', borderColor: 'transparent' }]}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                      Audio &amp; Music
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setUploadSheetOpen(false);
+                      pickSafRoot().catch(() => {});
+                    }}
+                    style={[styles.sheetActionBtn, { backgroundColor: c.secondary, borderColor: c.border }]}
+                  >
+                    <Text style={{ color: c.foreground, fontWeight: '600', fontSize: 13.5 }}>
+                      Browse Phone Folders / SD Card
+                    </Text>
+                  </Pressable>
+                </>
+              )}
+              <Pressable onPress={() => setUploadSheetOpen(false)} style={[styles.sheetCloseBtn, { backgroundColor: c.secondary }]}>
+                <Text style={{ color: c.foreground, fontWeight: '600' }}>Cancel</Text>
+              </Pressable>
+            </LiquidGlassSurface>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Personal Encrypted Vault Modal (Preview) */}
       <Modal
