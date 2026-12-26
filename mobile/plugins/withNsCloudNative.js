@@ -4,6 +4,7 @@ const {
   withAndroidManifest,
   withAppBuildGradle,
   withDangerousMod,
+  withGradleProperties,
   withMainApplication,
 } = require('expo/config-plugins');
 
@@ -42,6 +43,10 @@ const withNsCloudNative = (config) => {
         path.join(srcDir, 'network_security_config.xml'),
         path.join(platformRoot, 'app', 'src', 'main', 'res', 'xml', 'network_security_config.xml')
       );
+      const proguardSrc = path.join(srcDir, 'proguard-rules.pro');
+      if (fs.existsSync(proguardSrc)) {
+        copyFile(proguardSrc, path.join(platformRoot, 'app', 'proguard-rules.pro'));
+      }
       return modConfig;
     },
   ]);
@@ -69,6 +74,7 @@ const withNsCloudNative = (config) => {
 
     app.$ = app.$ || {};
     app.$['android:networkSecurityConfig'] = '@xml/network_security_config';
+    app.$['android:allowBackup'] = 'false';
 
     app.service = app.service || [];
     const svcName = '.TransferKeepAliveService';
@@ -110,7 +116,32 @@ const withNsCloudNative = (config) => {
         `$1signingConfig (System.getenv("NSCD_KEYSTORE_PATH") != null && new File(System.getenv("NSCD_KEYSTORE_PATH")).exists()) ? signingConfigs.nscdRelease : signingConfigs.debug`
       );
     }
+    if (!g.includes("enableShrinkResourcesInReleaseBuilds") || g.includes("findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'")) {
+      g = g.replace(
+        "findProperty('android.enableMinifyInReleaseBuilds') ?: false",
+        "findProperty('android.enableMinifyInReleaseBuilds') ?: true"
+      );
+      g = g.replace(
+        "findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'",
+        "findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'true'"
+      );
+    }
     modConfig.modResults.contents = g;
+    return modConfig;
+  });
+
+  // 5. Explicitly set R8 minify + resource shrink in gradle.properties (overrides Expo prebuild defaults)
+  config = withGradleProperties(config, (modConfig) => {
+    const setProp = (key, value) => {
+      const existing = modConfig.modResults.find((p) => p.type === 'property' && p.key === key);
+      if (existing) {
+        existing.value = value;
+      } else {
+        modConfig.modResults.push({ type: 'property', key, value });
+      }
+    };
+    setProp('android.enableMinifyInReleaseBuilds', 'true');
+    setProp('android.enableShrinkResourcesInReleaseBuilds', 'true');
     return modConfig;
   });
 

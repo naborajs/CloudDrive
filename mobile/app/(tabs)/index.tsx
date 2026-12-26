@@ -284,8 +284,20 @@ export default function DrivesScreen() {
         ) : null}
 
         {drivesError ? (
-          <View style={[styles.notice, { backgroundColor: c.card, borderColor: c.warning, borderRadius: 14 }]}>
-            <Text style={{ color: c.warning, fontSize: 12.5, lineHeight: 18 }}>{drivesError}</Text>
+          <View style={[styles.notice, { backgroundColor: c.card, borderColor: c.warning, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+            <Text style={{ color: c.warning, fontSize: 12.5, lineHeight: 18, flex: 1 }}>{drivesError}</Text>
+            <Pressable
+              disabled={drivesRefreshing}
+              onPress={() => {
+                playSfx('tap');
+                refreshRemoteDrives().catch(() => {});
+              }}
+              style={[styles.smBtn, { backgroundColor: c.warning, borderRadius: 10, minHeight: 32, paddingHorizontal: 11 }]}
+            >
+              <Text style={{ color: '#111827', fontSize: 12, fontWeight: '700' }}>
+                {drivesRefreshing ? '...' : 'Reconnect'}
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -493,7 +505,7 @@ export default function DrivesScreen() {
                   ? transport && transport !== 'Offline'
                     ? `Online · ${transport}`
                     : 'Online'
-                  : 'Reconnecting';
+                  : 'Offline · Retrying';
 
               return (
                 <View

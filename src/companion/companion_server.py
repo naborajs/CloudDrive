@@ -52,6 +52,8 @@ except ImportError:
 PAIRING_TTL_SECONDS = 120
 PAIRING_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # Unambiguous 24-letter uppercase alphabet (8 chars = ~110B states)
 SYNC_KEY_TTL_SECONDS = 300
+DISCOVERY_PORT = 58409
+DISCOVERY_MAGIC = b"NSCD_DISCOVER_V1"
 MAX_PIN_ATTEMPTS = 5
 MAX_CODE_ATTEMPTS = 5
 MAX_JSON_BYTES = 1024 * 1024
@@ -59,6 +61,30 @@ MAX_CHUNK_BYTES = 16 * 1024 * 1024
 MAX_ACTIVE_UPLOADS = 32
 MAX_UPLOAD_BYTES = 250 * 1024 * 1024 * 1024  # 250 GiB
 UPLOAD_TTL_SECONDS = 86400  # 24h (refreshed on every chunk write)
+AUTH_RATE_WINDOW_SEC = 60.0
+AUTH_RATE_MAX_FAILURES = 20
+AUTH_LOCKOUT_SEC = 60.0
+CANARY_LOCKOUT_SEC = 900.0  # 15 minutes
+LAST_SEEN_SAVE_INTERVAL_SEC = 60.0
+
+# Synthetic zero-privilege canary / honeypot tokens (NEVER issued to legitimate devices).
+# Any request presenting one of these triggers a sanitized security alert and temporary IP lockout.
+CANARY_TOKEN_HASHES = frozenset(
+    hashlib.sha256(tok.encode("utf-8")).hexdigest().lower()
+    for tok in (
+        "nscd_canary_7f9a2c1e8b4d0f3a6c5e9b2d1a8f4e7c",
+        "nscd_dev_decoy_legacy_00000000000000000000",
+        "NSCD_HONEY_API_9x4K7mQ2vL8pR5wZ",
+    )
+)
+HONEYPOT_PATHS = frozenset(
+    (
+        "/api/v1/debug/keys",
+        "/api/v1/admin/export-secrets",
+        "/api/v1/keys/dump",
+        "/api/v1/internal/tokens",
+    )
+)
 
 BLOCKED_ROOT_PREFIXES_POSIX = ("/etc", "/proc", "/sys", "/dev", "/boot", "/root")
 
@@ -497,9 +523,15 @@ class CompanionState:
         self.bytes_sent: int = 0
         self.bytes_received: int = 0
         self._devices_sig: Tuple[int, int] = (-1, -1)
+        self._last_seen_persist_at: float = 0.0
         self.devices: Dict[str, Dict[str, Any]] = self._load_devices_locked()
         # Ephemeral session keys for approved e2ee-sync devices: device_id -> (key, expires_at_mono)
         self._sync_keys: Dict[str, Tuple[bytes, float]] = {}
+        # Security telemetry, brute-force limiter & canary honeypot tripwire (in-memory, sanitized)
+        self._auth_failures: Dict[str, List[float]] = {}
+        self._blocked_ips: Dict[str, float] = {}
+        self._security_events: List[Dict[str, Any]] = []
+        self._canary_hits: int = 0
 
     def _write_admin_token(self) -> None:
         tmp = f"{self.admin_token_file}.{uuid.uuid4().hex}.tmp"
@@ -873,11 +905,120 @@ class CompanionState:
                 return 200, {"status": "approved", "envelope": env}
             return 200, {"status": session.state}
 
+    def _prune_security_dicts_locked(self) -> None:
+        now = time.monotonic()
+        if len(self._blocked_ips) > 128:
+            for ip, exp in list(self._blocked_ips.items()):
+                if now >= exp:
+                    self._blocked_ips.pop(ip, None)
+        if len(self._auth_failures) > 128:
+            for ip, hist in list(self._auth_failures.items()):
+                kept = [t for t in hist if now - t <= AUTH_RATE_WINDOW_SEC]
+                if kept:
+                    self._auth_failures[ip] = kept
+                else:
+                    self._auth_failures.pop(ip, None)
+
+    def record_security_event(self, kind: str, client_ip: str, path: str, user_agent: str = "", block_sec: float = 0.0) -> None:
+        clean_ip = re.sub(r"[^0-9a-fA-F:.]", "", str(client_ip or ""))[:64] or "unknown"
+        clean_path = re.sub(r"[\x00-\x1f\x7f]", "", str(path or ""))[:128]
+        clean_ua = re.sub(r"[\x00-\x1f\x7f]", "", str(user_agent or ""))[:96]
+        with self.lock:
+            self._prune_security_dicts_locked()
+            if kind in ("canary_token", "honeypot_endpoint"):
+                self._canary_hits += 1
+            if block_sec > 0 and not _is_loopback_ip(clean_ip):
+                self._blocked_ips[clean_ip] = max(self._blocked_ips.get(clean_ip, 0.0), time.monotonic() + block_sec)
+            if len(self._security_events) >= 100:
+                self._security_events.pop(0)
+            self._security_events.append({
+                "at": _now_iso(),
+                "kind": kind,
+                "ip": clean_ip,
+                "path": clean_path,
+                "userAgent": clean_ua,
+                "blockedSeconds": int(block_sec) if block_sec > 0 and not _is_loopback_ip(clean_ip) else 0,
+            })
+
+    def is_ip_blocked(self, client_ip: str) -> bool:
+        if _is_loopback_ip(client_ip):
+            return False
+        now = time.monotonic()
+        with self.lock:
+            self._prune_security_dicts_locked()
+            exp = self._blocked_ips.get(client_ip, 0.0)
+            if exp <= 0:
+                return False
+            if now >= exp:
+                self._blocked_ips.pop(client_ip, None)
+                return False
+            return True
+
+    def record_auth_failure(self, client_ip: str, path: str, user_agent: str = "") -> bool:
+        if _is_loopback_ip(client_ip):
+            return False
+        now = time.monotonic()
+        locked = False
+        with self.lock:
+            self._prune_security_dicts_locked()
+            hist = [t for t in self._auth_failures.get(client_ip, []) if now - t <= AUTH_RATE_WINDOW_SEC]
+            hist.append(now)
+            self._auth_failures[client_ip] = hist
+            if len(hist) >= AUTH_RATE_MAX_FAILURES:
+                self._blocked_ips[client_ip] = now + AUTH_LOCKOUT_SEC
+                self._auth_failures.pop(client_ip, None)
+                locked = True
+        if locked:
+            self.record_security_event("auth_rate_lockout", client_ip, path, user_agent, block_sec=AUTH_LOCKOUT_SEC)
+        return locked
+
+    def prove_device_identity(self, device_id: str, nonce: str) -> Optional[str]:
+        """Prove this server owns the stored tokenHash for device_id WITHOUT exposing tokenHash or requiring the bearer token."""
+        if not device_id or not nonce or len(nonce) < 16 or len(nonce) > 128:
+            return None
+        with self.lock:
+            self._reload_devices_if_changed_locked()
+            dev = self.devices.get(device_id)
+            if not dev:
+                return None
+            token_hash = str(dev.get("tokenHash", "")).strip().lower()
+        if not re.match(r"^[0-9a-f]{64}$", token_hash):
+            return None
+        msg = f"nscd-prove-v1:{device_id}:{nonce}".encode("utf-8")
+        return hmac.new(token_hash.encode("utf-8"), msg, hashlib.sha256).hexdigest().lower()
+
+    def is_canary_token(self, auth_header: str) -> bool:
+        if not auth_header:
+            return False
+        raw = auth_header[len("Bearer "):].strip() if auth_header.startswith("Bearer ") else auth_header.strip()
+        if not raw:
+            return False
+        cand_hash = _sha256_hex(raw.encode("utf-8"))
+        return any(hmac.compare_digest(cand_hash, ch) for ch in CANARY_TOKEN_HASHES)
+
+    def get_security_summary(self, include_events: bool = False) -> Dict[str, Any]:
+        now = time.monotonic()
+        with self.lock:
+            active_blocks = sum(1 for exp in self._blocked_ips.values() if exp > now)
+            out: Dict[str, Any] = {
+                "canaryTripwireActive": True,
+                "rateLimitingActive": True,
+                "canaryHits": self._canary_hits,
+                "activeBlockedIps": active_blocks,
+                "recentEventCount": len(self._security_events),
+                "zeroEmbeddedSecrets": True,
+            }
+            if include_events:
+                out["events"] = list(reversed(self._security_events[-25:]))
+            return out
+
     def authenticate_device(self, auth_header: str) -> Optional[Dict[str, Any]]:
         if not auth_header or not auth_header.startswith("Bearer "):
             return None
         token = auth_header[len("Bearer "):].strip()
         if not token.startswith("nscd_dev_"):
+            return None
+        if self.is_canary_token(auth_header):
             return None
         cand_hash = _sha256_hex(token.encode("utf-8"))
         with self.lock:
@@ -885,6 +1026,13 @@ class CompanionState:
             for dev in self.devices.values():
                 if hmac.compare_digest(str(dev.get("tokenHash", "")), cand_hash):
                     dev["lastSeenAt"] = _now_iso()
+                    now_m = time.monotonic()
+                    if now_m - self._last_seen_persist_at >= LAST_SEEN_SAVE_INTERVAL_SEC:
+                        self._last_seen_persist_at = now_m
+                        try:
+                            self._save_devices_locked()
+                        except OSError:
+                            pass
                     return dict(dev)
         return None
 
@@ -911,6 +1059,246 @@ class CompanionState:
                 self._sync_keys.pop(device_id, None)
                 self._save_devices_locked()
             return existed
+
+    def list_backups(self, subdir: str = "MobileBackups", max_items: int = 200, max_per_drive: int = 200) -> Dict[str, Any]:
+        clean_sub = str(subdir or "MobileBackups").strip().replace("\\", "/").strip("/")
+        if not is_safe_relative_path(clean_sub, allow_empty=False):
+            raise ValueError("Invalid backup folder path")
+        drives = self.get_drives()
+        items: List[Dict[str, Any]] = []
+        total_bytes = 0
+        online_targets = 0
+        truncated = False
+        for d in drives:
+            if not d.get("online"):
+                continue
+            online_targets += 1
+            drive_id = str(d.get("id") or "")
+            root = self.resolve_drive_root(drive_id)
+            if not root:
+                continue
+            backup_root = resolve_contained_path(root, clean_sub, full_access=self.is_full_access_drive(drive_id))
+            if not backup_root or not os.path.isdir(backup_root):
+                continue
+            drive_count = 0
+            visited_dirs = set()
+            try:
+                stack = [(backup_root, clean_sub)]
+                while stack:
+                    cur_abs, cur_rel = stack.pop()
+                    real_cur = os.path.realpath(cur_abs)
+                    if real_cur in visited_dirs:
+                        continue
+                    visited_dirs.add(real_cur)
+                    with os.scandir(cur_abs) as it:
+                        for entry in it:
+                            if _is_sensitive_subpath(entry.path):
+                                continue
+                            if not self.full_access and is_forbidden_folder(entry.path):
+                                continue
+                            rel_item = f"{cur_rel}/{entry.name}"
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append((entry.path, rel_item))
+                                    continue
+                                if not entry.is_file(follow_symlinks=False):
+                                    continue
+                                st = entry.stat(follow_symlinks=False)
+                            except OSError:
+                                continue
+                            if drive_count >= max_per_drive:
+                                truncated = True
+                                continue
+                            drive_count += 1
+                            sz = int(st.st_size)
+                            total_bytes += sz
+                            items.append({
+                                "driveId": drive_id,
+                                "driveName": str(d.get("name") or drive_id),
+                                "provider": str(d.get("provider") or "cloud"),
+                                "name": entry.name,
+                                "path": rel_item,
+                                "sizeBytes": sz,
+                                "modifiedUtc": dt.datetime.fromtimestamp(st.st_mtime, dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+                                "online": True,
+                            })
+            except OSError:
+                continue
+        items.sort(key=lambda x: str(x.get("modifiedUtc") or ""), reverse=True)
+        if len(items) > max_items:
+            truncated = True
+            items = items[:max_items]
+        return {
+            "folder": clean_sub,
+            "totalCount": len(items),
+            "totalBytes": total_bytes,
+            "onlineTargets": online_targets,
+            "truncated": truncated,
+            "items": items,
+        }
+
+    def _resolve_raw_contained_entry(self, root: str, rel_path: str, full_access: bool) -> Optional[str]:
+        """Resolve rel_path keeping a final symlink intact (prevents deleting/moving the symlink target)."""
+        if not rel_path or not is_safe_relative_path(rel_path, allow_empty=False):
+            return None
+        if not full_access and is_forbidden_folder(root):
+            return None
+        try:
+            real_base = os.path.realpath(root)
+            rel_norm = rel_path.replace("\\", "/")
+            parent_rel, _, leaf = rel_norm.rpartition("/")
+            if leaf in ("", ".", ".."):
+                return None
+            parent_abs = resolve_contained_path(real_base, parent_rel, full_access=full_access) if parent_rel else real_base
+            if not parent_abs:
+                return None
+            raw_target = os.path.join(parent_abs, leaf)
+            if os.path.commonpath([real_base, os.path.abspath(raw_target)]) != real_base:
+                return None
+            if _is_sensitive_subpath(raw_target):
+                return None
+            return raw_target
+        except (OSError, ValueError):
+            return None
+
+    def delete_path(self, drive_id: str, rel_path: str) -> Tuple[int, Dict[str, Any]]:
+        if not rel_path or not is_safe_relative_path(rel_path, allow_empty=False):
+            return 400, {"error": "Invalid relative path"}
+        root = self.resolve_drive_root(drive_id)
+        if not root:
+            return 404, {"error": "Drive not found or not allowlisted"}
+        full = self.is_full_access_drive(drive_id)
+        raw_target = self._resolve_raw_contained_entry(root, rel_path, full_access=full)
+        if not raw_target:
+            return 400, {"error": "Path not allowed"}
+        if os.path.abspath(raw_target) == os.path.realpath(root):
+            return 403, {"error": "Refusing to delete drive root"}
+        # Inspect unresolved path first so deleting a symlink unlinks the symlink, never its target.
+        if os.path.islink(raw_target):
+            try:
+                os.unlink(raw_target)
+                return 200, {"ok": True, "deleted": rel_path, "kind": "symlink"}
+            except OSError as exc:
+                return 500, {"error": f"Could not delete symlink: {exc.strerror or 'error'}"}
+        target = resolve_contained_path(root, rel_path, full_access=full)
+        if not target or _is_sensitive_subpath(target):
+            return 400, {"error": "Path not allowed"}
+        if os.path.realpath(target) == os.path.realpath(root):
+            return 403, {"error": "Refusing to delete drive root"}
+        if not os.path.exists(target):
+            return 404, {"error": "File or folder not found"}
+        try:
+            if os.path.isfile(target):
+                os.unlink(target)
+                return 200, {"ok": True, "deleted": rel_path, "kind": "file"}
+            if os.path.isdir(target):
+                os.rmdir(target)
+                return 200, {"ok": True, "deleted": rel_path, "kind": "dir"}
+        except OSError as exc:
+            return 409 if exc.errno == errno.ENOTEMPTY else 500, {"error": f"Could not delete path: {exc.strerror or 'error'}"}
+        return 400, {"error": "Unsupported path type"}
+
+    def move_or_copy_path(
+        self,
+        src_drive: str,
+        src_rel: str,
+        dst_drive: str,
+        dst_rel: str,
+        copy_only: bool = False,
+        overwrite: bool = False,
+    ) -> Tuple[int, Dict[str, Any]]:
+        if not src_rel or not is_safe_relative_path(src_rel, allow_empty=False):
+            return 400, {"error": "Invalid source path"}
+        if not dst_rel or not is_safe_relative_path(dst_rel, allow_empty=False) or dst_rel.endswith(("/", "\\")):
+            return 400, {"error": "Invalid destination path"}
+        s_root = self.resolve_drive_root(src_drive)
+        d_root = self.resolve_drive_root(dst_drive)
+        if not s_root:
+            return 404, {"error": "Source drive not found or not allowlisted"}
+        if not d_root:
+            return 404, {"error": "Destination drive not found or not allowlisted"}
+        s_raw = self._resolve_raw_contained_entry(s_root, src_rel, full_access=self.is_full_access_drive(src_drive))
+        if s_raw and os.path.islink(s_raw):
+            return 400, {"error": "Refusing to move symlink source"}
+        s_target = resolve_contained_path(s_root, src_rel, full_access=self.is_full_access_drive(src_drive))
+        d_target = resolve_contained_path(d_root, dst_rel, full_access=self.is_full_access_drive(dst_drive))
+        if not s_target or not os.path.isfile(s_target) or _is_sensitive_subpath(s_target):
+            return 404, {"error": "Source file not found"}
+        if not d_target or os.path.isdir(d_target) or _is_sensitive_subpath(d_target):
+            return 400, {"error": "Destination path not allowed"}
+        if os.path.realpath(s_target) == os.path.realpath(d_target):
+            return 200, {"ok": True, "moved": False, "copied": False, "sizeBytes": os.path.getsize(s_target), "path": dst_rel}
+        if not overwrite and os.path.exists(d_target):
+            return 409, {"error": "A file already exists at the destination"}
+        try:
+            dst_dir = os.path.dirname(d_target)
+            os.makedirs(dst_dir, exist_ok=True)
+            staged = os.path.join(dst_dir, f".nscd-mv-{uuid.uuid4().hex}.tmp")
+            src_hash = hashlib.sha256()
+            dst_hash = hashlib.sha256()
+            total = 0
+            fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                dst_f = os.fdopen(fd, "wb")
+            except Exception:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                try:
+                    os.unlink(staged)
+                except OSError:
+                    pass
+                raise
+            try:
+                with dst_f, open(s_target, "rb") as src_f:
+                    while True:
+                        chunk = src_f.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        src_hash.update(chunk)
+                        dst_f.write(chunk)
+                        total += len(chunk)
+                    dst_f.flush()
+                    os.fsync(dst_f.fileno())
+                with open(staged, "rb") as chk_f:
+                    for blk in iter(lambda: chk_f.read(1024 * 1024), b""):
+                        dst_hash.update(blk)
+                if not hmac.compare_digest(src_hash.hexdigest(), dst_hash.hexdigest()):
+                    raise OSError("SHA-256 verification failed during transfer")
+                os.replace(staged, d_target)
+            except Exception:
+                try:
+                    if os.path.isfile(staged):
+                        os.unlink(staged)
+                except OSError:
+                    pass
+                raise
+            source_removed = False
+            warning = None
+            if not copy_only:
+                try:
+                    os.unlink(s_target)
+                    source_removed = True
+                except OSError as exc:
+                    warning = f"Copied to destination, but source could not be removed ({exc.strerror or 'busy'})"
+            res_body: Dict[str, Any] = {
+                "ok": True,
+                "moved": (not copy_only) and source_removed,
+                "copied": copy_only or (not source_removed),
+                "sourceRemoved": source_removed,
+                "sizeBytes": total,
+                "sha256": dst_hash.hexdigest().lower(),
+                "srcDrive": src_drive,
+                "srcPath": src_rel,
+                "dstDrive": dst_drive,
+                "dstPath": dst_rel,
+            }
+            if warning:
+                res_body["warning"] = warning
+            return 200, res_body
+        except OSError as exc:
+            return 500, {"error": f"Transfer failed: {exc.strerror or 'I/O error'}"}
 
     def get_drives(self) -> List[Dict[str, Any]]:
         drives: List[Dict[str, Any]] = []
@@ -1023,6 +1411,8 @@ def make_companion_handler(state: CompanionState):
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             self.wfile.write(raw)
 
@@ -1049,10 +1439,41 @@ def make_companion_handler(state: CompanionState):
                 return None
             return parsed
 
-        def _require_device(self) -> Optional[Dict[str, Any]]:
-            dev = state.authenticate_device(self.headers.get("Authorization", ""))
-            if not dev:
+        def _check_honeypot(self, path: str) -> bool:
+            client_ip = self.client_address[0]
+            ua = self.headers.get("User-Agent", "")
+            if state.is_ip_blocked(client_ip):
+                self._send_json({"error": "Too many failed security checks; try again later"}, 429)
+                return True
+            if path in HONEYPOT_PATHS:
+                state.record_security_event("honeypot_endpoint", client_ip, path, ua, block_sec=CANARY_LOCKOUT_SEC)
+                self._send_json({"error": "Not found"}, 404)
+                return True
+            auth_hdr = self.headers.get("Authorization", "")
+            if auth_hdr and state.is_canary_token(auth_hdr):
+                state.record_security_event("canary_token", client_ip, path, ua, block_sec=CANARY_LOCKOUT_SEC)
                 self._send_json({"error": "Unauthorized or revoked device"}, 401)
+                return True
+            return False
+
+        def _require_device(self) -> Optional[Dict[str, Any]]:
+            client_ip = self.client_address[0]
+            ua = self.headers.get("User-Agent", "")
+            if state.is_ip_blocked(client_ip):
+                self._send_json({"error": "Too many failed security checks; try again later"}, 429)
+                return None
+            auth_hdr = self.headers.get("Authorization", "")
+            if auth_hdr and state.is_canary_token(auth_hdr):
+                state.record_security_event("canary_token", client_ip, urlparse(self.path).path, ua, block_sec=CANARY_LOCKOUT_SEC)
+                self._send_json({"error": "Unauthorized or revoked device"}, 401)
+                return None
+            dev = state.authenticate_device(auth_hdr)
+            if not dev:
+                locked = state.record_auth_failure(client_ip, urlparse(self.path).path, ua)
+                if locked:
+                    self._send_json({"error": "Too many unauthorized attempts; temporarily blocked"}, 429)
+                else:
+                    self._send_json({"error": "Unauthorized or revoked device"}, 401)
                 return None
             return dev
 
@@ -1084,6 +1505,9 @@ def make_companion_handler(state: CompanionState):
             path = parsed.path
             qs = parse_qs(parsed.query)
 
+            if self._check_honeypot(path):
+                return
+
             if path == "/api/v1/health":
                 eps = detect_lan_endpoints(state.bound_port, state.tunnel_url) if state.bound_port > 0 else []
                 self._send_json({
@@ -1096,7 +1520,31 @@ def make_companion_handler(state: CompanionState):
                     "endpoints": eps,
                     "tunnelUrl": state.tunnel_url,
                     "canControlDrives": state.allow_drive_control,
+                    "discoveryPort": DISCOVERY_PORT,
+                    "capabilities": ["files", "delete", "move", "backups", "control", "lan-discovery", "canary-tripwire"],
                 })
+                return
+
+            if path == "/api/v1/admin/security-events":
+                if not self._require_loopback_admin():
+                    return
+                self._send_json(state.get_security_summary(include_events=True))
+                return
+
+            if path == "/api/v1/security/status":
+                if not self._require_device():
+                    return
+                self._send_json(state.get_security_summary(include_events=False))
+                return
+
+            if path == "/api/v1/backups":
+                if not self._require_device():
+                    return
+                folder = (qs.get("folder") or ["MobileBackups"])[0]
+                try:
+                    self._send_json(state.list_backups(subdir=folder))
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, 400)
                 return
 
             if path == "/api/v1/admin/control-queue":
@@ -1287,6 +1735,50 @@ def make_companion_handler(state: CompanionState):
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
+
+            if self._check_honeypot(path):
+                return
+
+            if path == "/api/v1/health/prove":
+                body = self._read_json()
+                if body is None:
+                    return
+                device_id = str(body.get("deviceId", "")).strip()
+                nonce = str(body.get("nonce", "")).strip()
+                proof = state.prove_device_identity(device_id, nonce)
+                if not proof:
+                    state.record_auth_failure(self.client_address[0], path, self.headers.get("User-Agent", ""))
+                    self._send_json({"error": "Unknown device or invalid nonce"}, 404)
+                    return
+                self._send_json({"ok": True, "proof": proof})
+                return
+
+            if path == "/api/v1/files/delete":
+                if not self._require_device():
+                    return
+                body = self._read_json()
+                if body is None:
+                    return
+                code, res = state.delete_path(str(body.get("drive", "")), str(body.get("path", "")))
+                self._send_json(res, code)
+                return
+
+            if path == "/api/v1/files/move":
+                if not self._require_device():
+                    return
+                body = self._read_json()
+                if body is None:
+                    return
+                code, res = state.move_or_copy_path(
+                    str(body.get("srcDrive", "")),
+                    str(body.get("srcPath", "")),
+                    str(body.get("dstDrive", "")),
+                    str(body.get("dstPath", "")),
+                    copy_only=bool(body.get("copyOnly", False)),
+                    overwrite=bool(body.get("overwrite", False)),
+                )
+                self._send_json(res, code)
+                return
 
             if path == "/api/v1/pair/start":
                 if not self._require_loopback_admin():
@@ -1689,6 +2181,69 @@ def make_companion_handler(state: CompanionState):
     return CompanionHandler
 
 
+def start_lan_discovery_beacon(state: CompanionState, discovery_port: int = DISCOVERY_PORT) -> Optional[threading.Event]:
+    """Read-only, rate-limited LAN UDP discovery responder (zero tokens, secrets, or tunnel URLs)."""
+    stop_event = threading.Event()
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", discovery_port))
+        sock.settimeout(0.5)
+    except OSError:
+        return None
+
+    rate_buckets: Dict[str, List[float]] = {}
+
+    def _serve() -> None:
+        try:
+            while not stop_event.is_set():
+                try:
+                    data, addr = sock.recvfrom(256)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                if data.strip() != DISCOVERY_MAGIC:
+                    continue
+                src_ip = addr[0]
+                now_m = time.monotonic()
+                if len(rate_buckets) > 128:
+                    for ip_k in list(rate_buckets.keys()):
+                        kept = [t for t in rate_buckets[ip_k] if now_m - t <= 10.0]
+                        if kept:
+                            rate_buckets[ip_k] = kept
+                        else:
+                            rate_buckets.pop(ip_k, None)
+                hist = [t for t in rate_buckets.get(src_ip, []) if now_m - t <= 10.0]
+                if len(hist) >= 5:
+                    continue
+                hist.append(now_m)
+                rate_buckets[src_ip] = hist
+                if state.bound_port <= 0:
+                    continue
+                eps = detect_lan_endpoints(state.bound_port, "")
+                payload = json.dumps({
+                    "service": "nscd-companion",
+                    "v": 1,
+                    "pcName": state.pc_name,
+                    "port": state.bound_port,
+                    "endpoints": eps,
+                }, separators=(",", ":")).encode("utf-8")
+                try:
+                    sock.sendto(payload, addr)
+                except OSError:
+                    pass
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    t = threading.Thread(target=_serve, daemon=True, name="nscd-lan-discovery")
+    t.start()
+    return stop_event
+
+
 def create_companion_server(state: CompanionState, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
     handler_cls = make_companion_handler(state)
     server = ThreadingHTTPServer((host, port), handler_cls)
@@ -1735,10 +2290,15 @@ if __name__ == "__main__":
         allow_drive_control=args.allow_drive_control,
     )
     srv = create_companion_server(st, args.host, args.port)
+    beacon_stop = None
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        beacon_stop = start_lan_discovery_beacon(st, DISCOVERY_PORT)
     print(f"COMPANION_LISTENING http://{args.host}:{st.bound_port}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if beacon_stop is not None:
+            beacon_stop.set()
         srv.server_close()

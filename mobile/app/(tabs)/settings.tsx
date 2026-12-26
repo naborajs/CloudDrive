@@ -20,8 +20,11 @@ import {
   requestBatteryOptimizationExemption,
 } from '../../src/lib/backgroundTransfer';
 import { playSfx } from '../../src/lib/sfx';
+import { ClientSecurityReport, inspectClientSecurity } from '../../src/lib/securityHardening';
+import { CompanionApiClient, CompanionSecurityStatus } from '../../src/lib/companionClient';
+import { getDeviceToken } from '../../src/lib/secureTokens';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '2.2.9';
+const APP_VERSION = Constants.expoConfig?.version ?? '2.2.10';
 
 function formatBytes(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
@@ -51,6 +54,7 @@ export default function SettingsScreen() {
     setMaxCacheBytes,
     clearMobileCache,
     pairedDevices,
+    deviceOnlineMap,
     revokePairedDevice,
     remoteDrives,
     syncedAccounts,
@@ -69,12 +73,48 @@ export default function SettingsScreen() {
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updatePercent, setUpdatePercent] = useState(0);
   const [batteryExempt, setBatteryExempt] = useState(false);
+  const [secReport, setSecReport] = useState<ClientSecurityReport | null>(null);
+  const [pcSec, setPcSec] = useState<CompanionSecurityStatus | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     isIgnoringBatteryOptimizations()
-      .then((ok) => setBatteryExempt(ok))
+      .then((ok) => {
+        if (!cancelled) setBatteryExempt(ok);
+      })
       .catch(() => {});
+    inspectClientSecurity()
+      .then((r) => {
+        if (!cancelled) setSecReport(r);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  useEffect(() => {
+    const dev = pairedDevices.find((d) => deviceOnlineMap[d.id] === true) ?? pairedDevices[0];
+    if (!dev) {
+      setPcSec(null);
+      return;
+    }
+    let cancelled = false;
+    getDeviceToken(dev.id)
+      .then((tok) => {
+        if (!tok) return null;
+        return new CompanionApiClient({ endpoint: dev.endpoint, bearerToken: tok, timeoutMs: 5000 }).securityStatus();
+      })
+      .then((st) => {
+        if (!cancelled) setPcSec(st);
+      })
+      .catch(() => {
+        if (!cancelled) setPcSec(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceOnlineMap, pairedDevices]);
 
   useEffect(() => {
     setNameDraft(userName);
@@ -405,6 +445,36 @@ export default function SettingsScreen() {
               <Text style={[styles.sub, { color: c.mutedForeground }]}>Downloads</Text>
             </View>
           </View>
+        </View>
+
+        {/* Security & Anti-Tamper Protection */}
+        <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Security &amp; Protection</Text>
+        <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+          {(secReport?.checks ?? []).map((chk, idx) => (
+            <View
+              key={chk.id}
+              style={[styles.row, idx > 0 ? [styles.sep, { borderTopColor: c.border }] : null]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: c.foreground }]}>{chk.label}</Text>
+                <Text style={[styles.sub, { color: c.mutedForeground }]}>{chk.detail}</Text>
+              </View>
+              <Text style={{ color: chk.ok ? '#10B981' : '#F59E0B', fontSize: 12, fontWeight: '700' }}>
+                {chk.ok ? 'OK' : 'WARN'}
+              </Text>
+            </View>
+          ))}
+          {pcSec ? (
+            <View style={[styles.row, styles.sep, { borderTopColor: c.border }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: c.foreground }]}>PC Canary Tripwire</Text>
+                <Text style={[styles.sub, { color: c.mutedForeground }]}>
+                  {pcSec.canaryHits} decoy hit(s) · {pcSec.activeBlockedIps} blocked IP(s) · Rate limit active
+                </Text>
+              </View>
+              <Text style={{ color: '#10B981', fontSize: 12, fontWeight: '700' }}>LIVE</Text>
+            </View>
+          ) : null}
         </View>
 
         {/* Privacy & Updates */}

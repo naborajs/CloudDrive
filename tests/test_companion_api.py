@@ -596,6 +596,203 @@ class CompanionApiTests(unittest.TestCase):
         # Immediately wiped from RAM after one-time fetch!
         self.assertIsNone(self.state._e2ee_sync_bundle)
 
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_backups_list_move_and_delete(self):
+        # Add a second allowlisted folder so we can test cross-drive move!
+        second_dir = os.path.join(self.tmp.name, "second_drive")
+        os.makedirs(second_dir, exist_ok=True)
+        self.state.allowed_folders["pc_2"] = os.path.realpath(second_dir)
+
+        backup_dir = os.path.join(self.shared_dir, "MobileBackups")
+        os.makedirs(backup_dir, exist_ok=True)
+        src_file = os.path.join(backup_dir, "photo.jpg")
+        with open(src_file, "wb") as f:
+            f.write(b"fake-jpeg-bytes-123456")
+
+        _, token, _ = self._pair_device(name="Backup Phone")
+        auth = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+        # List backups
+        code, hdrs, raw = self.req("GET", "/api/v1/backups?folder=MobileBackups", headers=auth)
+        self.assertEqual(code, 200)
+        self.assertEqual(hdrs.get("x-frame-options") or hdrs.get("X-Frame-Options"), "DENY")
+        data = json.loads(raw)
+        self.assertEqual(data["totalCount"], 1)
+        self.assertEqual(data["items"][0]["name"], "photo.jpg")
+
+        # Overwrite guard: moving over an existing file MUST return 409 Conflict unless overwrite=True
+        collision_file = os.path.join(second_dir, "MobileBackups", "photo.jpg")
+        os.makedirs(os.path.dirname(collision_file), exist_ok=True)
+        with open(collision_file, "wb") as f:
+            f.write(b"existing-different-file")
+        code_409, _, _ = self.req(
+            "POST",
+            "/api/v1/files/move",
+            json.dumps({
+                "srcDrive": "pc_1",
+                "srcPath": "MobileBackups/photo.jpg",
+                "dstDrive": "pc_2",
+                "dstPath": "MobileBackups/photo.jpg",
+            }).encode("utf-8"),
+            headers=auth,
+        )
+        self.assertEqual(code_409, 409)
+        os.unlink(collision_file)
+
+        # Move backup from pc_1 -> pc_2
+        code, _, mraw = self.req(
+            "POST",
+            "/api/v1/files/move",
+            json.dumps({
+                "srcDrive": "pc_1",
+                "srcPath": "MobileBackups/photo.jpg",
+                "dstDrive": "pc_2",
+                "dstPath": "MobileBackups/photo.jpg",
+            }).encode("utf-8"),
+            headers=auth,
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(mraw)["moved"])
+        self.assertFalse(os.path.exists(src_file))
+        dst_file = os.path.join(second_dir, "MobileBackups", "photo.jpg")
+        self.assertTrue(os.path.isfile(dst_file))
+
+        # Refuse deleting drive root or path traversal
+        code_bad, _, _ = self.req("POST", "/api/v1/files/delete", json.dumps({"drive": "pc_2", "path": "../evil"}).encode("utf-8"), headers=auth)
+        self.assertEqual(code_bad, 400)
+
+        # Delete moved backup cleanly
+        code, _, draw = self.req(
+            "POST",
+            "/api/v1/files/delete",
+            json.dumps({"drive": "pc_2", "path": "MobileBackups/photo.jpg"}).encode("utf-8"),
+            headers=auth,
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(draw)["ok"])
+        self.assertFalse(os.path.exists(dst_file))
+
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_canary_token_and_honeypot_tripwire_alerts(self):
+        # Trap endpoint logs honeypot_endpoint and returns generic 404
+        code, _, _ = self.req("GET", "/api/v1/debug/keys")
+        self.assertEqual(code, 404)
+
+        # Decoy canary token triggers canary_token alert and returns generic 401
+        code2, _, _ = self.req(
+            "GET",
+            "/api/v1/drives",
+            headers={"Authorization": "Bearer nscd_canary_7f9a2c1e8b4d0f3a6c5e9b2d1a8f4e7c"},
+        )
+        self.assertEqual(code2, 401)
+
+        # Loopback admin sees sanitized security alerts (never echoing raw tokens)
+        code3, _, raw = self.req("GET", "/api/v1/admin/security-events", headers=self.admin_headers())
+        self.assertEqual(code3, 200)
+        sec = json.loads(raw)
+        self.assertTrue(sec["canaryTripwireActive"])
+        self.assertGreaterEqual(sec["canaryHits"], 2)
+        self.assertNotIn("nscd_canary_7f9a2c1e8b4d0f3a6c5e9b2d1a8f4e7c", raw.decode("utf-8"))
+
+        # Paired device can view aggregate security status (without raw event logs)
+        _, token, _ = self._pair_device(name="Sec Phone")
+        code4, _, sraw = self.req("GET", "/api/v1/security/status", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(code4, 200)
+        pub = json.loads(sraw)
+        self.assertTrue(pub["zeroEmbeddedSecrets"])
+        self.assertNotIn("events", pub)
+
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_lan_discovery_beacon_responds_to_magic_only_and_prove_endpoint(self):
+        import socket as _sock
+        import hashlib as _hl
+        import hmac as _hm
+
+        # Pick an ephemeral UDP port for a real loopback UDP exchange test
+        probe_bind = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+        probe_bind.bind(("127.0.0.1", 0))
+        udp_port = probe_bind.getsockname()[1]
+        probe_bind.close()
+
+        stop = cs.start_lan_discovery_beacon(self.state, discovery_port=udp_port)
+        self.assertIsNotNone(stop)
+        cli = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+        cli.settimeout(0.4)
+        try:
+            # Bogus payload must receive NO reply
+            cli.sendto(b"NOT_NSCD", ("127.0.0.1", udp_port))
+            with self.assertRaises(_sock.timeout):
+                cli.recvfrom(1024)
+
+            # Exact magic receives non-secret JSON without tunnelUrl
+            cli.sendto(cs.DISCOVERY_MAGIC, ("127.0.0.1", udp_port))
+            data, _ = cli.recvfrom(2048)
+            obj = json.loads(data.decode("utf-8"))
+            self.assertEqual(obj["service"], "nscd-companion")
+            self.assertEqual(obj["port"], self.state.bound_port)
+            self.assertNotIn("tunnelUrl", obj)
+            self.assertNotIn("token", data.decode("utf-8").lower())
+
+            # Rate limit: after 5 replies inside 10s, the 6th probe is dropped
+            for _ in range(4):
+                cli.sendto(cs.DISCOVERY_MAGIC, ("127.0.0.1", udp_port))
+                cli.recvfrom(2048)
+            cli.sendto(cs.DISCOVERY_MAGIC, ("127.0.0.1", udp_port))
+            with self.assertRaises(_sock.timeout):
+                cli.recvfrom(1024)
+        finally:
+            cli.close()
+            if stop is not None:
+                stop.set()
+
+        # Verify zero-exposure identity proof endpoint (/api/v1/health/prove)
+        dev_id, token, _ = self._pair_device(name="Proof Phone")
+        nonce = "0123456789abcdef0123456789abcdef"
+        code, _, raw = self.req(
+            "POST",
+            "/api/v1/health/prove",
+            json.dumps({"deviceId": dev_id, "nonce": nonce}).encode("utf-8"),
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(code, 200)
+        token_hash = _hl.sha256(token.encode("utf-8")).hexdigest().lower()
+        expected = _hm.new(token_hash.encode("utf-8"), f"nscd-prove-v1:{dev_id}:{nonce}".encode("utf-8"), _hl.sha256).hexdigest().lower()
+        self.assertEqual(json.loads(raw)["proof"], expected)
+
+        # Unknown device rejected
+        code_bad, _, _ = self.req(
+            "POST",
+            "/api/v1/health/prove",
+            json.dumps({"deviceId": "unknown-id", "nonce": nonce}).encode("utf-8"),
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(code_bad, 404)
+
+        code, _, raw = self.req("GET", "/api/v1/health")
+        self.assertEqual(code, 200)
+        health = json.loads(raw)
+        self.assertEqual(health["discoveryPort"], cs.DISCOVERY_PORT)
+        self.assertIn("lan-discovery", health["capabilities"])
+        self.assertIn("canary-tripwire", health["capabilities"])
+
+    @unittest.skipUnless(cs.HAS_CRYPTOGRAPHY, "cryptography package not installed")
+    def test_delete_symlink_removes_link_not_target(self):
+        real_file = os.path.join(self.shared_dir, "keep.txt")
+        link_file = os.path.join(self.shared_dir, "alias.txt")
+        with open(real_file, "wb") as f:
+            f.write(b"important-data")
+        try:
+            os.symlink(real_file, link_file)
+        except OSError:
+            self.skipTest("Symlink creation requires privilege on this host")
+        _, token, _ = self._pair_device(name="Symlink Phone")
+        auth = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        code, _, raw = self.req("POST", "/api/v1/files/delete", json.dumps({"drive": "pc_1", "path": "alias.txt"}).encode("utf-8"), headers=auth)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw)["kind"], "symlink")
+        self.assertFalse(os.path.lexists(link_file))
+        self.assertTrue(os.path.isfile(real_file))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ import { StatusBar } from 'expo-status-bar';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { AppStateProvider, useAppState } from '../src/components/AppStateContext';
 import { TransferQueueProvider } from '../src/components/TransferQueueContext';
+import { AppErrorBoundary } from '../src/components/AppErrorBoundary';
 
 function RootNavigator() {
   const { theme } = useAppTheme();
@@ -46,13 +47,15 @@ export default function RootLayout() {
     <GestureHandlerRootView style={[styles.root, { backgroundColor: '#101828' }]}>
       <SafeAreaProvider>
         <KeyboardProvider>
-          <ThemeProvider>
-            <AppStateProvider>
-              <TransferQueueProvider>
-                <RootNavigator />
-              </TransferQueueProvider>
-            </AppStateProvider>
-          </ThemeProvider>
+          <AppErrorBoundary>
+            <ThemeProvider>
+              <AppStateProvider>
+                <TransferQueueProvider>
+                  <RootNavigator />
+                </TransferQueueProvider>
+              </AppStateProvider>
+            </ThemeProvider>
+          </AppErrorBoundary>
         </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -38,6 +38,58 @@ export interface CompanionStats {
   activeShareCount: number;
 }
 
+export interface CompanionBackupItem {
+  driveId: string;
+  driveName: string;
+  provider: string;
+  name: string;
+  path: string;
+  sizeBytes: number;
+  modifiedUtc: string;
+  online: boolean;
+}
+
+export interface CompanionBackupsResponse {
+  folder: string;
+  totalCount: number;
+  totalBytes: number;
+  onlineTargets: number;
+  items: CompanionBackupItem[];
+}
+
+export interface CompanionSecurityStatus {
+  canaryTripwireActive: boolean;
+  rateLimitingActive: boolean;
+  canaryHits: number;
+  activeBlockedIps: number;
+  recentEventCount: number;
+  zeroEmbeddedSecrets: boolean;
+}
+
+export function friendlyNetworkError(err: unknown, context: 'probe' | 'request' = 'request'): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes('fetch request has been canceled') ||
+    lower.includes('fetch request has been cancelled') ||
+    lower.includes('aborted') ||
+    lower.includes('abort') ||
+    lower.includes('timed out') ||
+    lower.includes('timeout')
+  ) {
+    return context === 'probe'
+      ? 'PC timed out on the current address — checking Wi-Fi automatically.'
+      : 'Request timed out while contacting your PC. Please try again.';
+  }
+  if (lower.includes('network request failed') || lower.includes('econnrefused') || lower.includes('connection refused')) {
+    return 'PC address refused connection (port or IP may have changed).';
+  }
+  if (lower.includes('unauthorized') || lower.includes('revoked')) {
+    return 'This phone was revoked on the PC. Please pair again.';
+  }
+  return raw || 'Could not reach PC.';
+}
+
 export interface HandshakeRequest {
   pairingId: string;
   clientPubKey: string;
@@ -142,7 +194,7 @@ export function classifyEndpointTransport(endpoint: string): EndpointTransport {
 export async function resolveBestEndpoint(
   endpoints: string[],
   fetchImpl: typeof fetch = fetch,
-  timeoutMs = 3500
+  timeoutMs = 6000
 ): Promise<{ endpoint: string; pcName: string; endpoints: string[]; transport: EndpointTransport }> {
   const unique = Array.from(
     new Set(endpoints.map((e) => normalizeEndpoint(e)).filter((e) => /^https?:\/\//i.test(e)))
@@ -150,36 +202,48 @@ export async function resolveBestEndpoint(
   if (unique.length === 0) {
     throw new Error('No saved PC endpoints.');
   }
-  const results = await Promise.allSettled(
-    unique.map(async (ep) => {
-      const client = new CompanionApiClient({ endpoint: ep, fetchImpl, timeoutMs });
-      const h = await client.health();
-      if (!h.ok) throw new Error('unhealthy');
-      return {
-        endpoint: ep,
-        pcName: h.pcName || 'Desktop PC',
-        endpoints:
-          Array.isArray(h.endpoints) && h.endpoints.length > 0
-            ? Array.from(
-                new Set(
-                  h.endpoints
-                    .filter((e): e is string => typeof e === 'string' && /^https?:\/\//i.test(e.trim()))
-                    .map((e) => normalizeEndpoint(e))
-                )
+  const probeOnce = async (ep: string) => {
+    const client = new CompanionApiClient({ endpoint: ep, fetchImpl, timeoutMs });
+    const h = await client.health();
+    if (!h.ok) throw new Error('unhealthy');
+    return {
+      endpoint: ep,
+      pcName: h.pcName || 'Desktop PC',
+      endpoints:
+        Array.isArray(h.endpoints) && h.endpoints.length > 0
+          ? Array.from(
+              new Set(
+                h.endpoints
+                  .filter((e): e is string => typeof e === 'string' && /^https?:\/\//i.test(e.trim()))
+                  .map((e) => normalizeEndpoint(e))
               )
-            : unique,
-        transport: classifyEndpointTransport(ep),
-      };
-    })
-  );
+            )
+          : unique,
+      transport: classifyEndpointTransport(ep),
+    };
+  };
   const rank: Record<EndpointTransport, number> = { LAN: 0, Tailscale: 1, Tunnel: 2, Offline: 9 };
-  const ok = results
-    .filter((r): r is PromiseFulfilledResult<{ endpoint: string; pcName: string; endpoints: string[]; transport: EndpointTransport }> => r.status === 'fulfilled')
-    .map((r) => r.value)
-    .sort((a, b) => rank[a.transport] - rank[b.transport]);
-  if (ok.length > 0) return ok[0];
-  const firstErr = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-  throw new Error(firstErr?.reason instanceof Error ? firstErr.reason.message : 'All endpoints unreachable');
+  const attempt = async () => {
+    const results = await Promise.allSettled(unique.map((ep) => probeOnce(ep)));
+    const ok = results
+      .filter((r): r is PromiseFulfilledResult<{ endpoint: string; pcName: string; endpoints: string[]; transport: EndpointTransport }> => r.status === 'fulfilled')
+      .map((r) => r.value)
+      .sort((a, b) => rank[a.transport] - rank[b.transport]);
+    if (ok.length > 0) return ok[0];
+    const firstErr = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    throw new Error(friendlyNetworkError(firstErr?.reason, 'probe'));
+  };
+  try {
+    return await attempt();
+  } catch (first) {
+    // One short retry helps when Android wakes Wi-Fi just after foregrounding.
+    await new Promise((r) => setTimeout(r, 600));
+    try {
+      return await attempt();
+    } catch {
+      throw first instanceof Error ? first : new Error(friendlyNetworkError(first, 'probe'));
+    }
+  }
 }
 
 export async function findReachableEndpoint(
@@ -245,6 +309,15 @@ export class CompanionApiClient {
         throw new Error(msg);
       }
       return data as T;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (
+        msg.toLowerCase().includes('fetch request has been cancel') ||
+        msg.toLowerCase().includes('aborted')
+      ) {
+        throw new Error(friendlyNetworkError(err));
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -335,6 +408,58 @@ export class CompanionApiClient {
 
   listTransfers(): Promise<{ transfers: CompanionTransfer[] }> {
     return this.requestJson('/api/v1/transfers');
+  }
+
+  listBackups(folder = 'MobileBackups'): Promise<CompanionBackupsResponse> {
+    return this.requestJson(`/api/v1/backups?folder=${encodeURIComponent(folder)}`);
+  }
+
+  deleteFile(driveId: string, relPath: string): Promise<{ ok: boolean; deleted: string; kind: string }> {
+    return this.requestJson('/api/v1/files/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ drive: driveId, path: relPath }),
+    });
+  }
+
+  moveOrCopyFile(opts: {
+    srcDrive: string;
+    srcPath: string;
+    dstDrive: string;
+    dstPath: string;
+    copyOnly?: boolean;
+  }): Promise<{
+    ok: boolean;
+    moved: boolean;
+    copied: boolean;
+    sizeBytes: number;
+    sha256?: string;
+    dstDrive: string;
+    dstPath: string;
+  }> {
+    return this.requestJson('/api/v1/files/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        srcDrive: opts.srcDrive,
+        srcPath: opts.srcPath,
+        dstDrive: opts.dstDrive,
+        dstPath: opts.dstPath,
+        copyOnly: Boolean(opts.copyOnly),
+      }),
+    });
+  }
+
+  proveIdentity(deviceId: string, nonce: string): Promise<{ ok: boolean; proof: string }> {
+    return this.requestJson('/api/v1/health/prove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId, nonce }),
+    });
+  }
+
+  securityStatus(): Promise<CompanionSecurityStatus> {
+    return this.requestJson('/api/v1/security/status');
   }
 
   initUpload(

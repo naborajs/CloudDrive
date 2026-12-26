@@ -16,8 +16,14 @@ import {
   CompanionApiClient,
   CompanionDrive,
   EndpointTransport,
+  friendlyNetworkError,
   resolveBestEndpoint,
 } from '../lib/companionClient';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { sha256Hex } from '../lib/pairingCrypto';
+import { discoverCompanionOnLan } from '../lib/backgroundTransfer';
 import {
   clearAllCachedFiles,
   DEFAULT_MAX_CACHE_BYTES,
@@ -105,6 +111,22 @@ export interface FileClipboardItem {
   downloadUrl?: string;
 }
 
+export interface BackupHistoryEntry {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256?: string;
+  deviceId: string;
+  deviceName: string;
+  driveId: string;
+  driveName: string;
+  provider: string;
+  remotePath: string;
+  backedUpAtUtc: string;
+  status: 'completed' | 'failed';
+  error?: string;
+}
+
 interface AppStateContextValue {
   hydrated: boolean;
   onboardingDone: boolean;
@@ -161,6 +183,20 @@ interface AppStateContextValue {
   setBackupRules: React.Dispatch<React.SetStateAction<BackupFolderRule[]>>;
   backupConstraints: BackupConstraints;
   setBackupConstraints: React.Dispatch<React.SetStateAction<BackupConstraints>>;
+  backupEnabled: boolean;
+  setBackupEnabled: (v: boolean) => void;
+  lastBackupAtUtc: string | null;
+  lastBackupError: string | null;
+  setLastBackupError: (msg: string | null) => void;
+  backupHistory: BackupHistoryEntry[];
+  recordBackupEntry: (entry: BackupHistoryEntry) => void;
+  removeBackupHistoryEntry: (target: { id?: string; deviceId?: string; driveId?: string; remotePath?: string }) => void;
+  updateBackupHistoryDrive: (
+    srcDeviceId: string,
+    srcDriveId: string,
+    srcPath: string,
+    dst: { driveId: string; driveName: string; provider: string; remotePath: string }
+  ) => void;
   bandwidthSentBytes: number;
   bandwidthReceivedBytes: number;
   recordBandwidth: (sent: number, received: number) => void;
@@ -206,6 +242,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [maxCacheBytes, setMaxCacheBytesState] = useState(DEFAULT_MAX_CACHE_BYTES);
   const [backupRules, setBackupRules] = useState<BackupFolderRule[]>(DEFAULT_BACKUP_RULES);
   const [backupConstraints, setBackupConstraints] = useState<BackupConstraints>(DEFAULT_BACKUP_CONSTRAINTS);
+  const [backupEnabled, setBackupEnabledState] = useState<boolean>(true);
+  const [lastBackupAtUtc, setLastBackupAtUtc] = useState<string | null>(null);
+  const [lastBackupError, setLastBackupError] = useState<string | null>(null);
+  const [backupHistory, setBackupHistory] = useState<BackupHistoryEntry[]>([]);
+  const isRefreshingRef = useRef<boolean>(false);
+  const reconnectAttemptRef = useRef<number>(0);
+  const pairedDevicesRef = useRef<PairedDeviceEntry[]>([]);
+  useEffect(() => {
+    pairedDevicesRef.current = pairedDevices;
+  }, [pairedDevices]);
   const [bandwidthSentBytes, setBandwidthSentBytes] = useState(0);
   const [bandwidthReceivedBytes, setBandwidthReceivedBytes] = useState(0);
   const [fileClipboard, setFileClipboard] = useState<FileClipboardItem | null>(null);
@@ -298,6 +344,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           if (d.backupConstraints && typeof d.backupConstraints === 'object') {
             setBackupConstraints({ ...DEFAULT_BACKUP_CONSTRAINTS, ...d.backupConstraints });
           }
+          if (typeof d.backupEnabled === 'boolean') setBackupEnabledState(d.backupEnabled);
+          if (typeof d.lastBackupAtUtc === 'string') setLastBackupAtUtc(d.lastBackupAtUtc);
+          if (typeof d.lastBackupError === 'string') setLastBackupError(d.lastBackupError);
+          if (Array.isArray(d.backupHistory)) setBackupHistory(d.backupHistory.slice(0, 200));
           if (typeof d.maxCacheBytes === 'number' && d.maxCacheBytes >= 50 * 1024 * 1024) {
             setMaxCacheBytesState(d.maxCacheBytes);
           }
@@ -335,18 +385,26 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         maxCacheBytes,
         backupRules,
         backupConstraints,
+        backupEnabled,
+        lastBackupAtUtc,
+        lastBackupError,
+        backupHistory: backupHistory.slice(0, 200),
         bandwidthSentBytes,
         bandwidthReceivedBytes,
       })
     ).catch(() => {});
   }, [
     backupConstraints,
+    backupEnabled,
+    backupHistory,
     backupRules,
     bandwidthReceivedBytes,
     bandwidthSentBytes,
     cacheFolderLabel,
     dismissedUpdateVersion,
     hydrated,
+    lastBackupAtUtc,
+    lastBackupError,
     maxCacheBytes,
     notificationsEnabled,
     onboardingDone,
@@ -365,77 +423,175 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   const refreshRemoteDrives = useCallback(async () => {
-    if (pairedDevices.length === 0) {
+    if (isRefreshingRef.current) return;
+    const snapshot = pairedDevicesRef.current;
+    if (snapshot.length === 0) {
       setRemoteDrives([]);
       setDeviceOnlineMap({});
       setDeviceTransportMap({});
       setDrivesError(null);
       return;
     }
+    isRefreshingRef.current = true;
     setDrivesRefreshing(true);
-    setDrivesError(null);
-    const nextDrives: RemoteDriveItem[] = [];
-    const nextOnline: Record<string, boolean> = {};
-    const nextTransport: Record<string, EndpointTransport> = {};
-    const updatedDevices = new Map<string, { endpoint: string; endpoints: string[] }>();
-    let lastErr: string | null = null;
-    for (const dev of pairedDevices) {
-      const token = await getDeviceToken(dev.id);
-      if (!token) {
-        nextOnline[dev.id] = false;
-        nextTransport[dev.id] = 'Offline';
-        lastErr = `Missing secure token for ${dev.name}. Please pair again.`;
-        continue;
-      }
-      const candidates = Array.from(new Set([dev.endpoint, ...(dev.endpoints ?? [])].filter(Boolean)));
-      try {
-        const best = await resolveBestEndpoint(candidates);
-        const mergedEps = Array.from(new Set([best.endpoint, ...best.endpoints, ...candidates])).sort();
-        const prevEps = Array.from(new Set((dev.endpoints ?? [dev.endpoint]).filter(Boolean))).sort();
-        const epsChanged =
-          mergedEps.length !== prevEps.length || mergedEps.some((v, idx) => v !== prevEps[idx]);
-        if (best.endpoint !== dev.endpoint || epsChanged) {
-          updatedDevices.set(dev.id, { endpoint: best.endpoint, endpoints: mergedEps });
+    try {
+      const nextDrives: RemoteDriveItem[] = [];
+      const nextOnline: Record<string, boolean> = {};
+      const nextTransport: Record<string, EndpointTransport> = {};
+      const updatedDevices = new Map<string, { endpoint: string; endpoints: string[] }>();
+      let lastErr: string | null = null;
+      let lanCache: Awaited<ReturnType<typeof discoverCompanionOnLan>> | null = null;
+
+      for (const dev of snapshot) {
+        const token = await getDeviceToken(dev.id);
+        if (!token) {
+          nextOnline[dev.id] = false;
+          nextTransport[dev.id] = 'Offline';
+          lastErr = `Missing secure token for ${dev.name}. Please pair again.`;
+          continue;
         }
-        const client = new CompanionApiClient({ endpoint: best.endpoint, bearerToken: token, timeoutMs: 6000 });
-        const res = await client.listDrives();
-        nextOnline[dev.id] = true;
-        nextTransport[dev.id] = best.transport;
-        for (const d of res.drives ?? []) {
-          nextDrives.push({
-            ...d,
-            deviceId: dev.id,
-            deviceName: dev.name,
-            endpoint: best.endpoint,
-          });
+        const candidates = Array.from(new Set([dev.endpoint, ...(dev.endpoints ?? [])].filter(Boolean)));
+        let connected = false;
+        try {
+          const best = await resolveBestEndpoint(candidates, fetch, 6000);
+          const client = new CompanionApiClient({ endpoint: best.endpoint, bearerToken: token, timeoutMs: 8000 });
+          const res = await client.listDrives();
+          const mergedEps = Array.from(new Set([best.endpoint, ...best.endpoints, ...candidates])).sort();
+          const prevEps = Array.from(new Set((dev.endpoints ?? [dev.endpoint]).filter(Boolean))).sort();
+          const epsChanged =
+            mergedEps.length !== prevEps.length || mergedEps.some((v, idx) => v !== prevEps[idx]);
+          if (best.endpoint !== dev.endpoint || epsChanged) {
+            updatedDevices.set(dev.id, { endpoint: best.endpoint, endpoints: mergedEps });
+          }
+          nextOnline[dev.id] = true;
+          nextTransport[dev.id] = best.transport;
+          for (const d of res.drives ?? []) {
+            nextDrives.push({
+              ...d,
+              deviceId: dev.id,
+              deviceName: dev.name,
+              endpoint: best.endpoint,
+            });
+          }
+          connected = true;
+        } catch (err) {
+          lastErr = `${dev.name}: ${friendlyNetworkError(err, 'probe')}`;
         }
-      } catch (err) {
-        nextOnline[dev.id] = false;
-        nextTransport[dev.id] = 'Offline';
-        lastErr = `${dev.name} offline (${err instanceof Error ? err.message : 'unreachable'})`;
+
+        // Automatic LAN UDP rediscovery fallback with zero-exposure HMAC proof BEFORE sending bearer token!
+        if (!connected) {
+          try {
+            if (lanCache === null) {
+              lanCache = await discoverCompanionOnLan(1500);
+            }
+            const prioritized = [...lanCache].sort((a, b) => {
+              const am = a.pcName.toLowerCase() === dev.name.toLowerCase() ? 0 : 1;
+              const bm = b.pcName.toLowerCase() === dev.name.toLowerCase() ? 0 : 1;
+              return am - bm;
+            });
+            const discoveredEps = Array.from(
+              new Set(prioritized.flatMap((item) => item.endpoints ?? []))
+            ).filter((ep) => !candidates.includes(ep));
+
+            const tokenHash = sha256Hex(token).toLowerCase();
+            for (const candidateEp of discoveredEps) {
+              try {
+                // Zero bearer token sent during identity proof!
+                const unauth = new CompanionApiClient({ endpoint: candidateEp, timeoutMs: 3500 });
+                const nonce = `${Date.now().toString(16)}${Math.random().toString(16).slice(2).padEnd(16, '0')}`;
+                const proofRes = await unauth.proveIdentity(dev.id, nonce);
+                const expectedProof = bytesToHex(
+                  hmac(sha256, utf8ToBytes(tokenHash), utf8ToBytes(`nscd-prove-v1:${dev.id}:${nonce}`))
+                ).toLowerCase();
+                if (!proofRes?.ok || String(proofRes.proof || '').toLowerCase() !== expectedProof) {
+                  // Rogue or different PC on LAN — refuse to send bearer token!
+                  continue;
+                }
+                const authed = new CompanionApiClient({ endpoint: candidateEp, bearerToken: token, timeoutMs: 8000 });
+                const res = await authed.listDrives();
+                const mergedEps = Array.from(new Set([candidateEp, ...candidates])).sort();
+                updatedDevices.set(dev.id, { endpoint: candidateEp, endpoints: mergedEps });
+                nextOnline[dev.id] = true;
+                nextTransport[dev.id] = classifyEndpointTransport(candidateEp);
+                for (const d of res.drives ?? []) {
+                  nextDrives.push({
+                    ...d,
+                    deviceId: dev.id,
+                    deviceName: dev.name,
+                    endpoint: candidateEp,
+                  });
+                }
+                lastErr = null;
+                connected = true;
+                break;
+              } catch {
+                // Try next discovered endpoint
+              }
+            }
+          } catch {
+            // Keep clean friendly message from initial probe
+          }
+        }
+
+        if (!connected) {
+          nextOnline[dev.id] = false;
+          nextTransport[dev.id] = 'Offline';
+        }
       }
+
+      // Guard against races if a device was revoked/removed while refresh was in flight.
+      const liveIds = new Set(pairedDevicesRef.current.map((d) => d.id));
+      for (const k of Object.keys(nextOnline)) {
+        if (!liveIds.has(k)) {
+          delete nextOnline[k];
+          delete nextTransport[k];
+        }
+      }
+      const filteredDrives = nextDrives.filter((d) => liveIds.has(d.deviceId));
+
+      if (updatedDevices.size > 0) {
+        setPairedDevices((prev) =>
+          prev.map((d) => {
+            const upd = updatedDevices.get(d.id);
+            return upd ? { ...d, endpoint: upd.endpoint, endpoints: upd.endpoints } : d;
+          })
+        );
+      }
+      const anyOnline = Object.values(nextOnline).some(Boolean);
+      reconnectAttemptRef.current = anyOnline ? 0 : reconnectAttemptRef.current + 1;
+      setDeviceOnlineMap(nextOnline);
+      setDeviceTransportMap(nextTransport);
+      // Keep last-known drives visible offline so one-time paired drives never disappear when PC sleeps!
+      setRemoteDrives((prev) => {
+        const onlineIds = new Set(Object.keys(nextOnline).filter((k) => nextOnline[k]));
+        const staleKept = prev
+          .filter((d) => !onlineIds.has(d.deviceId) && liveIds.has(d.deviceId))
+          .map((d) => ({ ...d, online: false }));
+        return [...filteredDrives, ...staleKept];
+      });
+      setDrivesError(anyOnline ? null : lastErr);
+    } finally {
+      isRefreshingRef.current = false;
+      setDrivesRefreshing(false);
     }
-    if (updatedDevices.size > 0) {
-      setPairedDevices((prev) =>
-        prev.map((d) => {
-          const upd = updatedDevices.get(d.id);
-          return upd ? { ...d, endpoint: upd.endpoint, endpoints: upd.endpoints } : d;
-        })
-      );
-    }
-    setDeviceOnlineMap(nextOnline);
-    setDeviceTransportMap(nextTransport);
-    // Keep last-known drives visible offline so one-time paired drives never disappear when PC sleeps!
-    setRemoteDrives((prev) => {
-      const onlineIds = new Set(Object.keys(nextOnline).filter((k) => nextOnline[k]));
-      const staleKept = prev
-        .filter((d) => !onlineIds.has(d.deviceId) && pairedDevices.some((p) => p.id === d.deviceId))
-        .map((d) => ({ ...d, online: false }));
-      return [...nextDrives, ...staleKept];
-    });
-    setDrivesError(nextDrives.length === 0 ? lastErr : null);
-    setDrivesRefreshing(false);
-  }, [pairedDevices]);
+  }, []);
+
+  // Gentle auto-reconnect loop while app is foregrounded and any paired PC is offline (10s -> 20s -> 40s -> 60s).
+  useEffect(() => {
+    if (!hydrated || pairedDevices.length === 0) return;
+    const anyOffline = pairedDevices.some((d) => deviceOnlineMap[d.id] === false);
+    if (!anyOffline) return;
+    const delayMs = Math.min(60000, 10000 * Math.pow(2, Math.min(reconnectAttemptRef.current, 3)));
+    let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (AppState.currentState === 'active') {
+        refreshRemoteDrives().catch(() => {});
+      }
+    }, delayMs);
+    return () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    };
+  }, [deviceOnlineMap, hydrated, pairedDevices, refreshRemoteDrives]);
 
   const refreshCacheStats = useCallback(async () => {
     const entries = await listCachedFiles();
@@ -455,7 +611,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // 5-minute cooldown prevents hammering GitHub API on quick app switches.
     if (!force && now - lastUpdateCheckMsRef.current < 5 * 60 * 1000) return;
     lastUpdateCheckMsRef.current = now;
-    const appVer = Constants.expoConfig?.version ?? '2.2.9';
+    const appVer = Constants.expoConfig?.version ?? '2.2.10';
     try {
       const res = await checkForAppUpdate(appVer);
       if (res.hasUpdate) {
@@ -562,7 +718,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    const appVer = Constants.expoConfig?.version ?? '2.2.9';
+    const appVer = Constants.expoConfig?.version ?? '2.2.10';
     sendAnonymousUsagePing(appVer, telemetryEnabled).catch(() => {});
   }, [hydrated, telemetryEnabled]);
 
@@ -771,6 +927,48 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setBackupRules,
       backupConstraints,
       setBackupConstraints,
+      backupEnabled,
+      setBackupEnabled: setBackupEnabledState,
+      lastBackupAtUtc,
+      lastBackupError,
+      setLastBackupError,
+      backupHistory,
+      recordBackupEntry: (entry) => {
+        if (entry.status === 'completed') {
+          setLastBackupAtUtc(entry.backedUpAtUtc);
+          setLastBackupError(null);
+        } else if (entry.error) {
+          setLastBackupError(entry.error);
+        }
+        setBackupHistory((prev) => [entry, ...prev].slice(0, 200));
+      },
+      removeBackupHistoryEntry: (target) => {
+        setBackupHistory((prev) =>
+          prev.filter((e) => {
+            if (target.id && e.id === target.id) return false;
+            if (
+              target.deviceId &&
+              target.driveId &&
+              target.remotePath &&
+              e.deviceId === target.deviceId &&
+              e.driveId === target.driveId &&
+              e.remotePath === target.remotePath
+            ) {
+              return false;
+            }
+            return true;
+          })
+        );
+      },
+      updateBackupHistoryDrive: (srcDeviceId, srcDriveId, srcPath, dst) => {
+        setBackupHistory((prev) =>
+          prev.map((e) =>
+            e.deviceId === srcDeviceId && e.driveId === srcDriveId && e.remotePath === srcPath
+              ? { ...e, driveId: dst.driveId, driveName: dst.driveName, provider: dst.provider, remotePath: dst.remotePath }
+              : e
+          )
+        );
+      },
       bandwidthSentBytes,
       bandwidthReceivedBytes,
       recordBandwidth: (sent, received) => {
@@ -785,17 +983,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [
       availableUpdate,
       backupConstraints,
+      backupEnabled,
+      backupHistory,
       backupRules,
       bandwidthReceivedBytes,
       bandwidthSentBytes,
       cacheFolderLabel,
       completeRealPairing,
       deviceOnlineMap,
+      deviceTransportMap,
       dismissedUpdateVersion,
       drivesError,
       drivesRefreshing,
       fileClipboard,
       hydrated,
+      lastBackupAtUtc,
+      lastBackupError,
       maxCacheBytes,
       notificationsEnabled,
       onboardingDone,
