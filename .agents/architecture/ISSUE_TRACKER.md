@@ -8,6 +8,7 @@ This register tracks all reported defects, investigations, verified fixes, and o
 
 | Issue ID | Component | Symptom | Status | Root Cause | Verified By |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| GitHub #38 | Theme registry | Dark alternate surface and faint text in light themes | Proposed fix | Signal Ember Light reused a dark surface and all three light palettes had low-contrast subtle text. | Mobile registry regression cases |
 | **ISSUE-01** | `VirtualDriveManager.ps1` | Process crash / silent close after several minutes (Event ID 1026) | **RESOLVED** | PowerShell ScriptBlock passed to CLR ThreadPool lacked Runspace TLS context. Replaced with compiled C# `NSCloudDrive.VirtualDriveHelper.PrewarmRoot`. | `ns-backend`, `ns-tester` |
 | **ISSUE-02** | `VirtualDriveManager.ps1` | Google Drive (G:) appears under "Network locations" with `(\\server)` | **RESOLVED** | Stale `HKCU:\...\MountPoints2\##server#Bidyutraj Sarkar` registry key created by earlier `--network-mode` mounts. Cleaned during drive unmount/mount. | `ns-backend`, `ns-tester` |
 | **ISSUE-03** | `CacheManager.ps1` | Array wrapping (`return ,$targets`) broke foreach iteration across cache directories | **RESOLVED** | Unary comma operator wrapped directory array as a single element. Replaced with clean array returns. | `ns-cache-transfer`, `ns-tester` |
