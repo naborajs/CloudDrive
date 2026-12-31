@@ -86,6 +86,22 @@ if ($mainContent -notmatch '(?s)function Update-CacheUsageDisplay.*?Get-CacheSta
 }
 Write-Output '  [PASS] Desktop uploads are selection-scoped; orphan recovery and cache scans stay off the UI thread'
 
+# 2b. Startup before first VFS scan snapshot must not raise false-positive unavailable state,
+# and $liveTransferNote must stay hidden unless an upload is actively streaming.
+if ($mainContent -match '\$vfsScanUnavailable\s*=\s*\([^\r\n]*-not\s+\$script:PendingVfsScanHasSnapshot') {
+    throw 'Startup before the first background VFS scan snapshot completes must not be treated as a scan failure.'
+}
+if ($mainContent -notmatch '\$vfsScanUnavailable\s*=\s*\[bool\]\$script:PendingVfsRecoveryScanFailed') {
+    throw '$vfsScanUnavailable must reflect actual VFS scan failures ($script:PendingVfsRecoveryScanFailed).'
+}
+if ($mainContent -match '\$liveTransferNote\s*=\s*New-Label\s*\("Local write complete') {
+    throw '$liveTransferNote must not be hardcoded to "Local write complete ... Streaming to cloud" on initialization.'
+}
+if ($mainContent -notmatch '(?s)\$liveTransferNote\.Visibility\s*=\s*\[System\.Windows\.Visibility\]::Collapsed.*?if\s*\(\$isUpload\s*-and\s*-not\s*\$script:CurrentTransferPaused\s*-and\s*-not\s*\$isPendingConfirmation\)\s*\{\s*\$liveTransferNote\.Text\s*=\s*"Local write complete\s*"\s*\+\s*\[char\]0x2022\s*\+\s*"\s*Streaming to cloud"\s*\$liveTransferNote\.Visibility\s*=\s*\[System\.Windows\.Visibility\]::Visible\s*\}\s*else\s*\{\s*\$liveTransferNote\.Text\s*=\s*""\s*\$liveTransferNote\.Visibility\s*=\s*\[System\.Windows\.Visibility\]::Collapsed\s*\}') {
+    throw '$liveTransferNote must stay collapsed by default, become visible with the streaming note during an active non-paused upload, and clear/collapse in the else branch.'
+}
+Write-Output '  [PASS] Startup VFS scan stays silent before first snapshot and liveTransferNote only shows while streaming an upload'
+
 # 3. Test horizontal scrollbar configuration in ProviderConnectionWindow.ps1
 $dialogContent = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\ui\ProviderConnectionWindow.ps1') -Raw
 if ($dialogContent -notmatch '\$contentScroll\.HorizontalScrollBarVisibility\s*=\s*[''"]Disabled[''"]') {
