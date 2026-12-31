@@ -175,6 +175,7 @@ jobs:
           python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet cryptography
           python3 -m unittest tests/test_linux_web_dashboard.py -v
           python3 -m unittest tests/test_companion_api.py -v
+          python3 -m unittest tests/test_nishdrop_adapter.py -v
 
   mobile-tests:
     name: Mobile TypeScript & Jest Tests
