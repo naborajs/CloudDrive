@@ -503,6 +503,9 @@ export default function ContributionSkyline({
     let polys = new Float32Array(0)
     let faces = new Uint8Array(0)
     let order: number[] = []
+    let lastSn = NaN
+    let lastCs = NaN
+    let lastOrderN = -1
     let months: { week: number; label: string }[] = []
     let weekdayRows: { day: number; label: string }[] = []
     let hovered = -1
@@ -649,7 +652,13 @@ export default function ContributionSkyline({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, W, Hmax)
 
-      order.sort((a, c) => (wk[a] + 0.5) * sn + (dy[a] + 0.5) * cs - ((wk[c] + 0.5) * sn + (dy[c] + 0.5) * cs))
+      // Painter's depth order only changes when camera yaw (sn/cs) or cell count changes
+      if (lastOrderN !== n || Math.abs(sn - lastSn) > 1e-6 || Math.abs(cs - lastCs) > 1e-6) {
+        order.sort((a, c) => (wk[a] + 0.5) * sn + (dy[a] + 0.5) * cs - ((wk[c] + 0.5) * sn + (dy[c] + 0.5) * cs))
+        lastSn = sn
+        lastCs = cs
+        lastOrderN = n
+      }
 
       const w = lerp(0.78, 0.9, e)
       const off = (1 - w) / 2

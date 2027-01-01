@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import Lenis from 'lenis';
 import { ThemeProvider, useTheme } from './hooks/useTheme';
 import { useDeviceTier } from './hooks/useDeviceTier';
@@ -16,14 +16,32 @@ import { FALLBACK_RELEASE, type ReleaseInfo } from './data/fallbackRelease';
 import { FALLBACK_STATS, type PublicStats } from './data/fallbackStats';
 import { LiquidGlassNav } from './components/ui/LiquidGlassNav';
 import { Hero } from './components/sections/Hero';
-import { InteractiveAppDemo } from './components/demo/InteractiveAppDemo';
-import { ParallaxExplorer } from './components/sections/ParallaxExplorer';
-import { BenchmarkAndArch } from './components/sections/BenchmarkAndArch';
-import { CompanionAndSecurity } from './components/sections/CompanionAndSecurity';
-import { VideoTheater } from './components/sections/VideoTheater';
-import { DownloadsHub } from './components/sections/DownloadsHub';
-import { ContributorsAndActivity } from './components/sections/ContributorsAndActivity';
-import { Footer } from './components/sections/Footer';
+
+// Code-split below-the-fold sections so the initial hero paints immediately
+const InteractiveAppDemo = lazy(() =>
+  import('./components/demo/InteractiveAppDemo').then((m) => ({ default: m.InteractiveAppDemo }))
+);
+const ParallaxExplorer = lazy(() =>
+  import('./components/sections/ParallaxExplorer').then((m) => ({ default: m.ParallaxExplorer }))
+);
+const BenchmarkAndArch = lazy(() =>
+  import('./components/sections/BenchmarkAndArch').then((m) => ({ default: m.BenchmarkAndArch }))
+);
+const CompanionAndSecurity = lazy(() =>
+  import('./components/sections/CompanionAndSecurity').then((m) => ({ default: m.CompanionAndSecurity }))
+);
+const VideoTheater = lazy(() =>
+  import('./components/sections/VideoTheater').then((m) => ({ default: m.VideoTheater }))
+);
+const DownloadsHub = lazy(() =>
+  import('./components/sections/DownloadsHub').then((m) => ({ default: m.DownloadsHub }))
+);
+const ContributorsAndActivity = lazy(() =>
+  import('./components/sections/ContributorsAndActivity').then((m) => ({ default: m.ContributorsAndActivity }))
+);
+const Footer = lazy(() =>
+  import('./components/sections/Footer').then((m) => ({ default: m.Footer }))
+);
 
 function WebsiteShell() {
   const { themeId } = useTheme();
@@ -159,19 +177,25 @@ function WebsiteShell() {
                 />
               </div>
             </div>
-            <InteractiveAppDemo />
+            <Suspense fallback={<div className="min-h-[420px] rounded-xl surface-card" />}>
+              <InteractiveAppDemo />
+            </Suspense>
           </div>
         </section>
 
-        <ParallaxExplorer />
-        <BenchmarkAndArch reducedMotion={device.reducedMotion} />
-        <CompanionAndSecurity reducedMotion={device.reducedMotion} />
-        <VideoTheater />
-        <DownloadsHub latest={latestRelease} history={releaseHistory} live={releasesLive} stats={stats} />
-        <ContributorsAndActivity activity={activity} reducedMotion={device.reducedMotion} />
+        <Suspense fallback={<div className="min-h-[240px]" />}>
+          <ParallaxExplorer />
+          <BenchmarkAndArch reducedMotion={device.reducedMotion} />
+          <CompanionAndSecurity reducedMotion={device.reducedMotion} />
+          <VideoTheater />
+          <DownloadsHub latest={latestRelease} history={releaseHistory} live={releasesLive} stats={stats} />
+          <ContributorsAndActivity activity={activity} reducedMotion={device.reducedMotion} />
+        </Suspense>
       </main>
 
-      <Footer />
+      <Suspense fallback={null}>
+        <Footer />
+      </Suspense>
     </div>
   );
 }

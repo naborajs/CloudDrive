@@ -2,10 +2,15 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import { getThemeById, THEME_REGISTRY, type ThemeDefinition } from '../data/themes.generated';
 import { analytics } from '../lib/analytics';
 
+interface ThemeOrigin {
+  x: number;
+  y: number;
+}
+
 interface ThemeContextValue {
   theme: ThemeDefinition;
   themeId: string;
-  setThemeId: (id: string) => void;
+  setThemeId: (id: string, origin?: ThemeOrigin) => void;
   themes: ThemeDefinition[];
   isDark: boolean;
   accentHex: string;
@@ -108,9 +113,40 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [theme]);
 
-  const setThemeId = (id: string) => {
+  const setThemeId = (id: string, origin?: ThemeOrigin) => {
     const resolved = getThemeById(id);
-    setThemeIdState(resolved.id);
+    if (resolved.id === theme.id) return;
+
+    const commitTheme = () => {
+      applyThemeTokens(resolved);
+      setThemeIdState(resolved.id);
+    };
+
+    const prefersReduced =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const docWithVT = document as Document & {
+      startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+    };
+
+    if (!prefersReduced && typeof docWithVT.startViewTransition === 'function') {
+      const x = origin?.x ?? window.innerWidth - 48;
+      const y = origin?.y ?? 32;
+      const maxRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+      document.documentElement.style.setProperty('--theme-vt-x', `${x}px`);
+      document.documentElement.style.setProperty('--theme-vt-y', `${y}px`);
+      document.documentElement.style.setProperty('--theme-vt-r', `${maxRadius}px`);
+      document.documentElement.classList.add('theme-transitioning');
+      const vt = docWithVT.startViewTransition(commitTheme);
+      vt.finished.finally(() => {
+        document.documentElement.classList.remove('theme-transitioning');
+      });
+    } else {
+      commitTheme();
+    }
+
     analytics.setContext(resolved.id);
     void analytics.track('theme_change', 'theme', resolved.id, { family: resolved.familyId, polarity: resolved.polarity });
   };

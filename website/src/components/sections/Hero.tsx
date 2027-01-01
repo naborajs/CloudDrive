@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
-import { ArrowDown, Download, ShieldCheck, Cpu, HardDrive } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowDown, Download } from 'lucide-react';
 import { MascotStage3D } from '../ui/MascotStage3D';
 import { CLOUD_PROVIDERS } from '../../data/providers';
 import type { DeviceTierInfo } from '../../hooks/useDeviceTier';
@@ -29,7 +29,7 @@ const ORBIT_BADGES: Record<string, { pos: string; floatOffset: number; delay: nu
   s3: { pos: 'bottom-[8%] right-[4%] sm:right-[8%]', floatOffset: 7, delay: 1.4 },
 };
 
-export function Hero({ version, latestRelease, stats, statsLive, device }: HeroProps) {
+export function Hero({ version, latestRelease, stats, device }: HeroProps) {
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
   const os = detectUserOs();
 
@@ -130,21 +130,6 @@ export function Hero({ version, latestRelease, stats, statsLive, device }: HeroP
               <span>{ctaLabel}</span>
             </a>
           </div>
-
-          <div
-            className="flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2 text-xs pt-1"
-            style={{ color: 'var(--fg-subtle)' }}
-          >
-            <span className="flex items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5" style={{ color: 'var(--primary)' }} /> Pure-C# 24/7 daemon
-            </span>
-            <span className="flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5" style={{ color: 'var(--success)' }} /> DPAPI + SHA-256 verified
-            </span>
-            <span className="flex items-center gap-1.5">
-              <HardDrive className="h-3.5 w-3.5" style={{ color: 'var(--info)' }} /> 0 MB UI when closed
-            </span>
-          </div>
         </motion.div>
 
         {/* Right 3D Cartoon Cloud Otter Diorama */}
@@ -209,73 +194,92 @@ export function Hero({ version, latestRelease, stats, statsLive, device }: HeroP
             })}
           </MascotStage3D>
 
-          {/* Interactive Selected Provider Overlay Card */}
-          {activeProvider && (
-            <motion.div
-              key={activeProvider.id}
-              initial={{ opacity: 0, y: 10, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              className="liquid-glass mt-2 w-full max-w-sm rounded-lg p-3.5 z-30"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={activeProvider.icon}
-                    alt=""
-                    className="h-9 w-9 rounded-xl p-1 object-contain"
-                    style={{ background: 'color-mix(in srgb, var(--muted) 80%, transparent)' }}
-                  />
-                  <div>
-                    <div className="flex items-center gap-2 text-xs font-semibold">
-                      <span>{activeProvider.name}</span>
-                      <span
-                        className="rounded-md px-1.5 py-0.5 text-[10px] font-mono-code font-bold text-white"
-                        style={{ background: activeProvider.color }}
-                      >
-                        {activeProvider.defaultDrive}
-                      </span>
-                    </div>
-                    <div className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
-                      {activeProvider.auth}
+          {/* Interactive Selected Provider Overlay Card with smooth open/close */}
+          <AnimatePresence mode="wait">
+            {activeProvider && (
+              <motion.div
+                key={activeProvider.id}
+                initial={{ opacity: 0, y: 12, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.94 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.8 }}
+                className="liquid-glass mt-2 w-full max-w-sm rounded-lg p-3.5 z-30"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src={activeProvider.icon}
+                      alt=""
+                      className="h-9 w-9 rounded-xl p-1 object-contain"
+                      style={{ background: 'color-mix(in srgb, var(--muted) 80%, transparent)' }}
+                    />
+                    <div>
+                      <div className="flex items-center gap-2 text-xs font-semibold">
+                        <span>{activeProvider.name}</span>
+                        <span
+                          className="rounded-md px-1.5 py-0.5 text-[10px] font-mono-code font-bold text-white"
+                          style={{ background: activeProvider.color }}
+                        >
+                          {activeProvider.defaultDrive}
+                        </span>
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                        {activeProvider.auth}
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProvider(null)}
+                    className="pressable text-xs px-1.5 py-0.5 rounded opacity-60 hover:opacity-100 cursor-pointer"
+                    aria-label="Close provider card"
+                  >
+                    ✕
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedProvider(null)}
-                  className="text-xs px-1.5 py-0.5 rounded opacity-60 hover:opacity-100 cursor-pointer"
-                  aria-label="Close provider card"
-                >
-                  ✕
-                </button>
-              </div>
-              <p className="mt-2 text-[11px] leading-snug" style={{ color: 'var(--fg-muted)' }}>
-                {activeProvider.highlight}
-              </p>
-            </motion.div>
-          )}
+                <p className="mt-2 text-[11px] leading-snug" style={{ color: 'var(--fg-muted)' }}>
+                  {activeProvider.highlight}
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </motion.div>
       </div>
 
-      {/* Live Public Telemetry Strip */}
-      <div className="relative z-20 mx-auto w-full max-w-5xl px-4 sm:px-6 mt-4">
-        <div className="liquid-glass rounded-xl px-4 py-3.5 sm:px-6 grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
+      {/* Open Bold Hero Numbers (no background card, no micro-labels) */}
+      <motion.div
+        initial={{ opacity: 0, y: 18 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, delay: 0.14, ease: [0.23, 1, 0.32, 1] }}
+        className="relative z-20 mx-auto w-full max-w-6xl px-4 sm:px-6 mt-6 pb-2"
+      >
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-6 text-center">
           {[
-            { label: 'Binary Downloads', value: formatStatCount(stats.binary_downloads_total), sub: 'excl. checksums', color: 'var(--success)' },
-            { label: 'Active Installs', value: formatStatCount(stats.total_installs), sub: 'verified clean', color: 'var(--primary)' },
-            { label: 'Returning Users', value: formatStatCount(stats.returning_installs), sub: '2+ distinct days', color: 'var(--info)' },
-            { label: 'Active (7d)', value: formatStatCount(stats.active_7d), sub: statsLive ? 'live API feed' : 'verified snapshot', color: 'var(--fg)' },
-          ].map((item) => (
-            <div key={item.label} className="space-y-0.5">
-              <div className="text-2xl font-bold font-mono-code tracking-tight" style={{ color: item.color }}>
+            { label: 'Binary Downloads', value: formatStatCount(stats.binary_downloads_total), color: 'var(--success)' },
+            { label: 'Active Installs', value: formatStatCount(stats.total_installs), color: 'var(--primary)' },
+            { label: 'Returning Users', value: formatStatCount(stats.returning_installs), color: 'var(--info)' },
+            { label: 'Active Users', value: formatStatCount(stats.active_7d), color: 'var(--fg)' },
+          ].map((item, idx) => (
+            <motion.div
+              key={item.label}
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.18 + idx * 0.06, ease: [0.23, 1, 0.32, 1] }}
+              className="space-y-1"
+            >
+              <div
+                className="text-4xl sm:text-5xl lg:text-6xl font-bold font-mono-code tracking-[-0.04em] leading-none tabular-nums"
+                style={{ color: item.color }}
+              >
                 {item.value}
               </div>
-              <div className="text-xs font-semibold" style={{ color: 'var(--fg)' }}>{item.label}</div>
-              <div className="text-[10px]" style={{ color: 'var(--fg-subtle)' }}>{item.sub}</div>
-            </div>
+              <div className="text-xs sm:text-sm font-semibold tracking-tight" style={{ color: 'var(--fg-muted)' }}>
+                {item.label}
+              </div>
+            </motion.div>
           ))}
         </div>
-        <div className="mt-3 flex justify-center">
+        <div className="mt-6 flex justify-center">
           <a
             href="#demo"
             className="flex items-center gap-1.5 text-[11px] font-medium opacity-65 hover:opacity-100 transition"
@@ -285,7 +289,7 @@ export function Hero({ version, latestRelease, stats, statsLive, device }: HeroP
             <ArrowDown className="h-3 w-3 animate-bounce" />
           </a>
         </div>
-      </div>
+      </motion.div>
     </section>
   );
 }
