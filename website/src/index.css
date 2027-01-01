@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+/* Default CSS variables: Crisp Studio Pure White + Azure Blue & Emerald accents */
+:root {
+  --canvas: #F8FAFC;
+  --canvas-alt: #F1F5F9;
+  --card: #FFFFFF;
+  --popover: #FFFFFF;
+  --sidebar: #F1F5F9;
+  --sidebar-border: #E2E8F0;
+  --border: #E2E8F0;
+  --input: #FFFFFF;
+  --muted: #EFF6FF;
+  --secondary: #E2E8F0;
+  --accent-surface: #E0F2FE;
+  --ring: #2563EB;
+  --fg: #0F172A;
+  --fg-muted: #475569;
+  --fg-subtle: #64748B;
+  --primary: #2563EB;
+  --primary-hover: #1D4ED8;
+  --primary-fg: #FFFFFF;
+  --brand-blue: #3B82F6;
+  --brand-emerald: #16A34A;
+  --destructive: #DC2626;
+  --success: #16A34A;
+  --info: #0284C7;
+  --warning: #D97706;
+  --ambient-a: rgba(56, 189, 248, 0.22);
+  --ambient-b: rgba(74, 222, 128, 0.18);
+  --glass-tint: rgba(255, 255, 255, 0.80);
+  --glass-border: rgba(255, 255, 255, 0.92);
+  --glass-rim: rgba(15, 23, 42, 0.08);
+  --glass-sheen-top: rgba(255, 255, 255, 0.90);
+  --glass-sheen-end: rgba(255, 255, 255, 0.10);
+  --glass-blur: 20px;
+  --radius-btn: 8px;
+  --radius-card: 10px;
+  --font-sans: "DM Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  scroll-behavior: auto; /* Lenis owns smooth scroll */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--fg);
+  min-height: 100vh;
+  overflow-x: clip;
+  transition: background-color 300ms cubic-bezier(0.23, 1, 0.32, 1),
+    color 300ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg-subtle) 30%, transparent);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--fg-muted) 50%, transparent);
+}
+
+@layer components {
+  .font-mono-code {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Glossy Bright Frosted Glass (soft studio shadows, never heavy dark slabs) */
+  .liquid-glass {
+    position: relative;
+    background: var(--glass-tint);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 var(--glass-sheen-top),
+      0 14px 36px rgba(15, 23, 42, 0.08),
+      0 2px 8px rgba(15, 23, 42, 0.04),
+      0 0 0 1px var(--glass-rim);
+    overflow: hidden;
+  }
+
+  .liquid-glass-nav {
+    position: relative;
+    background: var(--glass-tint);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 var(--glass-sheen-top),
+      0 12px 32px rgba(15, 23, 42, 0.08),
+      0 0 0 1px var(--glass-rim);
+    overflow: visible;
+  }
+
+  .liquid-glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    height: 44%;
+    background: linear-gradient(180deg, var(--glass-sheen-top) 0%, var(--glass-sheen-end) 100%);
+    opacity: 0.32;
+    pointer-events: none;
+    border-radius: inherit;
+    z-index: 0;
+  }
+
+  .liquid-glass > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Translucent Liquid-Glass Card (layered frosted depth across all 9 themes) */
+  .surface-card {
+    position: relative;
+    background: color-mix(in srgb, var(--card) 78%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+    border: 1px solid color-mix(in srgb, var(--glass-border) 62%, var(--border));
+    border-radius: var(--radius-card);
+    box-shadow:
+      inset 0 1px 0 var(--glass-sheen-top),
+      0 2px 6px rgba(15, 23, 42, 0.04),
+      0 10px 28px rgba(15, 23, 42, 0.06);
+    transition: border-color 220ms cubic-bezier(0.23, 1, 0.32, 1),
+      box-shadow 220ms cubic-bezier(0.23, 1, 0.32, 1),
+      background-color 300ms cubic-bezier(0.23, 1, 0.32, 1),
+      transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .surface-card:hover {
+    border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+    box-shadow:
+      inset 0 1px 0 var(--glass-sheen-top),
+      0 6px 16px color-mix(in srgb, var(--primary) 10%, transparent),
+      0 16px 34px rgba(15, 23, 42, 0.08);
+  }
+
+  /* Subtle ambient section wash so translucent cards refract real depth */
+  .ambient-section-wash {
+    position: relative;
+  }
+  .ambient-section-wash::before {
+    content: "";
+    position: absolute;
+    inset: 8% 4%;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(ellipse 42% 38% at 18% 28%, color-mix(in srgb, var(--primary) 14%, transparent), transparent 72%),
+      radial-gradient(ellipse 38% 36% at 84% 70%, color-mix(in srgb, var(--success) 13%, transparent), transparent 72%);
+    filter: blur(44px);
+  }
+  .ambient-section-wash > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Tactile bouncy press response */
+  .pressable {
+    transition: transform 120ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      opacity 160ms ease-out,
+      background-color 180ms ease-out,
+      border-color 180ms ease-out,
+      box-shadow 180ms ease-out;
+  }
+  .pressable:active {
+    transform: scale(0.955);
+  }
+
+  /* Soft dotted studio paper backdrop */
+  .grid-backdrop {
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--fg) 10%, transparent) 1.1px,
+      transparent 1.1px
+    );
+    background-size: 28px 28px;
+  }
+
+  /* Brand headline accent — responds smoothly across every theme */
+  .brand-gradient-text {
+    background: linear-gradient(115deg, var(--primary) 0%, var(--info) 52%, var(--success) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
