@@ -56,7 +56,7 @@ To show accurate open-source adoption counts (total downloads and active desktop
 - **Backend isolation:** aggregate counters run through rate-limited public endpoints in an isolated database schema with Row-Level Security (RLS). No `service_role` key or privileged secret is ever embedded in any client or repository.
 
 ### How to Opt Out
-- **Desktop:** Open **Options → Privacy** and toggle off **Anonymous Usage Count**.
+- **Desktop:** Open **Options → General** and toggle off **Anonymous Usage Count**.
 - **Mobile:** Open **Settings → Anonymous Usage Count** and toggle it off.
 - **Environment variables (Desktop / CLI / CI):** set `NSCD_NO_TELEMETRY=1` or `DO_NOT_TRACK=1`.
 
