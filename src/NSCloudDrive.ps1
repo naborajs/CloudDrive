@@ -2863,8 +2863,9 @@ $liveTransferDetails = New-Label ("Uploading " + [char]0x2022 + " 0 B of 0 B (0%
 [System.Windows.Controls.Grid]::SetColumn($liveTransferDetails, 0)
 $ltFooterGrid.Children.Add($liveTransferDetails) | Out-Null
 
-$liveTransferNote = New-Label ("Local write complete " + [char]0x2022 + " Streaming to cloud") 11 $script:Palette.TextSecondary $false
+$liveTransferNote = New-Label "" 11 $script:Palette.TextSecondary $false
 $liveTransferNote.Opacity = 0.75
+$liveTransferNote.Visibility = [System.Windows.Visibility]::Collapsed
 [System.Windows.Controls.Grid]::SetColumn($liveTransferNote, 1)
 $ltFooterGrid.Children.Add($liveTransferNote) | Out-Null
 $liveTransferMainStack.Children.Add($ltFooterGrid) | Out-Null
@@ -12699,7 +12700,7 @@ function Update-LiveTransferActivity {
     # conditional result becomes $null, while a one-item result becomes scalar;
     # both break the collection count/index operations below during dispatcher ticks.
     $pendingVfsFiles = @($script:CachedPendingVfsFiles)
-    $vfsScanUnavailable = ($script:PendingVfsRecoveryScanFailed -or -not $script:PendingVfsScanHasSnapshot)
+    $vfsScanUnavailable = [bool]$script:PendingVfsRecoveryScanFailed
 
     # Active dirty files belong to rclone. Orphaned entries are review-only because
     # the cache does not retain the user's original file selection.
@@ -13041,6 +13042,14 @@ function Update-LiveTransferActivity {
         $ltPauseBtn.IsEnabled = $isKnownDirection
         $ltCancelBtn.IsEnabled = $isUpload
 
+        if ($isUpload -and -not $script:CurrentTransferPaused -and -not $isPendingConfirmation) {
+            $liveTransferNote.Text = "Local write complete " + [char]0x2022 + " Streaming to cloud"
+            $liveTransferNote.Visibility = [System.Windows.Visibility]::Visible
+        } else {
+            $liveTransferNote.Text = ""
+            $liveTransferNote.Visibility = [System.Windows.Visibility]::Collapsed
+        }
+
         if ($liveTransferCard.Visibility -ne [System.Windows.Visibility]::Visible) {
             $liveTransferCard.Visibility = [System.Windows.Visibility]::Visible
         }
@@ -13282,6 +13291,8 @@ function Update-LiveTransferActivity {
                         "Streaming cached locally from $($prev.ProviderName). File ready for immediate playback."
                     }
                     $liveTransferEta.Text = "Finished"
+                    $liveTransferNote.Text = ""
+                    $liveTransferNote.Visibility = [System.Windows.Visibility]::Collapsed
                 }
             } else {
                 $script:LastCompletedTransferTime = [DateTime]::MinValue
@@ -13378,6 +13389,8 @@ function Update-LiveTransferActivity {
             $liveTransferProgressBar.IsIndeterminate = ($pendingCount -gt 0 -or $stateUnavailable)
             $liveTransferDetails.Text = $statusPending
             $liveTransferEta.Text = if ($pendingCount -gt 0 -or $stateUnavailable) { 'Syncing...' } else { 'No transfer started; re-drop the selected source files to create durable jobs.' }
+            $liveTransferNote.Text = ""
+            $liveTransferNote.Visibility = [System.Windows.Visibility]::Collapsed
             # Coordinate the pause/resume button with actual state in the pending-but-idle
             # branch. Without this, the button retains a stale "Resume" label from a prior
             # active-transfer cycle while the card says "Syncing...", which misleads the user
