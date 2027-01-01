@@ -1373,7 +1373,10 @@ switch ($Command.ToLowerInvariant()) {
     }
     'mount'        { Invoke-CliMount -TargetAccount $Target }
     'unmount'      { Invoke-CliUnmount -TargetAccount $Target }
-    'transfer'     { Invoke-CliTransfer -SourcePath $Target -TargetAccount $Destination -DestSubPath '' }
+    'transfer'     {
+        $destSubPath = if ($RemainingArgs.Count -gt 0) { [string]$RemainingArgs[0] } else { '' }
+        Invoke-CliTransfer -SourcePath $Target -TargetAccount $Destination -DestSubPath $destSubPath
+    }
     'cloud-copy'   {
         $destinationAccountId = if ($RemainingArgs.Count -gt 0) { [string]$RemainingArgs[0] } else { '' }
         $destinationPath = if ($RemainingArgs.Count -gt 1) { [string]$RemainingArgs[1] } else { '' }

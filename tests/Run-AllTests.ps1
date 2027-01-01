@@ -76,6 +76,7 @@ $testScripts = @(
     (Join-Path $PSScriptRoot 'Test-MountOwnershipSafety.ps1'),
     (Join-Path $PSScriptRoot 'Test-OrderedDictionaryAccountTransfer.ps1'),
     (Join-Path $PSScriptRoot 'Test-EmptyPendingUploadsSummary.ps1'),
+    (Join-Path $PSScriptRoot 'Test-CliTransferDestPath.ps1'),
     (Join-Path $PSScriptRoot '..\scripts\Test-RcloneConfigPassword.ps1')
 )
 
