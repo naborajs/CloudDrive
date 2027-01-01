@@ -2,6 +2,8 @@
 
 Thank you for your interest in contributing to **NS Cloud Drive**!
 
+For artwork, see [Loop’s logo and example poses](brand/loop/README.md). The [Loop skill](.agents/skills/clouddrive-loop/SKILL.md) explains how to create new poses from the original. If your assistant does not read [AGENTS.md](AGENTS.md) automatically, give it the skill path as project context.
+
 NS Cloud Drive mounts **Google Drive**, **TeraBox**, **Linux VPS (SSH/SFTP)**, **Proton Drive**, **MEGA**, and **S3-compatible** storage as native local drives on Windows and Linux, with a companion **Android mobile app** and **Liquid-Glass PWA**.
 
 Please read our [Code of Conduct](CODE_OF_CONDUCT.md), [Security Policy](SECURITY.md), and [Privacy Policy](PRIVACY.md) before contributing.

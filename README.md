@@ -4,6 +4,8 @@
 
 # NS Cloud Drive
 
+[Meet Loop and browse the illustration library](brand/loop/README.md)
+
 **A lightweight Cloud Drive & virtual filesystem for Windows & Linux.**
 Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / MinIO**, and **Linux VPS (SSH/SFTP)** as native local drives inside **File Explorer** and Linux **FUSE 3** — powered by `rclone` + `WinFsp`.
 
