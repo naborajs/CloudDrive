@@ -32,7 +32,7 @@ Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / Min
   <a href="#privacy--anonymous-usage-telemetry"><strong>Privacy</strong></a> &middot;
   <a href="#troubleshooting--faq"><strong>FAQ</strong></a> &middot;
   <a href="https://github.com/naborajs/CloudDrive/discussions/1"><strong>Community</strong></a> &middot;
-<a href="SUPPORT.md"><strong>Support</strong></a>
+    <a href="SUPPORT.md"><strong>Support</strong></a>
 </p>
 
 <br />
@@ -542,6 +542,7 @@ NS Cloud Drive is engineered to keep all cloud drives mounted 24/7 with minimal 
 - **Strict File Access Control Lists (ACLs)**: Credential files are restricted exclusively to the active Windows User SID (`Disable-AccountInheritance`), blocking unauthorized access from other local accounts.
 - **Redacted Diagnostics**: The logging framework automatically scrubs OAuth tokens, session cookies, and private tokens before writing to disk.
 - **Zero Insecure Shell Execution**: Replaced all unmanaged ThreadPool script blocks with compiled C# thread workers to prevent runspace termination.
+
 For the full policies, see the [Privacy Policy](PRIVACY.md), [Security Policy](SECURITY.md), and [Support](SUPPORT.md) pages.
 
 ### Privacy & Anonymous Usage Telemetry
