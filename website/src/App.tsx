@@ -11,6 +11,7 @@ import {
   fetchRepoActivity,
   type RepoActivitySnapshot,
 } from './lib/githubActivity';
+import { REPO_META_SNAPSHOT } from './data/contributors.generated';
 import { analytics } from './lib/analytics';
 import { FALLBACK_RELEASE, type ReleaseInfo } from './data/fallbackRelease';
 import { FALLBACK_STATS, type PublicStats } from './data/fallbackStats';
@@ -61,11 +62,11 @@ function WebsiteShell() {
     days: FALLBACK_DAYS,
     contributors: FALLBACK_CONTRIBUTORS,
     latestCommit: FALLBACK_LATEST_COMMIT,
-    stars: 0,
-    forks: 0,
-    openIssues: 0,
+    stars: REPO_META_SNAPSHOT.stars,
+    forks: REPO_META_SNAPSHOT.forks,
+    openIssues: REPO_META_SNAPSHOT.openIssues,
     closedIssues: 0,
-    totalCommits: 1083,
+    totalCommits: FALLBACK_CONTRIBUTORS.reduce((sum, c) => sum + c.contributions, 0),
     maintainerActiveSince: 'Oct 2026',
     maintainerLastActive: FALLBACK_LATEST_COMMIT.date,
     live: false,

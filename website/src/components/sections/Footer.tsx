@@ -18,6 +18,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { PolicyMarkdown } from '../ui/PolicyMarkdown';
+import { LoopGuide } from '../ui/LoopGuide';
 
 interface LegalDocSpec {
   id: 'privacy' | 'security' | 'trademark' | 'license';
@@ -165,6 +166,14 @@ export function Footer() {
                 <BookOpen className="h-3 w-3" style={{ color: 'var(--success)' }} /> blog.naborajs.me
               </a>
             </div>
+            <LoopGuide
+              pose="star-repo"
+              tip="Enjoying NS Cloud Drive? Help others discover it."
+              href="https://github.com/naborajs/CloudDrive"
+              hrefLabel="Star the repo →"
+              compact
+              className="mt-2 max-w-sm"
+            />
           </div>
 
           <div className="space-y-2.5 text-xs">

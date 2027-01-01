@@ -24,6 +24,7 @@ import { useTheme } from '../../hooks/useTheme';
 import { sha256HexFile, formatBytes } from '../../lib/sha256';
 import { analytics } from '../../lib/analytics';
 import { sound } from '../../lib/sound';
+import { LoopGuide, type LoopPose } from '../ui/LoopGuide';
 
 type NavTab = 'disks' | 'options' | 'analytics' | 'logs' | 'help';
 type CachePolicy = 'KeepCache' | 'RemoveAfterVerifiedUpload' | 'CustomRetention';
@@ -456,6 +457,35 @@ export function InteractiveAppDemo() {
     { id: 'logs', label: 'Logs', icon: FileText },
   ];
 
+  const loopGuideMap: Record<NavTab, { pose: LoopPose; title: string; tip: string }> = {
+    disks: {
+      pose: accounts.length > 3 ? 'welcome' : 'upload',
+      title: 'Loop • Disks Guide',
+      tip: 'Click Add Cloud Disk, drag cards to reorder, or drop any file to test local SHA-256 dedup.',
+    },
+    options: {
+      pose: 'nap',
+      title: 'Loop • Quiet Tray Mode',
+      tip: 'Close the UI to tray anytime — the Windows background daemon naps at ~4–6 MB RAM.',
+    },
+    analytics: {
+      pose: 'backup',
+      title: 'Loop • Verified Storage',
+      tip: 'Run a quota sweep to inspect verified cloud space and cache cleanup safety.',
+    },
+    logs: {
+      pose: 'bug-hunt',
+      title: 'Loop • Local Audit Log',
+      tip: 'Filter Info, Warn, or Security events — every token check and mount stays logged locally.',
+    },
+    help: {
+      pose: 'docs',
+      title: 'Loop • Quick Help',
+      tip: 'Follow these guides to pair Android, mount clouds on Linux, or open a first issue.',
+    },
+  };
+  const activeLoopGuide = loopGuideMap[nav];
+
   return (
     <div
       className="relative mx-auto max-w-6xl rounded-lg border overflow-hidden shadow-2xl"
@@ -530,7 +560,14 @@ export function InteractiveAppDemo() {
         </aside>
 
         {/* Main Workspace Panel */}
-        <div className="relative p-4 sm:p-6 overflow-x-hidden" style={{ background: 'var(--canvas)' }}>
+        <div className="relative p-4 sm:p-6 overflow-x-hidden space-y-4" style={{ background: 'var(--canvas)' }}>
+          <LoopGuide
+            pose={activeLoopGuide.pose}
+            title={activeLoopGuide.title}
+            tip={activeLoopGuide.tip}
+            compact
+            className="w-full"
+          />
           <input
             ref={fileInputRef}
             type="file"

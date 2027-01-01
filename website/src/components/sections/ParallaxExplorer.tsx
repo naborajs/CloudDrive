@@ -3,6 +3,7 @@ import { motion, useScroll, useTransform } from 'framer-motion';
 import { Monitor, Terminal } from 'lucide-react';
 import { SCREENSHOT_SLIDES } from '../../data/media';
 import { analytics } from '../../lib/analytics';
+import { LoopGuide } from '../ui/LoopGuide';
 
 export function ParallaxExplorer() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -85,6 +86,18 @@ export function ParallaxExplorer() {
         </div>
 
         {/* Main 3D Parallax Visual Stage */}
+        <LoopGuide
+          pose={osMode === 'windows' ? 'point-right' : 'coding'}
+          title={osMode === 'windows' ? 'Loop • Windows Explorer' : 'Loop • Linux Coder Mode'}
+          tip={
+            osMode === 'windows'
+              ? 'Scroll down to inspect real mounted drives, live capacity meters, and Explorer integration.'
+              : 'One command installs pwsh, FUSE 3 mounts, and systemd services — ideal for headless boxes and coders.'
+          }
+          compact
+          className="max-w-xl"
+        />
+
         {osMode === 'windows' ? (
           <div className="space-y-8">
             <motion.div

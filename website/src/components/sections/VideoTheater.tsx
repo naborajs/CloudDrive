@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Play, X } from 'lucide-react';
 import { WALKTHROUGH_VIDEOS, type WalkthroughVideo } from '../../data/media';
 import { analytics } from '../../lib/analytics';
+import { LoopGuide } from '../ui/LoopGuide';
 
 export function VideoTheater() {
   const [active, setActive] = useState<WalkthroughVideo | null>(null);
@@ -27,16 +28,25 @@ export function VideoTheater() {
   return (
     <section id="videos" className="ambient-section-wash py-24 sm:py-32 px-4 sm:px-6 overflow-hidden">
       <div className="mx-auto max-w-6xl space-y-10">
-        <div className="max-w-2xl space-y-3">
-          <div className="text-xs font-mono-code font-semibold uppercase tracking-widest" style={{ color: 'var(--primary)' }}>
-            Video Walkthrough Theater
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div className="max-w-2xl space-y-3">
+            <div className="text-xs font-mono-code font-semibold uppercase tracking-widest" style={{ color: 'var(--primary)' }}>
+              Video Walkthrough Theater
+            </div>
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
+              Watch NS Cloud Drive in action.
+            </h2>
+            <p className="text-sm sm:text-base" style={{ color: 'var(--fg-muted)' }}>
+              Six real-world recordings covering multi-account mounting, verified cache cleanup, Explorer live sync, analytics, and SHA-256 downloads. Lightweight WebP previews load first — full 1080p60 video streams only when clicked.
+            </p>
           </div>
-          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
-            Watch NS Cloud Drive in action.
-          </h2>
-          <p className="text-sm sm:text-base" style={{ color: 'var(--fg-muted)' }}>
-            Six real-world recordings covering multi-account mounting, verified cache cleanup, Explorer live sync, analytics, and SHA-256 downloads. Lightweight WebP previews load first — full 1080p60 video streams only when clicked.
-          </p>
+          <LoopGuide
+            pose="point-right"
+            title="Loop • Press Play"
+            tip="Pick any clip below to stream full 1080p60 right here."
+            compact
+            className="self-start md:self-auto shrink-0 max-w-xs"
+          />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">

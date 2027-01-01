@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -106,26 +107,215 @@ export function getThemeById(id: string): ThemeDefinition {
 
 fs.writeFileSync(outThemeFile, generatedTs, 'utf8');
 
-// 2. Mirror official repo assets -> public/media/ (only if newer or missing)
-const copyDir = (srcSub, dstSub) => {
-  const src = path.join(repoRoot, 'assets', srcSub);
-  const dst = path.join(webRoot, 'public', 'media', dstSub);
-  if (!fs.existsSync(src)) return;
-  fs.mkdirSync(dst, { recursive: true });
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+// 2. Mirror official repo assets -> public/media/ recursively (only if newer or missing)
+const copyDir = (srcPath, dstPath) => {
+  if (!fs.existsSync(srcPath)) return;
+  fs.mkdirSync(dstPath, { recursive: true });
+  for (const entry of fs.readdirSync(srcPath, { withFileTypes: true })) {
+    const s = path.join(srcPath, entry.name);
+    const d = path.join(dstPath, entry.name);
+    if (entry.isDirectory()) {
+      copyDir(s, d);
+      continue;
+    }
     if (!entry.isFile()) continue;
-    const s = path.join(src, entry.name);
-    const d = path.join(dst, entry.name);
     if (!fs.existsSync(d) || fs.statSync(s).mtimeMs > fs.statSync(d).mtimeMs) {
       fs.copyFileSync(s, d);
     }
   }
 };
 
-copyDir('logos', 'logos');
-copyDir('mascot', 'mascot');
-copyDir('screenshots', 'screenshots');
-copyDir('previews', 'previews');
-copyDir('sfx', 'sfx');
+for (const sub of ['logos', 'mascot', 'screenshots', 'previews', 'sfx']) {
+  copyDir(path.join(repoRoot, 'assets', sub), path.join(webRoot, 'public', 'media', sub));
+}
 
-console.log('[sync-assets] Synced themes.generated.ts (%d themes) and mirrored public/media/.', parsed.themes.length);
+// 3. Auto-sync GitHub contributors & repo metadata snapshot at build time (never shrinks on rate limit)
+const outContribFile = path.join(outDir, 'contributors.generated.ts');
+
+function readExistingSnapshot() {
+  if (!fs.existsSync(outContribFile)) return { contributors: [], meta: null, latestCommit: null };
+  const raw = fs.readFileSync(outContribFile, 'utf8');
+  const parseExport = (name) => {
+    const re = new RegExp(`export const ${name}[^=]*=\\s*([\\s\\S]*?);\\s*(?:export const|$)`);
+    const m = raw.match(re);
+    if (!m) return null;
+    try {
+      // File is generated strictly as JS object/array literals with single quotes -> normalize safely via Function
+      return new Function(`"use strict"; return (${m[1]});`)();
+    } catch {
+      return null;
+    }
+  };
+  return {
+    contributors: parseExport('CONTRIBUTORS_SNAPSHOT') || [],
+    meta: parseExport('REPO_META_SNAPSHOT'),
+    latestCommit: parseExport('LATEST_COMMIT_SNAPSHOT'),
+  };
+}
+
+function mergeContributors(existing, incoming) {
+  const byLogin = new Map();
+  for (const item of [...existing, ...incoming]) {
+    if (!item || !item.login) continue;
+    const key = item.login.toLowerCase();
+    const prev = byLogin.get(key);
+    if (!prev) {
+      byLogin.set(key, {
+        login: item.login,
+        avatarUrl: item.avatarUrl || item.avatar_url || `https://github.com/${encodeURIComponent(item.login)}.png?size=120`,
+        profileUrl: item.profileUrl || item.html_url || `https://github.com/${encodeURIComponent(item.login)}`,
+        contributions: Number(item.contributions) || 0,
+        type: item.type === 'Bot' ? 'Bot' : 'User',
+      });
+    } else {
+      byLogin.set(key, {
+        ...prev,
+        avatarUrl: item.avatarUrl || item.avatar_url || prev.avatarUrl,
+        profileUrl: item.profileUrl || item.html_url || prev.profileUrl,
+        contributions: Math.max(prev.contributions, Number(item.contributions) || 0),
+        type: item.type === 'Bot' ? 'Bot' : prev.type,
+      });
+    }
+  }
+  return Array.from(byLogin.values()).sort((a, b) => b.contributions - a.contributions || a.login.localeCompare(b.login));
+}
+
+async function fetchGhJson(url) {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'ns-clouddrive-website-sync',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(url, { headers, signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function getLocalLatestCommit(fallback) {
+  try {
+    const out = execFileSync('git', ['log', '-n', '1', '--format=%H%n%h%n%s%n%aI'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim().split(/\r?\n/);
+    if (out.length >= 4 && out[0]) {
+      return {
+        sha: out[0],
+        shortSha: out[1],
+        message: out[2],
+        authorLogin: fallback?.authorLogin || 'naborajs',
+        authorAvatar: fallback?.authorAvatar || 'https://avatars.githubusercontent.com/u/202028499?v=4',
+        url: `https://github.com/naborajs/CloudDrive/commit/${out[0]}`,
+        date: out[3],
+      };
+    }
+  } catch {
+    // ignore when git metadata is unavailable
+  }
+  return fallback;
+}
+
+const skipRemoteSync = process.env.SKIP_GITHUB_SYNC === '1';
+const existing = readExistingSnapshot();
+let liveContributors = [];
+let liveMeta = null;
+let liveCommit = null;
+
+if (!skipRemoteSync) {
+  const fetched = [];
+  for (let page = 1; page <= 5; page++) {
+    const batch = await fetchGhJson(`https://api.github.com/repos/naborajs/CloudDrive/contributors?per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) break;
+    fetched.push(...batch);
+    if (batch.length < 100) break;
+  }
+  liveContributors = fetched;
+  liveMeta = await fetchGhJson('https://api.github.com/repos/naborajs/CloudDrive');
+  const commits = await fetchGhJson('https://api.github.com/repos/naborajs/CloudDrive/commits?per_page=1');
+  if (Array.isArray(commits) && commits[0]?.sha) {
+    liveCommit = {
+      sha: commits[0].sha,
+      shortSha: commits[0].sha.slice(0, 7),
+      message: (commits[0].commit?.message || '').split('\n')[0],
+      authorLogin: commits[0].author?.login || commits[0].commit?.author?.name || 'naborajs',
+      authorAvatar: commits[0].author?.avatar_url || 'https://avatars.githubusercontent.com/u/202028499?v=4',
+      url: commits[0].html_url || `https://github.com/naborajs/CloudDrive/commit/${commits[0].sha}`,
+      date: commits[0].commit?.author?.date || new Date().toISOString(),
+    };
+  }
+}
+
+const mergedContributors = mergeContributors(existing.contributors, liveContributors);
+const finalMeta = {
+  stars: typeof liveMeta?.stargazers_count === 'number' ? liveMeta.stargazers_count : (existing.meta?.stars ?? 9),
+  forks: typeof liveMeta?.forks_count === 'number' ? liveMeta.forks_count : (existing.meta?.forks ?? 9),
+  openIssues: typeof liveMeta?.open_issues_count === 'number' ? liveMeta.open_issues_count : (existing.meta?.openIssues ?? 20),
+  createdAt: liveMeta?.created_at || existing.meta?.createdAt || '2026-10-22T10:19:54Z',
+  syncedAt: liveContributors.length > 0 || liveMeta ? new Date().toISOString() : (existing.meta?.syncedAt || new Date().toISOString()),
+};
+const finalCommit = liveCommit || getLocalLatestCommit(existing.latestCommit) || {
+  sha: '9cfb0080bed1da99ec8174a177e68e2206ffb5ad',
+  shortSha: '9cfb008',
+  message: 'feat(website): add ElevenLabs v3 interactive sound engine & navbar mute toggle',
+  authorLogin: 'naborajs',
+  authorAvatar: 'https://avatars.githubusercontent.com/u/202028499?v=4',
+  url: 'https://github.com/naborajs/CloudDrive/commit/9cfb0080bed1da99ec8174a177e68e2206ffb5ad',
+  date: '2027-01-01T20:20:37Z',
+};
+
+if (mergedContributors.length > 0 && (liveContributors.length > 0 || !fs.existsSync(outContribFile))) {
+  const contribTs = `/* AUTO-GENERATED by scripts/sync-assets.mjs.
+ * Seeded from authenticated GitHub API (naborajs/CloudDrive) and refreshed automatically
+ * at build time whenever GitHub API is reachable. Never shrinks on rate limits.
+ */
+
+export interface GeneratedContributor {
+  login: string;
+  avatarUrl: string;
+  profileUrl: string;
+  contributions: number;
+  type: 'User' | 'Bot';
+}
+
+export interface GeneratedLatestCommit {
+  sha: string;
+  shortSha: string;
+  message: string;
+  authorLogin: string;
+  authorAvatar: string;
+  url: string;
+  date: string;
+}
+
+export interface GeneratedRepoMeta {
+  stars: number;
+  forks: number;
+  openIssues: number;
+  createdAt: string;
+  syncedAt: string;
+}
+
+export const CONTRIBUTORS_SNAPSHOT: GeneratedContributor[] = ${JSON.stringify(mergedContributors, null, 2)};
+
+export const REPO_META_SNAPSHOT: GeneratedRepoMeta = ${JSON.stringify(finalMeta, null, 2)};
+
+export const LATEST_COMMIT_SNAPSHOT: GeneratedLatestCommit = ${JSON.stringify(finalCommit, null, 2)};
+`;
+  fs.writeFileSync(outContribFile, contribTs, 'utf8');
+}
+
+console.log(
+  '[sync-assets] Synced themes (%d), mirrored public/media/, contributors (%d total, %d live fetched).',
+  parsed.themes.length,
+  mergedContributors.length,
+  liveContributors.length
+);

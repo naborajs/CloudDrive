@@ -1,4 +1,9 @@
 import type { ContributionDay } from '../components/ui/contribution-skyline';
+import {
+  CONTRIBUTORS_SNAPSHOT,
+  LATEST_COMMIT_SNAPSHOT,
+  REPO_META_SNAPSHOT,
+} from '../data/contributors.generated';
 
 export interface RepoContributor {
   login: string;
@@ -66,45 +71,53 @@ export const FALLBACK_DAYS: ContributionDay[] = [
   { date: '2026-12-31', count: 3 },
 ];
 
-export const FALLBACK_LATEST_COMMIT: LatestCommitInfo = {
-  sha: '3f19181',
-  shortSha: '3f19181',
-  message: 'chore(release): prepare v2.2.13 (telemetry v2, Azure Blue theme & CI guards)',
-  authorLogin: 'naborajs',
-  authorAvatar: 'https://github.com/naborajs.png?size=64',
-  url: 'https://github.com/naborajs/CloudDrive/commit/3f19181',
-  date: '2026-12-30T20:07:53Z',
-};
+export const FALLBACK_LATEST_COMMIT: LatestCommitInfo = LATEST_COMMIT_SNAPSHOT;
 
-export const FALLBACK_CONTRIBUTORS: RepoContributor[] = [
-  {
-    login: 'naborajs',
-    avatarUrl: 'https://github.com/naborajs.png?size=120',
-    profileUrl: 'https://github.com/naborajs',
-    contributions: 1080,
-    type: 'User',
-  },
-  {
-    login: 'devkappiushon',
-    avatarUrl: 'https://github.com/devkappiushon.png?size=120',
-    profileUrl: 'https://github.com/devkappiushon',
-    contributions: 1,
-    type: 'User',
-  },
-  {
-    login: 'dependabot[bot]',
-    avatarUrl: 'https://avatars.githubusercontent.com/in/29110?s=120',
-    profileUrl: 'https://github.com/apps/dependabot',
-    contributions: 2,
-    type: 'Bot',
-  },
-];
+export const FALLBACK_CONTRIBUTORS: RepoContributor[] = CONTRIBUTORS_SNAPSHOT;
 
 export const MAINTAINER_LOGINS: readonly string[] = ['naborajs'];
 
-const CACHE_KEY = 'nscd_repo_activity_v4';
+const CACHE_KEY = 'nscd_repo_activity_v5';
+const LAST_GOOD_CONTRIBUTORS_KEY = 'nscd_contributors_last_good_v1';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const MAX_CONTRIBUTOR_PAGES = 5;
+
+function mergeContributors(...lists: RepoContributor[][]): RepoContributor[] {
+  const map = new Map<string, RepoContributor>();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const c of list) {
+      const key = c?.login?.toLowerCase();
+      if (!key) continue;
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, c);
+      } else {
+        map.set(key, {
+          ...prev,
+          avatarUrl: c.avatarUrl || prev.avatarUrl,
+          profileUrl: c.profileUrl || prev.profileUrl,
+          contributions: Math.max(prev.contributions, c.contributions),
+          type: c.type === 'Bot' ? 'Bot' : prev.type,
+        });
+      }
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.contributions - a.contributions || a.login.localeCompare(b.login)
+  );
+}
+
+function readLastGoodContributors(): RepoContributor[] {
+  try {
+    const raw = localStorage.getItem(LAST_GOOD_CONTRIBUTORS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as RepoContributor[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 interface GhContributor {
   login: string;
@@ -178,6 +191,8 @@ async function fetchAllContributors(): Promise<GhContributor[] | null> {
 }
 
 export async function fetchRepoActivity(): Promise<RepoActivitySnapshot> {
+  const baselineContributors = mergeContributors(FALLBACK_CONTRIBUTORS, readLastGoodContributors());
+
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (raw) {
@@ -187,9 +202,14 @@ export async function fetchRepoActivity(): Promise<RepoActivitySnapshot> {
         parsed.data?.days?.length > 0 &&
         parsed.data?.latestCommit &&
         parsed.data?.maintainerActiveSince &&
-        parsed.data?.maintainerLastActive
+        parsed.data?.maintainerLastActive &&
+        Array.isArray(parsed.data?.contributors) &&
+        parsed.data.contributors.length >= baselineContributors.length
       ) {
-        return parsed.data;
+        return {
+          ...parsed.data,
+          contributors: mergeContributors(parsed.data.contributors, baselineContributors),
+        };
       }
     }
   } catch {
@@ -235,7 +255,7 @@ export async function fetchRepoActivity(): Promise<RepoActivitySnapshot> {
     }
   }
 
-  const contributors: RepoContributor[] =
+  const liveContributors: RepoContributor[] =
     Array.isArray(contributorsRaw) && contributorsRaw.length > 0
       ? contributorsRaw.map((c) => ({
           login: c.login,
@@ -244,7 +264,17 @@ export async function fetchRepoActivity(): Promise<RepoActivitySnapshot> {
           contributions: c.contributions,
           type: c.type === 'Bot' ? 'Bot' : 'User',
         }))
-      : FALLBACK_CONTRIBUTORS;
+      : [];
+
+  // Monotonic merge: never shrink the roster when GitHub API returns 403 or a partial page
+  const contributors = mergeContributors(baselineContributors, liveContributors);
+  if (liveContributors.length > 0) {
+    try {
+      localStorage.setItem(LAST_GOOD_CONTRIBUTORS_KEY, JSON.stringify(contributors));
+    } catch {
+      // ignore quota
+    }
+  }
 
   const latestRaw = Array.isArray(commitsRaw) && commitsRaw[0] ? commitsRaw[0] : null;
   const latestCommit: LatestCommitInfo = latestRaw
@@ -262,7 +292,7 @@ export async function fetchRepoActivity(): Promise<RepoActivitySnapshot> {
   const maintainerLastRaw = Array.isArray(maintainerCommitsRaw) && maintainerCommitsRaw[0] ? maintainerCommitsRaw[0] : null;
   const maintainerActiveSince = repoMeta?.created_at
     ? new Date(repoMeta.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-    : 'Oct 2026';
+    : new Date(REPO_META_SNAPSHOT.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
   const maintainerLastActive = maintainerLastRaw?.commit.author.date || latestCommit.date;
 
   const totalCommits = contributors.reduce((acc, c) => acc + c.contributions, 0);
@@ -272,9 +302,9 @@ export async function fetchRepoActivity(): Promise<RepoActivitySnapshot> {
     days,
     contributors,
     latestCommit,
-    stars: repoMeta?.stargazers_count ?? 0,
-    forks: repoMeta?.forks_count ?? 0,
-    openIssues: repoMeta?.open_issues_count ?? 0,
+    stars: repoMeta?.stargazers_count ?? REPO_META_SNAPSHOT.stars,
+    forks: repoMeta?.forks_count ?? REPO_META_SNAPSHOT.forks,
+    openIssues: repoMeta?.open_issues_count ?? REPO_META_SNAPSHOT.openIssues,
     closedIssues: closedIssuesRaw?.total_count ?? 0,
     totalCommits,
     maintainerActiveSince,
