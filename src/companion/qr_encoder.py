@@ -29,7 +29,13 @@ def _gf_mul(a: int, b: int) -> int:
     return _EXP[_LOG[a] + _LOG[b]]
 
 
+_RS_GEN_CACHE: dict[int, List[int]] = {}
+
+
 def _rs_gen_poly(degree: int) -> List[int]:
+    cached = _RS_GEN_CACHE.get(degree)
+    if cached is not None:
+        return cached
     g = [1]
     for i in range(degree):
         ng = [0] * (len(g) + 1)
@@ -38,18 +44,29 @@ def _rs_gen_poly(degree: int) -> List[int]:
             ng[j] ^= coef
             ng[j + 1] ^= _gf_mul(coef, root)
         g = ng
+    _RS_GEN_CACHE[degree] = g
     return g
 
 
 def _rs_encode(data: List[int], ec_len: int) -> List[int]:
     gen = _rs_gen_poly(ec_len)
+    exp = _EXP
+    log = _LOG
+    gen_logs = [log[c] if c else -1 for c in gen[1:]]
     rem = [0] * ec_len
+    last_idx = ec_len - 1
     for byte in data:
         factor = byte ^ rem[0]
-        rem = rem[1:] + [0]
+        # Shift left in place instead of allocating a new list on every byte
+        if ec_len > 1:
+            rem[:-1] = rem[1:]
+        rem[last_idx] = 0
         if factor != 0:
+            lf = log[factor]
             for j in range(ec_len):
-                rem[j] ^= _gf_mul(gen[j + 1], factor)
+                gl = gen_logs[j]
+                if gl >= 0:
+                    rem[j] ^= exp[gl + lf]
     return rem
 
 
@@ -188,40 +205,81 @@ def _mask_bit(mask_id: int, r: int, c: int) -> bool:
 def _penalty(mat: List[List[bool]]) -> int:
     n = len(mat)
     score = 0
-    # Rule 1: runs of same color
-    for r in range(n):
+    dark = 0
+    # Rule 1 (rows) + Rule 4 dark module count in a single row-major pass
+    for row in mat:
+        prev = row[0]
         run = 1
-        for c in range(1, n):
-            if mat[r][c] == mat[r][c - 1]:
+        if prev:
+            dark += 1
+        for v in row[1:]:
+            if v:
+                dark += 1
+            if v == prev:
                 run += 1
             else:
                 if run >= 5:
                     score += run - 2
+                prev = v
                 run = 1
         if run >= 5:
             score += run - 2
-    for c in range(n):
-        run = 1
-        for r in range(1, n):
-            if mat[r][c] == mat[r - 1][c]:
-                run += 1
+    # Rule 1 (cols) + Rule 2 (2x2 blocks) using zip over adjacent rows
+    col_runs = [1] * n
+    prev_row = mat[0]
+    for row in mat[1:]:
+        # Check vertical runs and 2x2 blocks across prev_row / row in one pass
+        for c in range(n):
+            v = row[c]
+            pv = prev_row[c]
+            if v == pv:
+                col_runs[c] += 1
             else:
-                if run >= 5:
-                    score += run - 2
-                run = 1
-        if run >= 5:
-            score += run - 2
-    # Rule 2: 2x2 blocks
-    for r in range(n - 1):
+                rlen = col_runs[c]
+                if rlen >= 5:
+                    score += rlen - 2
+                col_runs[c] = 1
         for c in range(n - 1):
-            v = mat[r][c]
-            if mat[r][c + 1] == v and mat[r + 1][c] == v and mat[r + 1][c + 1] == v:
+            pv = prev_row[c]
+            if pv == prev_row[c + 1] and pv == row[c] and pv == row[c + 1]:
                 score += 3
+        prev_row = row
+    for rlen in col_runs:
+        if rlen >= 5:
+            score += rlen - 2
     # Rule 4: dark ratio balance
-    dark = sum(1 for row in mat for v in row if v)
     pct = (dark * 100) / (n * n)
     score += int(abs(pct - 50) // 5) * 10
     return score
+
+
+_MASK_CACHE: dict[Tuple[int, int], List[List[bool]]] = {}
+
+
+def _get_mask_grid(mask_id: int, size: int) -> List[List[bool]]:
+    key = (mask_id, size)
+    grid = _MASK_CACHE.get(key)
+    if grid is not None:
+        return grid
+    if mask_id == 0:
+        grid = [[(r + c) % 2 == 0 for c in range(size)] for r in range(size)]
+    elif mask_id == 1:
+        grid = [[r % 2 == 0] * size for r in range(size)]
+    elif mask_id == 2:
+        row = [c % 3 == 0 for c in range(size)]
+        grid = [row for _ in range(size)]
+    elif mask_id == 3:
+        grid = [[(r + c) % 3 == 0 for c in range(size)] for r in range(size)]
+    elif mask_id == 4:
+        grid = [[((r // 2) + (c // 3)) % 2 == 0 for c in range(size)] for r in range(size)]
+    elif mask_id == 5:
+        grid = [[((r * c) % 2) + ((r * c) % 3) == 0 for c in range(size)] for r in range(size)]
+    elif mask_id == 6:
+        grid = [[(((r * c) % 2) + ((r * c) % 3)) % 2 == 0 for c in range(size)] for r in range(size)]
+    else:
+        grid = [[(((r + c) % 2) + ((r * c) % 3)) % 2 == 0 for c in range(size)] for r in range(size)]
+    _MASK_CACHE[key] = grid
+    return grid
 
 
 def encode_qr_matrix(text: str) -> List[List[bool]]:
@@ -314,15 +372,15 @@ def encode_qr_matrix(text: str) -> List[List[bool]]:
         upward = not upward
         col -= 2
 
-    # Evaluate masks 0..7 and choose lowest penalty
+    # Evaluate masks 0..7 and choose lowest penalty using cached mask grids
     best_mat = None
     best_score = 10**9
     for mask_id in range(8):
-        mat = [row[:] for row in base]
-        for r in range(size):
-            for c in range(size):
-                if not func[r][c] and _mask_bit(mask_id, r, c):
-                    mat[r][c] = not mat[r][c]
+        mgrid = _get_mask_grid(mask_id, size)
+        mat = [
+            [not v if (not f and mk) else v for v, f, mk in zip(brow, frow, mrow)]
+            for brow, frow, mrow in zip(base, func, mgrid)
+        ]
         # Format bits for ECC M (00)
         fbits = _bch_format_bits(0b00, mask_id)
         for i in range(15):

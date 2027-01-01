@@ -60,7 +60,9 @@ function Load-CloudDedupLedger {
                         foreach ($entry in @($arr)) {
                             if ($entry -and $entry.Key) {
                                 $ht = [ordered]@{}
-                                $entry.PSObject.Properties | ForEach-Object { $ht[$_.Name] = $_.Value }
+                                foreach ($prop in $entry.PSObject.Properties) {
+                                    $ht[$prop.Name] = $prop.Value
+                                }
                                 $script:DedupLedgerCache[[string]$entry.Key] = $ht
                             }
                         }
@@ -93,13 +95,37 @@ function Save-CloudDedupLedger {
         $tmp = "$path.tmp.$([Guid]::NewGuid().ToString('N'))"
         [System.IO.File]::WriteAllText($tmp, $json, [System.Text.Encoding]::UTF8)
 
-        [System.IO.File]::Copy($tmp, $path, $true)
-        if (Test-Path -LiteralPath $tmp) {
-            try { [System.IO.File]::Delete($tmp) } catch { }
+        if ([System.IO.File]::Exists($path)) {
+            try {
+                [System.IO.File]::Replace($tmp, $path, $null)
+            } catch {
+                [System.IO.File]::Copy($tmp, $path, $true)
+                if (Test-Path -LiteralPath $tmp) {
+                    try { [System.IO.File]::Delete($tmp) } catch { }
+                }
+            }
+        } else {
+            try {
+                [System.IO.File]::Move($tmp, $path)
+            } catch {
+                [System.IO.File]::Copy($tmp, $path, $true)
+                if (Test-Path -LiteralPath $tmp) {
+                    try { [System.IO.File]::Delete($tmp) } catch { }
+                }
+            }
         }
     } finally {
         [System.Threading.Monitor]::Exit($script:DedupLedgerLock)
     }
+}
+
+$script:FormatCategoryMap = @{
+    'jpeg' = 'jpeg'; 'jpg' = 'jpeg'; 'png' = 'png'; 'webp' = 'webp'; 'gif' = 'gif'
+    'bmp' = 'bmp'; 'tiff' = 'tiff'; 'tif' = 'tiff'; 'svg' = 'svg'
+    'mp4' = 'mp4'; 'mkv' = 'mkv'; 'mov' = 'mov'; 'avi' = 'avi'
+    'mp3' = 'mp3'; 'wav' = 'wav'; 'flac' = 'flac'
+    'pdf' = 'pdf'; 'zip' = 'zip'; 'tar' = 'tar'; 'gz' = 'gz'; '7z' = '7z'
+    'json' = 'json'; 'xml' = 'xml'; 'txt' = 'txt'; 'csv' = 'csv'
 }
 
 function Get-FileFormatCategory([string]$PathOrExtension) {
@@ -107,35 +133,9 @@ function Get-FileFormatCategory([string]$PathOrExtension) {
     $ext = [System.IO.Path]::GetExtension($PathOrExtension).TrimStart('.').ToLowerInvariant()
     if ([string]::IsNullOrWhiteSpace($ext)) { return 'none' }
 
-    # Group common interchangeable extensions
-    switch ($ext) {
-        'jpeg' { return 'jpeg' }
-        'jpg'  { return 'jpeg' }
-        'png'  { return 'png' }
-        'webp' { return 'webp' }
-        'gif'  { return 'gif' }
-        'bmp'  { return 'bmp' }
-        'tiff' { return 'tiff' }
-        'tif'  { return 'tiff' }
-        'svg'  { return 'svg' }
-        'mp4'  { return 'mp4' }
-        'mkv'  { return 'mkv' }
-        'mov'  { return 'mov' }
-        'avi'  { return 'avi' }
-        'mp3'  { return 'mp3' }
-        'wav'  { return 'wav' }
-        'flac' { return 'flac' }
-        'pdf'  { return 'pdf' }
-        'zip'  { return 'zip' }
-        'tar'  { return 'tar' }
-        'gz'   { return 'gz' }
-        '7z'   { return '7z' }
-        'json' { return 'json' }
-        'xml'  { return 'xml' }
-        'txt'  { return 'txt' }
-        'csv'  { return 'csv' }
-        default { return $ext }
-    }
+    $mapped = $script:FormatCategoryMap[$ext]
+    if ($null -ne $mapped) { return $mapped }
+    return $ext
 }
 
 function Test-FileFormatMatch([string]$LocalPath, [string]$RemotePath) {

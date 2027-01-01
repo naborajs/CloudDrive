@@ -82,12 +82,33 @@ export interface GroupedFolderSummary<T> {
   previewUri?: string;
 }
 
+function folderPriorityRank(folderPath: string): number {
+  const l = folderPath.toLowerCase();
+  if (l.includes('camera') || l.includes('dcim')) return 1;
+  if (l.includes('download')) return 2;
+  if (l.includes('picture') || l.includes('screenshot')) return 3;
+  if (l.includes('movie') || l.includes('video')) return 4;
+  if (l.includes('document')) return 5;
+  if (l.includes('whatsapp images') || l.includes('whatsapp video')) return 6;
+  if (l.includes('music')) return 7;
+  if (l.includes('audio') || l.includes('record') || l.includes('ringtone') || l.includes('voice')) return 9;
+  return 8;
+}
+
 export function groupItemsByFolder<T extends { uri: string; mediaType?: string }>(
   items: T[]
 ): GroupedFolderSummary<T>[] {
   const map = new Map<string, GroupedFolderSummary<T>>();
+  const locCache = new Map<string, PathLocationInfo>();
   for (const item of items) {
-    const info = parseDevicePathLocation(item.uri);
+    // Fast-path folder cache by directory prefix (most media files share DCIM/Camera, Download, etc.)
+    const slash = item.uri.lastIndexOf('/');
+    const dirKey = slash > 0 ? item.uri.slice(0, slash) : item.uri;
+    let info = locCache.get(dirKey);
+    if (!info) {
+      info = parseDevicePathLocation(item.uri);
+      locCache.set(dirKey, info);
+    }
     const key = `${info.storageLabel}::${info.folderPath}`;
     let group = map.get(key);
     if (!group) {
@@ -107,24 +128,16 @@ export function groupItemsByFolder<T extends { uri: string; mediaType?: string }
       group.previewUri = item.uri;
     }
   }
-  return Array.from(map.values()).sort((a, b) => {
-    // Prioritize visual folders (Camera, DCIM, Pictures, Download, Movies) over audio voice notes
-    const rank = (s: string) => {
-      const l = s.toLowerCase();
-      if (l.includes('camera') || l.includes('dcim')) return 1;
-      if (l.includes('download')) return 2;
-      if (l.includes('picture') || l.includes('screenshot')) return 3;
-      if (l.includes('movie') || l.includes('video')) return 4;
-      if (l.includes('document')) return 5;
-      if (l.includes('whatsapp images') || l.includes('whatsapp video')) return 6;
-      if (l.includes('music')) return 7;
-      if (l.includes('audio') || l.includes('record') || l.includes('ringtone') || l.includes('voice')) return 9;
-      return 8;
-    };
-    const diff = rank(a.folderPath) - rank(b.folderPath);
+  const ranked = Array.from(map.values(), (group) => ({
+    group,
+    rank: folderPriorityRank(group.folderPath),
+  }));
+  ranked.sort((a, b) => {
+    const diff = a.rank - b.rank;
     if (diff !== 0) return diff;
-    return a.folderPath.localeCompare(b.folderPath);
+    return a.group.folderPath.localeCompare(b.group.folderPath);
   });
+  return ranked.map((entry) => entry.group);
 }
 
 export function extractSafEntryName(uri: string): string {

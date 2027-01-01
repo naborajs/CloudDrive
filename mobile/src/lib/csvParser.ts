@@ -4,34 +4,40 @@ export function parseCsv(text: string): string[][] {
   let cell = '';
   let inQuotes = false;
   const s = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const len = s.length;
+  let segStart = 0;
 
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
+  for (let i = 0; i < len; i++) {
+    const code = s.charCodeAt(i);
     if (inQuotes) {
-      if (ch === '"') {
-        if (s[i + 1] === '"') {
+      if (code === 34) {
+        if (i > segStart) cell += s.slice(segStart, i);
+        if (i + 1 < len && s.charCodeAt(i + 1) === 34) {
           cell += '"';
           i++;
+          segStart = i + 1;
         } else {
           inQuotes = false;
+          segStart = i + 1;
         }
-      } else {
-        cell += ch;
       }
-    } else if (ch === '"') {
+    } else if (code === 34) {
+      if (i > segStart) cell += s.slice(segStart, i);
       inQuotes = true;
-    } else if (ch === ',') {
-      row.push(cell);
+      segStart = i + 1;
+    } else if (code === 44) {
+      row.push(segStart === 0 && cell === '' ? s.slice(0, i) : cell + s.slice(segStart, i));
       cell = '';
-    } else if (ch === '\n') {
-      row.push(cell);
+      segStart = i + 1;
+    } else if (code === 10) {
+      row.push(cell + s.slice(segStart, i));
       rows.push(row);
       row = [];
       cell = '';
-    } else {
-      cell += ch;
+      segStart = i + 1;
     }
   }
+  if (segStart < len) cell += s.slice(segStart, len);
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
     rows.push(row);

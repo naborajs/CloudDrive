@@ -524,6 +524,7 @@ namespace NSCloudDrive.Bridge
     {
         private const string AppId = "250528";
         private const int ChunkSizeBytes = 4 * 1024 * 1024;
+        private static readonly byte[] EmptyBytes = new byte[0];
         private static readonly TimeSpan DirCacheTtl = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan DlinkCacheTtl = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan AccountStatusCacheTtl = TimeSpan.FromSeconds(60);
@@ -1409,7 +1410,7 @@ namespace NSCloudDrive.Bridge
 
                             if (chunkBytes == ChunkSizeBytes)
                             {
-                                chunkMd5.TransformFinalBlock(new byte[0], 0, 0);
+                                chunkMd5.TransformFinalBlock(EmptyBytes, 0, 0);
                                 blockHashes.Add(ToLowerHex(chunkMd5.Hash));
                                 chunkMd5.Initialize();
                                 chunkBytes = 0;
@@ -1419,12 +1420,12 @@ namespace NSCloudDrive.Bridge
 
                     if (chunkBytes > 0)
                     {
-                        chunkMd5.TransformFinalBlock(new byte[0], 0, 0);
+                        chunkMd5.TransformFinalBlock(EmptyBytes, 0, 0);
                         blockHashes.Add(ToLowerHex(chunkMd5.Hash));
                     }
 
-                    fullMd5.TransformFinalBlock(new byte[0], 0, 0);
-                    sliceMd5Alg.TransformFinalBlock(new byte[0], 0, 0);
+                    fullMd5.TransformFinalBlock(EmptyBytes, 0, 0);
+                    sliceMd5Alg.TransformFinalBlock(EmptyBytes, 0, 0);
                     contentMd5 = ToLowerHex(fullMd5.Hash);
                     sliceMd5 = ToLowerHex(sliceMd5Alg.Hash);
                 }
@@ -1492,11 +1493,11 @@ namespace NSCloudDrive.Bridge
                     {
                         int partSeq = 0;
                         long remaining = totalBytes;
+                        byte[] chunk = new byte[(int)Math.Min(ChunkSizeBytes, totalBytes)];
                         while (remaining > 0)
                         {
                             if (_activityTracker != null) _activityTracker.TouchActivity();
                             int toRead = (int)Math.Min(ChunkSizeBytes, remaining);
-                            byte[] chunk = new byte[toRead];
                             int filled = 0;
                             while (filled < toRead)
                             {
