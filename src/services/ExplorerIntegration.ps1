@@ -35,6 +35,10 @@ function Get-NSCloudDriveExplorerIconAsset([string]$ProviderId) {
     $assetName = switch ($ProviderId.ToLowerInvariant()) {
         { $_ -in @('gdrive', 'google', 'googledrive') } { 'googledrive.png'; break }
         { $_ -in @('terabox', 'tera-box') } { 'terabox.png'; break }
+        'vps' { 'vps.png'; break }
+        'proton' { 'protondrive.png'; break }
+        'mega' { 'mega.png'; break }
+        's3' { 's3.png'; break }
         default { throw "No Explorer icon is defined for provider '$ProviderId'." }
     }
     $path = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot (Join-Path '..\..\assets\logos' $assetName)))
@@ -46,6 +50,10 @@ function Get-NSCloudDriveExplorerIconPath([string]$ProviderId, [string]$SourceAs
     $iconName = switch ($ProviderId.ToLowerInvariant()) {
         { $_ -in @('gdrive', 'google', 'googledrive') } { 'google-drive.ico'; break }
         { $_ -in @('terabox', 'tera-box') } { 'terabox.ico'; break }
+        'vps' { 'vps.ico'; break }
+        'proton' { 'protondrive.ico'; break }
+        'mega' { 'mega.ico'; break }
+        's3' { 's3.ico'; break }
         default { throw "No Explorer icon is defined for provider '$ProviderId'." }
     }
     $assetPath = if ($SourceAsset) { $SourceAsset } else { Get-NSCloudDriveExplorerIconAsset $ProviderId }

@@ -1481,3 +1481,8 @@ Desktop preference saves rewrote the account list captured at application startu
   - `src/NSCloudDrive.ps1`: Collapsed-by-default Disks `Update Available` banner (`Update Now`, `Release Notes`, `Later`), Options Row 7 (`AutoCheckUpdates` toggle + `Check for Updates` + `Star on GitHub`), subtle dismissible Disks bottom bar (`DismissedStarPrompt`), refreshed About card, and theme switcher updates (0 raw non-ASCII bytes).
   - `src/cli/nsclouddrive.ps1`: Added `nsclouddrive update` command and quiet startup/24h update notice in `Start-CliDaemon`.
   - `tests/Test-UpdateChecker.ps1`: Added regression suite covering defaults, semver, host allowlist, env overrides, 12h cooldown, offline graceful failure, SHA-256 mismatch rejection, Zip-Slip defense, staged apply script execution, structural checks, and 7-bit ASCII compliance. Registered as #57 in `tests/Run-AllTests.ps1`.
+
+
+## GitHub #57: Explorer provider icon mappings (2027-01-01)
+
+- Map VPS, Proton Drive, MEGA and S3 to existing provider-specific PNG and ICO cache names; preserve prior aliases and unknown-provider rejection. Independent review approved. [Windows CI](https://github.com/stoic312/CloudDrive/actions/runs/53169867357) passed all eight Explorer integration checks, including six valid ICOs and isolated registry ownership/cleanup. Live Explorer rendering was not tested.
