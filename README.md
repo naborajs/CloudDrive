@@ -32,7 +32,7 @@ Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / Min
   <a href="#privacy--anonymous-usage-telemetry"><strong>Privacy</strong></a> &middot;
   <a href="#troubleshooting--faq"><strong>FAQ</strong></a> &middot;
   <a href="https://github.com/naborajs/CloudDrive/discussions/1"><strong>Community</strong></a> &middot;
-    <a href="SUPPORT.md"><strong>Support</strong></a>
+  <a href="SUPPORT.md"><strong>Support</strong></a>
 </p>
 
 <br />
