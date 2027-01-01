@@ -16,6 +16,7 @@ import { FALLBACK_RELEASE, type ReleaseInfo } from './data/fallbackRelease';
 import { FALLBACK_STATS, type PublicStats } from './data/fallbackStats';
 import { LiquidGlassNav } from './components/ui/LiquidGlassNav';
 import { Hero } from './components/sections/Hero';
+import { attachGlobalSoundListeners } from './lib/sound';
 
 // Code-split below-the-fold sections so the initial hero paints immediately
 const InteractiveAppDemo = lazy(() =>
@@ -74,6 +75,8 @@ function WebsiteShell() {
     analytics.setContext(themeId, device.gpuTier);
     analytics.init();
   }, [themeId, device.gpuTier]);
+
+  useEffect(() => attachGlobalSoundListeners(), []);
 
   useEffect(() => {
     fetchReleases().then((res) => {

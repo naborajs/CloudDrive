@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Palette, Check } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
+import { sound } from '../../lib/sound';
 
 export function ThemeSwitcher() {
   const { themeId, setThemeId, themes, theme } = useTheme();
@@ -28,7 +29,14 @@ export function ThemeSwitcher() {
     <div className="relative" ref={ref}>
       <motion.button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        data-sfx="silent"
+        onClick={() => {
+          setOpen((v) => {
+            const next = !v;
+            sound.play(next ? 'modalOpen' : 'modalClose');
+            return next;
+          });
+        }}
         whileHover={{ scale: 1.06 }}
         whileTap={{ scale: 0.92 }}
         className="flex h-8 w-8 items-center justify-center rounded-xl border cursor-pointer transition-colors"
@@ -79,6 +87,7 @@ export function ThemeSwitcher() {
                     key={t.id}
                     type="button"
                     role="menuitemradio"
+                    data-sfx="silent"
                     aria-checked={active}
                     initial={{ opacity: 0, x: 8 }}
                     animate={{ opacity: 1, x: 0 }}

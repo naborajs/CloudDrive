@@ -1,5 +1,6 @@
 import { Download, Github, GitCommitHorizontal } from 'lucide-react';
 import { ThemeSwitcher } from './ThemeSwitcher';
+import { SoundToggle } from './SoundToggle';
 import { formatRelativeTime, type LatestCommitInfo } from '../../lib/githubActivity';
 import { analytics } from '../../lib/analytics';
 
@@ -75,6 +76,7 @@ export function LiquidGlassNav({
 
         {/* Right Icon Controls + Download */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <SoundToggle />
           <ThemeSwitcher />
           <a
             href="https://github.com/naborajs/CloudDrive"

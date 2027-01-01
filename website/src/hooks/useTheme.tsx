@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { getThemeById, THEME_REGISTRY, type ThemeDefinition } from '../data/themes.generated';
 import { analytics } from '../lib/analytics';
+import { sound } from '../lib/sound';
 
 interface ThemeOrigin {
   x: number;
@@ -148,6 +149,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
 
     analytics.setContext(resolved.id);
+    sound.play('theme');
     void analytics.track('theme_change', 'theme', resolved.id, { family: resolved.familyId, polarity: resolved.polarity });
   };
 

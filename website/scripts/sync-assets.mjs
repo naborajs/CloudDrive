@@ -126,5 +126,6 @@ copyDir('logos', 'logos');
 copyDir('mascot', 'mascot');
 copyDir('screenshots', 'screenshots');
 copyDir('previews', 'previews');
+copyDir('sfx', 'sfx');
 
 console.log('[sync-assets] Synced themes.generated.ts (%d themes) and mirrored public/media/.', parsed.themes.length);

@@ -27,6 +27,7 @@ import { formatBytes } from '../../lib/sha256';
 import { detectUserOs } from '../../lib/github';
 import { MascotStage3D } from '../ui/MascotStage3D';
 import { analytics } from '../../lib/analytics';
+import { sound } from '../../lib/sound';
 
 interface DownloadsHubProps {
   latest: ReleaseInfo;
@@ -177,10 +178,17 @@ function CustomDropdown<T extends string>({
       </span>
       <button
         type="button"
+        data-sfx="silent"
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOpen((v) => {
+            const next = !v;
+            sound.play(next ? 'modalOpen' : 'modalClose');
+            return next;
+          });
+        }}
         className={`w-full flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left text-xs font-semibold cursor-pointer transition-colors ${mono ? 'font-mono-code' : ''}`}
         style={{
           borderColor: open ? 'var(--primary)' : 'var(--border)',
@@ -439,6 +447,7 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
+      sound.play('success');
       analytics.track('command_copy', 'engagement', id);
       window.setTimeout(() => setCopiedId(null), 1600);
     } catch {

@@ -23,6 +23,7 @@ import { CLOUD_PROVIDERS, VERIFIED_BENCHMARK } from '../../data/providers';
 import { useTheme } from '../../hooks/useTheme';
 import { sha256HexFile, formatBytes } from '../../lib/sha256';
 import { analytics } from '../../lib/analytics';
+import { sound } from '../../lib/sound';
 
 type NavTab = 'disks' | 'options' | 'analytics' | 'logs' | 'help';
 type CachePolicy = 'KeepCache' | 'RemoveAfterVerifiedUpload' | 'CustomRetention';
@@ -205,6 +206,7 @@ export function InteractiveAppDemo() {
 
   const flashToast = (msg: string) => {
     setToast(msg);
+    sound.play('success');
     const t = window.setTimeout(() => {
       timeoutsRef.current.delete(t);
       setToast((prev) => (prev === msg ? null : prev));
