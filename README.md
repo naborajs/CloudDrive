@@ -31,7 +31,8 @@ Mount **Google Drive**, **TeraBox**, **Proton Drive**, **MEGA**, **S3 / R2 / Min
   <a href="#quick-start-packaging--installation"><strong>Quick Start</strong></a> &middot;
   <a href="#privacy--anonymous-usage-telemetry"><strong>Privacy</strong></a> &middot;
   <a href="#troubleshooting--faq"><strong>FAQ</strong></a> &middot;
-  <a href="https://github.com/naborajs/CloudDrive/discussions/1"><strong>Community</strong></a>
+  <a href="https://github.com/naborajs/CloudDrive/discussions/1"><strong>Community</strong></a> &middot;
+  <a href="SUPPORT.md"><strong>Support</strong></a>
 </p>
 
 <br />
@@ -542,6 +543,8 @@ NS Cloud Drive is engineered to keep all cloud drives mounted 24/7 with minimal 
 - **Redacted Diagnostics**: The logging framework automatically scrubs OAuth tokens, session cookies, and private tokens before writing to disk.
 - **Zero Insecure Shell Execution**: Replaced all unmanaged ThreadPool script blocks with compiled C# thread workers to prevent runspace termination.
 
+For the full policies, see the [Privacy Policy](PRIVACY.md), [Security Policy](SECURITY.md), and [Support](SUPPORT.md) pages.
+
 ### Privacy & Anonymous Usage Telemetry
 
 Because **NS Cloud Drive is free, open-source software (GPLv3)** (see [License & Brand Policy](#license--permitted-use)), we keep telemetry minimal, transparent, and strictly **user-controlled**:
@@ -624,7 +627,7 @@ NS Cloud Drive includes an automated regression suite executed under `Set-Strict
 
 ## Contributing
 
-Contributions, bug reports, and suggestions are welcome! Please review [CONTRIBUTING.md](CONTRIBUTING.md) for coding standards, strict mode guidelines, and PR procedures.
+Contributions, bug reports, and suggestions are welcome! Please review [CONTRIBUTING.md](CONTRIBUTING.md) for coding standards, strict mode guidelines, and PR procedures, and see the [Code of Conduct](CODE_OF_CONDUCT.md), [Security Policy](SECURITY.md), [Privacy Policy](PRIVACY.md), and [Support](SUPPORT.md) pages.
 
 By contributing to NS Cloud Drive, you agree that your contributions will be licensed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).
 
@@ -650,5 +653,7 @@ If you have questions, suggestions, feedback, or want to discuss contributing or
 
 - **Community Discussion Hub**: [Discussions #1](https://github.com/naborajs/CloudDrive/discussions/1)
 - **Issue Tracker**: [Open an Issue](https://github.com/naborajs/CloudDrive/issues)
+- **Support**: [SUPPORT.md](SUPPORT.md)
+- **Code of Conduct**: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - **Developer & Copyright Holder**: **NABORAJ SARKAR** (© 2026)
 - **Contact Email**: [nishant.ns.business@gmail.com](mailto:nishant.ns.business@gmail.com)
