@@ -42,3 +42,11 @@ mobile/*.p8
 mobile/*.p12
 mobile/*.mobileprovision
 *.aar
+
+# Official website build artifacts & dependencies
+website/node_modules/
+website/dist/
+website/.wrangler/
+website/public/media/
+website/src/data/themes.generated.ts
+website/tsconfig.tsbuildinfo
