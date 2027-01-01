@@ -21,17 +21,40 @@ $logoDirectory = Join-Path $PSScriptRoot '..\assets\logos'
 . (Join-Path $PSScriptRoot '..\src\services\ExplorerIntegration.ps1')
 
 try {
-    # 0. Provider assets must exist for the icon converter.
-    foreach ($asset in @('googledrive.png', 'terabox.png')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $logoDirectory $asset) -PathType Leaf)) {
-            throw "Provider logo asset is missing: $asset"
+    # 0. Every supported provider must use its own PNG and a persistent ICO.
+    $providerAssets = @{
+        gdrive = @('googledrive.png', 'google-drive.ico')
+        terabox = @('terabox.png', 'terabox.ico')
+        vps = @('vps.png', 'vps.ico')
+        proton = @('protondrive.png', 'protondrive.ico')
+        mega = @('mega.png', 'mega.ico')
+        s3 = @('s3.png', 's3.ico')
+    }
+    foreach ($provider in @('gdrive', 'terabox', 'vps', 'proton', 'mega', 's3')) {
+        $expected = $providerAssets[$provider]
+        $asset = Get-NSCloudDriveExplorerIconAsset $provider
+        if ([System.IO.Path]::GetFileName($asset) -ne $expected[0]) { throw "Unexpected logo for $provider" }
+        if (-not (Test-Path -LiteralPath (Join-Path $logoDirectory $expected[0]) -PathType Leaf)) { throw "Missing PNG for $provider" }
+        $iconPath = Get-NSCloudDriveExplorerIconPath $provider
+        if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) { throw "Missing generated ICO for $provider" }
+        if ([System.IO.Path]::GetFileName($iconPath) -ne $expected[1]) { throw "Unexpected ICO for $provider" }
+        $bytes = [System.IO.File]::ReadAllBytes($iconPath)
+        if ($bytes.Length -lt 6 -or ($bytes[0..3] -join ',') -ne '0,0,1,0') {
+            throw "Generated file is not an ICO for $provider"
         }
     }
-    $iconPath = Get-NSCloudDriveExplorerIconPath 'gdrive'
-    if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) { throw 'The generated .ico file must persist in the icons cache.' }
-    $teraboxIconPath = Get-NSCloudDriveExplorerIconPath 'terabox'
-    if (-not (Test-Path -LiteralPath $teraboxIconPath -PathType Leaf)) { throw 'The TeraBox .ico file must persist in the icons cache.' }
-    Write-Output '  [PASS] Provider icon assets exist and convert to per-user .ico files'
+    foreach ($alias in @('google', 'googledrive', 'tera-box')) {
+        $canonical = if ($alias -eq 'tera-box') { 'terabox' } else { 'gdrive' }
+        if ((Get-NSCloudDriveExplorerIconPath $alias) -ne (Get-NSCloudDriveExplorerIconPath $canonical)) {
+            throw "Existing alias no longer resolves: $alias"
+        }
+    }
+    $unknownRejected = $false
+    try { $null = Get-NSCloudDriveExplorerIconPath 'unknown-provider' } catch {
+        $unknownRejected = $_.Exception.Message -like 'No Explorer icon is defined*'
+    }
+    if (-not $unknownRejected) { throw 'Unknown providers must still be rejected.' }
+    Write-Output '  [PASS] All six providers have matching assets and generated ICO files'
 
     # 1. Register with an unowned, empty letter succeeds and stamps ownership.
     $registered = Invoke-NSCloudDriveExplorerIconRegistration -Action Register -DriveLetter 'Z' -ProviderId 'terabox' -RegistryRoot $registryRoot
