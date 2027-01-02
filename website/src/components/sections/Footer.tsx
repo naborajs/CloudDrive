@@ -16,9 +16,12 @@ import {
   BadgeCheck,
   Lock,
   CheckCircle2,
+  ChevronDown,
 } from 'lucide-react';
 import { PolicyMarkdown } from '../ui/PolicyMarkdown';
 import { LoopGuide } from '../ui/LoopGuide';
+import type { PublicStats } from '../../data/fallbackStats';
+import { sound } from '../../lib/sound';
 
 interface LegalDocSpec {
   id: 'privacy' | 'security' | 'trademark' | 'license';
@@ -83,10 +86,11 @@ const PRIVACY_DIRECT_SUMMARY = [
   },
 ];
 
-export function Footer() {
+export function Footer({ stats, statsLive = false }: { stats?: PublicStats; statsLive?: boolean }) {
   const [activeDoc, setActiveDoc] = useState<LegalDocSpec | null>(null);
   const [docContent, setDocContent] = useState<string>('');
   const [docLoading, setDocLoading] = useState(false);
+  const [showBreakdown, setShowBreakdown] = useState(false);
 
   // Properly pause Lenis & lock background scroll whenever modal is open
   useEffect(() => {
@@ -213,15 +217,111 @@ export function Footer() {
         </div>
 
         <div
-          className="border-t pt-6 flex flex-wrap items-center justify-between gap-3 text-[11px]"
+          className="border-t pt-6 space-y-4 text-[11px]"
           style={{ borderColor: 'var(--border)', color: 'var(--fg-subtle)' }}
         >
-          <div>
-            Copyright © 2026–2027 <strong style={{ color: 'var(--fg)' }}>NABORAJ SARKAR</strong> · NS Cloud Drive
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              Copyright © 2026–2027 <strong style={{ color: 'var(--fg)' }}>NABORAJ SARKAR</strong> · NS Cloud Drive
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              {stats && (
+                <button
+                  type="button"
+                  data-sfx="silent"
+                  aria-expanded={showBreakdown}
+                  onClick={() => {
+                    const next = !showBreakdown;
+                    setShowBreakdown(next);
+                    sound.play(next ? 'modalOpen' : 'modalClose', 0.85);
+                  }}
+                  className="inline-flex items-center gap-1 font-medium hover:underline cursor-pointer bg-transparent border-0 p-0"
+                  style={{ color: 'var(--fg-muted)' }}
+                >
+                  <span>{showBreakdown ? 'Hide verified breakdown' : 'View verified breakdown'}</span>
+                  <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${showBreakdown ? 'rotate-180' : ''}`} />
+                </button>
+              )}
+              <span className="font-mono-code">
+                Releases, contributors &amp; policies stay synced with GitHub
+              </span>
+            </div>
           </div>
-          <div className="font-mono-code">
-            Releases, contributors &amp; policies stay synced with GitHub
-          </div>
+
+          <AnimatePresence initial={false}>
+            {stats && showBreakdown && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                className="pt-4 border-t grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-5 text-xs"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                <div className="space-y-1.5">
+                  <div className="text-[10.5px] font-mono-code font-semibold uppercase tracking-wider pb-1" style={{ color: 'var(--success)' }}>
+                    Downloads by package
+                  </div>
+                  {[
+                    { label: 'Windows Portable (.zip)', value: stats.downloads_breakdown.win_zip },
+                    { label: 'Windows Launcher (.exe)', value: stats.downloads_breakdown.win_exe },
+                    { label: 'Linux CLI & Web (.tar.gz)', value: stats.downloads_breakdown.linux_tar },
+                    { label: 'Android Companion (.apk)', value: stats.downloads_breakdown.android_apk },
+                    { label: 'Excluded .sha256 checksums', value: stats.checksum_downloads_total, muted: true },
+                  ].map((row) => (
+                    <div key={row.label} className="flex items-center justify-between gap-2 border-b pb-1" style={{ borderColor: 'var(--border)' }}>
+                      <span style={{ color: row.muted ? 'var(--fg-subtle)' : 'var(--fg-muted)' }}>{row.label}</span>
+                      <span className="font-mono-code font-semibold tabular-nums" style={{ color: row.muted ? 'var(--fg-subtle)' : 'var(--fg)' }}>
+                        {row.value.toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between gap-2 pt-0.5 font-semibold">
+                    <span style={{ color: 'var(--fg)' }}>Verified binary total (raw {stats.raw_downloads_total.toLocaleString()})</span>
+                    <span className="font-mono-code tabular-nums" style={{ color: 'var(--success)' }}>
+                      {stats.binary_downloads_total.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[10.5px] font-mono-code font-semibold uppercase tracking-wider pb-1" style={{ color: 'var(--primary)' }}>
+                    Installs &amp; retention (opt-out)
+                  </div>
+                  {[
+                    { label: 'Desktop (Windows / Linux)', value: `${(stats.desktop_installs ?? stats.windows_installs + stats.linux_installs).toLocaleString()} (${stats.windows_installs} / ${stats.linux_installs})` },
+                    { label: 'Mobile (Android / iOS / Unk)', value: `${(stats.mobile_installs ?? stats.android_installs + stats.ios_installs + stats.unknown_installs).toLocaleString()} (${stats.android_installs} / ${stats.ios_installs} / ${stats.unknown_installs})` },
+                    { label: 'Active today (DAU clean)', value: stats.dau_clean.toLocaleString() },
+                    { label: 'Active 7d / 30d', value: `${stats.active_7d.toLocaleString()} / ${stats.active_30d.toLocaleString()}` },
+                    { label: 'Returning (2+ days) / Loyal', value: `${stats.returning_installs.toLocaleString()} / ${stats.loyal_installs.toLocaleString()}` },
+                    { label: 'Quarantined burst / test noise', value: stats.excluded_installs.toLocaleString(), muted: true },
+                  ].map((row) => (
+                    <div key={row.label} className="flex items-center justify-between gap-2 border-b pb-1" style={{ borderColor: 'var(--border)' }}>
+                      <span style={{ color: row.muted ? 'var(--fg-subtle)' : 'var(--fg-muted)' }}>{row.label}</span>
+                      <span className="font-mono-code font-semibold tabular-nums" style={{ color: row.muted ? 'var(--fg-subtle)' : 'var(--fg)' }}>
+                        {row.value}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]" style={{ color: 'var(--fg-subtle)' }}>
+                    <span>
+                      {statsLive ? 'Live from aggregate API' : 'Last verified snapshot'}
+                      {stats.downloads_updated_at ? ` · ${new Date(stats.downloads_updated_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+                    </span>
+                    <a
+                      href="https://api.naborajs.me/functions/v1/clouddrive-stats"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold hover:underline"
+                      style={{ color: 'var(--primary)' }}
+                    >
+                      Inspect raw JSON <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 

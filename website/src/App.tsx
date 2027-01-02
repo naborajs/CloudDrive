@@ -199,7 +199,7 @@ function WebsiteShell() {
       </main>
 
       <Suspense fallback={null}>
-        <Footer />
+        <Footer stats={stats} statsLive={statsLive} />
       </Suspense>
       <PostDownloadBridge />
     </div>

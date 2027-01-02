@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowDown, Download, ChevronDown, ExternalLink } from 'lucide-react';
-import { sound } from '../../lib/sound';
+import { ArrowDown, Download } from 'lucide-react';
 import { MascotStage3D } from '../ui/MascotStage3D';
 import { CLOUD_PROVIDERS } from '../../data/providers';
 import type { DeviceTierInfo } from '../../hooks/useDeviceTier';
@@ -31,9 +30,8 @@ const ORBIT_BADGES: Record<string, { pos: string; floatOffset: number; delay: nu
   s3: { pos: 'bottom-[8%] right-[4%] sm:right-[8%]', floatOffset: 7, delay: 1.4 },
 };
 
-export function Hero({ version, latestRelease, stats, statsLive, device }: HeroProps) {
+export function Hero({ version, latestRelease, stats, device }: HeroProps) {
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
-  const [showStatsDetails, setShowStatsDetails] = useState(false);
   const os = detectUserOs();
 
   const targetAsset =
@@ -283,116 +281,7 @@ export function Hero({ version, latestRelease, stats, statsLive, device }: HeroP
             </motion.div>
           ))}
         </div>
-        <div className="mt-5 flex justify-center">
-          <button
-            type="button"
-            data-sfx="silent"
-            aria-expanded={showStatsDetails}
-            onClick={() => {
-              const next = !showStatsDetails;
-              setShowStatsDetails(next);
-              sound.play(next ? 'modalOpen' : 'modalClose', 0.85);
-            }}
-            className="pressable inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[11px] font-semibold cursor-pointer"
-            style={{
-              borderColor: 'var(--border)',
-              background: 'color-mix(in srgb, var(--card) 78%, transparent)',
-              color: 'var(--fg-muted)',
-              backdropFilter: 'blur(12px)',
-            }}
-          >
-            <span
-              aria-hidden="true"
-              className={`status-lamp ${statsLive ? 'lamp-live lamp-pulse' : 'lamp-warn'}`}
-              style={{ width: 6, height: 6 }}
-            />
-            <span>{showStatsDetails ? 'Hide verified breakdown' : 'View verified breakdown'}</span>
-            <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${showStatsDetails ? 'rotate-180' : ''}`} />
-          </button>
-        </div>
-
-        <AnimatePresence initial={false}>
-          {showStatsDetails && (
-            <motion.div
-              initial={{ opacity: 0, y: -8, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.98 }}
-              transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-              className="surface-card mt-4 mx-auto max-w-4xl p-4 sm:p-5 text-left space-y-4"
-            >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <div className="text-[11px] font-mono-code font-semibold uppercase tracking-wider" style={{ color: 'var(--success)' }}>
-                    Downloads by package
-                  </div>
-                  <div className="space-y-1.5 text-xs">
-                    {[
-                      { label: 'Windows Portable (.zip)', value: stats.downloads_breakdown.win_zip },
-                      { label: 'Windows Launcher (.exe)', value: stats.downloads_breakdown.win_exe },
-                      { label: 'Linux CLI & Web (.tar.gz)', value: stats.downloads_breakdown.linux_tar },
-                      { label: 'Android Companion (.apk)', value: stats.downloads_breakdown.android_apk },
-                      { label: 'Excluded .sha256 checksums', value: stats.checksum_downloads_total, muted: true },
-                    ].map((row) => (
-                      <div key={row.label} className="flex items-center justify-between gap-2 border-b pb-1" style={{ borderColor: 'var(--border)' }}>
-                        <span style={{ color: row.muted ? 'var(--fg-subtle)' : 'var(--fg-muted)' }}>{row.label}</span>
-                        <span className="font-mono-code font-semibold tabular-nums" style={{ color: row.muted ? 'var(--fg-subtle)' : 'var(--fg)' }}>
-                          {row.value.toLocaleString()}
-                        </span>
-                      </div>
-                    ))}
-                    <div className="flex items-center justify-between gap-2 pt-0.5 font-semibold">
-                      <span style={{ color: 'var(--fg)' }}>Verified binary total (raw {stats.raw_downloads_total.toLocaleString()})</span>
-                      <span className="font-mono-code tabular-nums" style={{ color: 'var(--success)' }}>
-                        {stats.binary_downloads_total.toLocaleString()}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-[11px] font-mono-code font-semibold uppercase tracking-wider" style={{ color: 'var(--primary)' }}>
-                    Installs &amp; retention (opt-out)
-                  </div>
-                  <div className="space-y-1.5 text-xs">
-                    {[
-                      { label: 'Desktop (Windows / Linux)', value: `${(stats.desktop_installs ?? stats.windows_installs + stats.linux_installs).toLocaleString()} (${stats.windows_installs} / ${stats.linux_installs})` },
-                      { label: 'Mobile (Android / iOS / Unk)', value: `${(stats.mobile_installs ?? stats.android_installs + stats.ios_installs + stats.unknown_installs).toLocaleString()} (${stats.android_installs} / ${stats.ios_installs} / ${stats.unknown_installs})` },
-                      { label: 'Active today (DAU clean)', value: stats.dau_clean.toLocaleString() },
-                      { label: 'Active 7d / 30d', value: `${stats.active_7d.toLocaleString()} / ${stats.active_30d.toLocaleString()}` },
-                      { label: 'Returning (2+ days) / Loyal', value: `${stats.returning_installs.toLocaleString()} / ${stats.loyal_installs.toLocaleString()}` },
-                      { label: 'Quarantined burst / test noise', value: stats.excluded_installs.toLocaleString(), muted: true },
-                    ].map((row) => (
-                      <div key={row.label} className="flex items-center justify-between gap-2 border-b pb-1" style={{ borderColor: 'var(--border)' }}>
-                        <span style={{ color: row.muted ? 'var(--fg-subtle)' : 'var(--fg-muted)' }}>{row.label}</span>
-                        <span className="font-mono-code font-semibold tabular-nums" style={{ color: row.muted ? 'var(--fg-subtle)' : 'var(--fg)' }}>
-                          {row.value}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-[11px]" style={{ borderColor: 'var(--border)', color: 'var(--fg-subtle)' }}>
-                <span>
-                  {statsLive ? 'Live from aggregate API' : 'Last verified snapshot'}
-                  {stats.downloads_updated_at ? ` · ${new Date(stats.downloads_updated_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
-                </span>
-                <a
-                  href="https://api.naborajs.me/functions/v1/clouddrive-stats"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold hover:underline"
-                  style={{ color: 'var(--primary)' }}
-                >
-                  Inspect raw JSON <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <div className="mt-5 flex justify-center">
+        <div className="mt-6 flex justify-center">
           <a
             href="#demo"
             className="flex items-center gap-1.5 text-[11px] font-medium opacity-65 hover:opacity-100 transition"
