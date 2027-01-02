@@ -87,3 +87,10 @@ This register tracks all reported defects, investigations, verified fixes, and o
 - **FEAT-54** (2026-12-23, `RESOLVED` — `v2.1.3`): Added automatic in-app GitHub Releases update checking (`UpdateCheckerService.ps1`, pure-C# `UpdateCheckerClient` in `Program.cs` with 12h cooldown & single tray balloon per release, `nsclouddrive update` CLI command), HTTPS-only trusted GitHub host allowlist, SHA-256 verified Windows staged self-update with Zip-Slip protection (`apply-update.ps1` preserving user config/credentials/cache), Disks `Update Available` banner, Options `AutoCheckUpdates` toggle & `Check for Updates` button, subtle dismissible `Star on GitHub` controls (`DismissedStarPrompt`), and `tests/Test-UpdateChecker.ps1` (57 total CI scripts).
 
 - **GitHub #57** (2027-01-01, proposed fix): Map VPS, Proton Drive, MEGA and S3 to existing provider-specific PNG and ICO cache names; preserve prior aliases and unknown-provider rejection. Independent review approved. [Windows CI](https://github.com/stoic312/CloudDrive/actions/runs/53169867357) passed all eight Explorer integration checks, including six valid ICOs and isolated registry ownership/cleanup. Live Explorer rendering was not tested.
+
+## GitHub #47: Mobile contributor README
+
+- **Component:** `mobile/README.md` (documentation only).
+- **Root cause:** onboarding and build information was spread across CI and integration documentation.
+- **Fix:** add a focused setup, test, signing and optional AAR guide; independent documentation review approved.
+- **Evidence:** fork CI [53168782804](https://github.com/stoic312/CloudDrive/actions/runs/53168782804) passed dependency install, TypeScript and Jest (11 suites, 54 tests). Android build/device testing not performed. Upstream review pending.
