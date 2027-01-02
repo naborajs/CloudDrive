@@ -8,6 +8,8 @@ export interface PublicStats {
   active_7d: number;
   active_30d: number;
   returning_7d: number;
+  desktop_installs?: number;
+  mobile_installs?: number;
   windows_installs: number;
   linux_installs: number;
   android_installs: number;
@@ -26,31 +28,33 @@ export interface PublicStats {
   downloads_updated_at: string | null;
 }
 
-// Verified snapshot from clouddrive.get_public_stats() on 2027-01-01
+// Verified snapshot from clouddrive-stats on 2027-01-02T17:07:01+00:00
 export const FALLBACK_STATS: PublicStats = {
-  total_installs: 43,
-  raw_installs: 51,
+  total_installs: 52,
+  raw_installs: 60,
   excluded_installs: 8,
-  returning_installs: 7,
+  returning_installs: 9,
   loyal_installs: 4,
-  dau_clean: 9,
-  active_7d: 37,
-  active_30d: 43,
-  returning_7d: 7,
-  windows_installs: 42,
+  dau_clean: 13,
+  active_7d: 44,
+  active_30d: 52,
+  returning_7d: 9,
+  desktop_installs: 51,
+  mobile_installs: 1,
+  windows_installs: 51,
   linux_installs: 0,
   android_installs: 0,
   ios_installs: 0,
   unknown_installs: 1,
-  binary_downloads_total: 748,
-  raw_downloads_total: 863,
-  checksum_downloads_total: 115,
+  binary_downloads_total: 773,
+  raw_downloads_total: 897,
+  checksum_downloads_total: 124,
   downloads_breakdown: {
-    win_zip: 362,
-    win_exe: 300,
+    win_zip: 377,
+    win_exe: 310,
     linux_tar: 57,
     android_apk: 29,
-    checksum: 115,
+    checksum: 124,
   },
-  downloads_updated_at: '2027-01-01T11:07:01Z',
+  downloads_updated_at: '2027-01-02T17:07:01+00:00',
 };
