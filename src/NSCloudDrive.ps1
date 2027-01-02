@@ -2718,10 +2718,40 @@ $updateNowBtn.Add_Click({
                     Write-NSCloudLog -Severity 'Info' -Operation 'update' -DurationMilliseconds $dur -Message "Update v$($dlState.TargetVersion) verified ($dlMb MB, $ent files). Launching updater script."
                 }
                 try {
-                    $quotedUpdater = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ([string]$res.UpdaterScript).Replace('"', '\"') + '"'
-                    Start-Process -FilePath 'powershell.exe' -ArgumentList $quotedUpdater -WindowStyle Hidden | Out-Null
+                    $updaterPath = [string]$res.UpdaterScript
+                    if (-not (Test-Path -LiteralPath $updaterPath -PathType Leaf)) {
+                        throw "Updater script not found at $updaterPath"
+                    }
+                    $psExe = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+                    if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) { $psExe = 'powershell.exe' }
+                    $quotedUpdater = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $updaterPath.Replace('"', '\"') + '"'
+                    $uPsi = New-Object System.Diagnostics.ProcessStartInfo
+                    $uPsi.FileName = $psExe
+                    $uPsi.Arguments = $quotedUpdater
+                    $uPsi.WorkingDirectory = [System.IO.Path]::GetTempPath()
+                    $uPsi.UseShellExecute = $true
+                    $uPsi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+                    $uProc = $null
+                    try {
+                        $uProc = [System.Diagnostics.Process]::Start($uPsi)
+                    } catch {
+                        $uPsi.UseShellExecute = $false
+                        $uPsi.CreateNoWindow = $true
+                        $uProc = [System.Diagnostics.Process]::Start($uPsi)
+                    }
+                    if ($null -eq $uProc) {
+                        throw 'OS returned null updater process.'
+                    }
+                    Start-Sleep -Milliseconds 150
+                    if ($uProc.HasExited -and $uProc.ExitCode -ne 0) {
+                        throw "Updater exited immediately with code $($uProc.ExitCode)."
+                    }
+                    if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+                        Write-NSCloudLog -Severity 'Info' -Operation 'update' -Message "Launched detached updater PID=$($uProc.Id) ($updaterPath)."
+                    }
                 } catch {
-                    if ($sub) { $sub.Text = 'Could not launch updater script. Opening release page instead.' }
+                    if ($sTxt) { $sTxt.Text = 'FAILED' }
+                    if ($sub) { $sub.Text = "Could not launch updater script: $($_.Exception.Message). Opening release page instead." }
                     if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
                         Write-NSCloudLog -Severity 'Error' -Operation 'update' -Message "Failed to launch updater script: $($_.Exception.Message)"
                     }

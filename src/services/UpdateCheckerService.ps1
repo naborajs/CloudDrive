@@ -937,60 +937,154 @@ function Install-VerifiedWindowsUpdate {
         [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
 
         # Static updater script reads all paths from adjacent JSON manifest (avoids quote/Unicode escaping bugs).
+        # Logs immediately on start, stops stale install-dir executables if needed, uses atomic rename-aside
+        # for locked .exe/.dll binaries, cleans up older staging folders, and logs relaunch outcome.
         $scriptBody = @'
 $ErrorActionPreference = 'Stop'
 $manifestPath = Join-Path $PSScriptRoot 'apply-update.json'
-$m = (Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8) | ConvertFrom-Json
-$payloadDir = [string]$m.PayloadDir
-$installDir = [string]$m.InstallDir
-$stageDir = [string]$m.StageDir
-$logPath = [string]$m.LogPath
-$waitPids = @($m.WaitPids | Where-Object { $_ -and [int]$_ -gt 0 } | ForEach-Object { [int]$_ })
-$skipRelaunch = [bool]$m.SkipRelaunch
+$fallbackLog = Join-Path (Split-Path -Parent $PSScriptRoot) 'last-update.log'
 
 function Write-UpdateLog([string]$Msg) {
+    $target = if ($script:LogPath) { $script:LogPath } else { $fallbackLog }
     try {
-        $dir = Split-Path -Parent $logPath
+        $dir = Split-Path -Parent $target
         if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
-        Add-Content -LiteralPath $logPath -Value ("{0} {1}" -f [DateTime]::UtcNow.ToString('o'), $Msg) -Encoding UTF8 -ErrorAction SilentlyContinue
+        Add-Content -LiteralPath $target -Value ("{0} [PID={1}] {2}" -f [DateTime]::UtcNow.ToString('o'), $PID, $Msg) -Encoding UTF8 -ErrorAction SilentlyContinue
     } catch { }
 }
 
+function Copy-FileAtomicReplace([string]$Src, [string]$Dst) {
+    $dstDir = Split-Path -Parent $Dst
+    if ($dstDir -and -not (Test-Path -LiteralPath $dstDir)) {
+        [void](New-Item -ItemType Directory -Path $dstDir -Force)
+    }
+    $tries = 0
+    $isBinary = ($Dst -match '\.(exe|dll)$')
+    while ($tries -lt 8) {
+        $tries++
+        try {
+            Copy-Item -LiteralPath $Src -Destination $Dst -Force -ErrorAction Stop
+            return
+        } catch {
+            if ($isBinary -and (Test-Path -LiteralPath $Dst -PathType Leaf)) {
+                try {
+                    $aside = $Dst + '.old.' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+                    Move-Item -LiteralPath $Dst -Destination $aside -Force -ErrorAction Stop
+                    Copy-Item -LiteralPath $Src -Destination $Dst -Force -ErrorAction Stop
+                    try { Remove-Item -LiteralPath $aside -Force -ErrorAction SilentlyContinue } catch { }
+                    return
+                } catch {
+                    if ($tries -ge 8) { throw }
+                }
+            } elseif ($tries -ge 8) {
+                throw
+            }
+            Start-Sleep -Milliseconds 400
+        }
+    }
+}
+
+$script:LogPath = $fallbackLog
+Write-UpdateLog "Updater script started from $PSScriptRoot"
+
 try {
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        throw "Manifest missing: $manifestPath"
+    }
+    $m = (Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8) | ConvertFrom-Json
+    $payloadDir = [string]$m.PayloadDir
+    $installDir = [string]$m.InstallDir
+    $stageDir = [string]$m.StageDir
+    if ($m.LogPath) { $script:LogPath = [string]$m.LogPath }
+    $waitPids = @($m.WaitPids | Where-Object { $_ -and [int]$_ -gt 0 } | ForEach-Object { [int]$_ })
+    $skipRelaunch = [bool]$m.SkipRelaunch
+
+    Write-UpdateLog "Target installDir='$installDir' payloadDir='$payloadDir' waitPids=[$($waitPids -join ',')] skipRelaunch=$skipRelaunch"
+
+    # 1. Wait gracefully for explicit wait PIDs (up to 15s total each, then continue).
     foreach ($wpid in $waitPids) {
-        $deadline = (Get-Date).AddSeconds(25)
+        $deadline = (Get-Date).AddSeconds(15)
         while ((Get-Date) -lt $deadline) {
             $p = Get-Process -Id $wpid -ErrorAction SilentlyContinue
             if (-not $p) { break }
-            Start-Sleep -Milliseconds 300
+            Start-Sleep -Milliseconds 250
+        }
+        if (Get-Process -Id $wpid -ErrorAction SilentlyContinue) {
+            Write-UpdateLog "Wait PID $wpid still alive after 15s"
         }
     }
-    Start-Sleep -Milliseconds 500
+
+    # 2. If any NSCloudDrive.exe / bridge executable is still running directly from $installDir, stop it cleanly.
+    if (-not [string]::IsNullOrWhiteSpace($installDir)) {
+        $installNorm = [System.IO.Path]::GetFullPath($installDir).TrimEnd('\') + '\'
+        try {
+            $liveTargets = @(Get-CimInstance Win32_Process -Filter "Name='NSCloudDrive.exe' OR Name='NSCloudDrive.TeraBoxBridge.exe'" -ErrorAction SilentlyContinue | Where-Object {
+                $_.ProcessId -ne $PID -and $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath)).StartsWith($installNorm, [System.StringComparison]::OrdinalIgnoreCase)
+            })
+            foreach ($procInfo in $liveTargets) {
+                $tid = [int]$procInfo.ProcessId
+                Write-UpdateLog "Stopping lingering install-dir process PID=$tid ($($procInfo.Name))"
+                try { Stop-Process -Id $tid -Force -ErrorAction SilentlyContinue } catch { }
+            }
+            if ($liveTargets.Count -gt 0) {
+                Start-Sleep -Milliseconds 600
+            }
+        } catch {
+            Write-UpdateLog ("Warning scanning lingering processes: " + $_.Exception.Message)
+        }
+    }
+
+    Start-Sleep -Milliseconds 300
     if (-not (Test-Path -LiteralPath $installDir)) { [void](New-Item -ItemType Directory -Path $installDir -Force) }
     $srcFull = [System.IO.Path]::GetFullPath($payloadDir).TrimEnd('\') + '\'
-    Get-ChildItem -LiteralPath $payloadDir -Recurse -File | ForEach-Object {
-        $rel = $_.FullName.Substring($srcFull.Length)
+    $files = @(Get-ChildItem -LiteralPath $payloadDir -Recurse -File)
+    Write-UpdateLog "Copying $($files.Count) file(s) into $installDir"
+    $copiedCount = 0
+    foreach ($f in $files) {
+        $rel = $f.FullName.Substring($srcFull.Length)
         $dst = Join-Path $installDir $rel
-        $dstDir = Split-Path -Parent $dst
-        if (-not (Test-Path -LiteralPath $dstDir)) { [void](New-Item -ItemType Directory -Path $dstDir -Force) }
-        $tries = 0
-        while ($tries -lt 6) {
-            $tries++
-            try { Copy-Item -LiteralPath $_.FullName -Destination $dst -Force -ErrorAction Stop; break }
-            catch { if ($tries -ge 6) { throw }; Start-Sleep -Milliseconds 450 }
-        }
+        Copy-FileAtomicReplace -Src $f.FullName -Dst $dst
+        $copiedCount++
     }
-    Write-UpdateLog "Update applied cleanly to $installDir"
+    Write-UpdateLog "Update applied cleanly ($copiedCount files) to $installDir"
+
+    # Clean up leftover *.old.* binary rename backups from previous updates (best-effort).
+    try {
+        Get-ChildItem -LiteralPath $installDir -Filter '*.old.*' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    } catch { }
+
     if (-not $skipRelaunch) {
         $exe = Join-Path $installDir 'NSCloudDrive.exe'
         if (Test-Path -LiteralPath $exe -PathType Leaf) {
-            Start-Process -FilePath $exe -WorkingDirectory $installDir
+            Write-UpdateLog "Relaunching $exe"
+            $rPsi = New-Object System.Diagnostics.ProcessStartInfo
+            $rPsi.FileName = $exe
+            $rPsi.WorkingDirectory = $installDir
+            $rPsi.UseShellExecute = $true
+            $null = [System.Diagnostics.Process]::Start($rPsi)
+        } else {
+            Write-UpdateLog "Relaunch skipped: executable missing at $exe"
         }
     }
-    try { if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+
+    # Clean up current staging folder AND any stale sibling v* staging folders.
+    try {
+        if (Test-Path -LiteralPath $stageDir) {
+            Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        $stagingParent = Split-Path -Parent $stageDir
+        if ($stagingParent -and (Test-Path -LiteralPath $stagingParent -PathType Container)) {
+            Get-ChildItem -LiteralPath $stagingParent -Directory -Filter 'v*' -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($_.FullName -ne $stageDir) {
+                    try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+                }
+            }
+        }
+    } catch { }
+    Write-UpdateLog "Updater finished successfully."
 } catch {
-    Write-UpdateLog ("Update failed: " + $_.Exception.Message)
-    throw
+    Write-UpdateLog ("Update FAILED: " + $_.Exception.Message)
+    exit 1
 }
 '@
         [System.IO.File]::WriteAllText($updaterScriptPath, $scriptBody, [System.Text.UTF8Encoding]::new($false))
