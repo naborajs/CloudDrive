@@ -9,6 +9,7 @@ import type { ReleaseInfo } from '../../data/fallbackRelease';
 import { formatStatCount } from '../../lib/stats';
 import { detectUserOs } from '../../lib/github';
 import { analytics } from '../../lib/analytics';
+import { emitDownloadStarted } from '../ui/PostDownloadBridge';
 
 interface HeroProps {
   version: string;
@@ -58,6 +59,7 @@ export function Hero({ version, latestRelease, stats, device }: HeroProps) {
       asset_kind: targetAsset.kind,
       source_section: 'hero_auto_download',
     });
+    emitDownloadStarted({ fileName: targetAsset.name, platformLabel: ctaLabel });
     const link = document.createElement('a');
     link.href = targetAsset.downloadUrl;
     link.rel = 'noopener noreferrer';

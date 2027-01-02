@@ -168,6 +168,22 @@ export function InteractiveAppDemo() {
   const [logSeverity, setLogSeverity] = useState<'All' | 'Info' | 'Warn' | 'Security'>('All');
   const [logs, setLogs] = useState<LogEntry[]>(INITIAL_LOGS);
 
+  // Habit Loop 3-step interactive quest
+  const [questDiskAdded, setQuestDiskAdded] = useState(false);
+  const [questDupTested, setQuestDupTested] = useState(false);
+  const [questLogsViewed, setQuestLogsViewed] = useState(false);
+  const questCelebratedRef = useRef(false);
+  const questDoneCount = Number(questDiskAdded) + Number(questDupTested) + Number(questLogsViewed);
+  const questAllDone = questDoneCount === 3;
+
+  useEffect(() => {
+    if (questAllDone && !questCelebratedRef.current) {
+      questCelebratedRef.current = true;
+      sound.play('success');
+      void analytics.track('demo_quest_complete', 'demo', '3_steps');
+    }
+  }, [questAllDone]);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadTargetRef = useRef<string>('T:');
   const ledgerRef = useRef<Record<string, string>>({});
@@ -266,6 +282,7 @@ export function InteractiveAppDemo() {
       totalGB: spec.defaultTotalGB,
     };
     setAccounts((prev) => [...prev, newAcc]);
+    setQuestDiskAdded(true);
     setShowAddModal(false);
     pushLog('Info', 'accounts', `Added & mounted ${spec.name} at ${letter}`);
     flashToast(`Connected ${spec.name} as ${letter}`);
@@ -418,6 +435,7 @@ export function InteractiveAppDemo() {
     const size = 184 * 1024 * 1024;
     const hash = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
     if (kind === 'duplicate') {
+      setQuestDupTested(true);
       ledgerRef.current[`${drive}|${name}|${size}`] = hash;
     }
     void startTransferSim(name, size, Promise.resolve(hash), drive);
@@ -530,6 +548,7 @@ export function InteractiveAppDemo() {
                   type="button"
                   onClick={() => {
                     setNav(item.id);
+                    if (item.id === 'logs') setQuestLogsViewed(true);
                     void analytics.track('demo_tab', 'demo', item.id);
                   }}
                   className="pressable flex flex-col items-center justify-center gap-1 rounded-xl px-3 py-2.5 text-[11px] font-medium cursor-pointer whitespace-nowrap"
@@ -562,12 +581,49 @@ export function InteractiveAppDemo() {
         {/* Main Workspace Panel */}
         <div className="relative p-4 sm:p-6 overflow-x-hidden space-y-4" style={{ background: 'var(--canvas)' }}>
           <LoopGuide
-            pose={activeLoopGuide.pose}
-            title={activeLoopGuide.title}
-            tip={activeLoopGuide.tip}
+            pose={questAllDone ? 'thank-you' : activeLoopGuide.pose}
+            title={
+              questAllDone
+                ? 'Loop • Demo complete (3/3)!'
+                : activeLoopGuide.title
+            }
+            tip={
+              questAllDone
+                ? 'You tried mounting, 0 B SHA-256 dedup, and local audit logs — ready to download the real app?'
+                : activeLoopGuide.tip
+            }
+            href={questAllDone ? '#downloads' : undefined}
+            hrefLabel={questAllDone ? 'Download now →' : undefined}
             compact
             className="w-full"
           />
+
+          {/* 3-Step Interactive Habit Loop Quest */}
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            {[
+              { done: questDiskAdded, label: '1. Add a disk', onClick: () => { setNav('disks'); setShowAddModal(true); } },
+              { done: questDupTested, label: '2. Test duplicate skip (0 B)', onClick: () => { setNav('disks'); triggerPreset('duplicate'); } },
+              { done: questLogsViewed, label: '3. Inspect Logs', onClick: () => { setNav('logs'); setQuestLogsViewed(true); } },
+            ].map((q) => (
+              <button
+                key={q.label}
+                type="button"
+                onClick={q.onClick}
+                className="pressable inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium cursor-pointer"
+                style={{
+                  borderColor: q.done ? 'var(--success)' : 'var(--border)',
+                  background: q.done ? 'color-mix(in srgb, var(--success) 12%, var(--card))' : 'var(--card)',
+                  color: q.done ? 'var(--success)' : 'var(--fg-muted)',
+                }}
+              >
+                <CheckCircle2 className="h-3 w-3 shrink-0" />
+                <span>{q.label}</span>
+              </button>
+            ))}
+            <span className="ml-auto font-mono-code text-[10.5px]" style={{ color: 'var(--fg-subtle)' }}>
+              {questDoneCount}/3
+            </span>
+          </div>
           <input
             ref={fileInputRef}
             type="file"

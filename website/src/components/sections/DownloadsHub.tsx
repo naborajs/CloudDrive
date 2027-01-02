@@ -26,6 +26,7 @@ import type { PublicStats } from '../../data/fallbackStats';
 import { formatBytes } from '../../lib/sha256';
 import { detectUserOs } from '../../lib/github';
 import { MascotStage3D } from '../ui/MascotStage3D';
+import { emitDownloadStarted } from '../ui/PostDownloadBridge';
 import { analytics } from '../../lib/analytics';
 import { sound } from '../../lib/sound';
 
@@ -271,10 +272,19 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchStatus, setBatchStatus] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [installTab, setInstallTab] = useState(() => {
     const os = detectUserOs();
     return os === 'linux' || os === 'android' ? os : 'windows';
   });
+
+  // Preload the 3 OS mascot renders so switching Windows/Linux/Android feels instant on mobile & desktop
+  useEffect(() => {
+    (['windows', 'linux', 'android'] as const).forEach((key) => {
+      const img = new Image();
+      img.src = PLATFORM_META[key].mascot;
+    });
+  }, []);
 
   const activeRelease = useMemo(
     () => releases.find((r) => r.tagName === selectedTag) ?? latest,
@@ -421,6 +431,9 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
       asset_kind: row.kind,
       source_section: source,
     });
+    if (source !== 'downloads_batch' || !row.isChecksum) {
+      emitDownloadStarted({ fileName: row.name, platformLabel: row.platformLabel });
+    }
     const link = document.createElement('a');
     link.href = row.downloadUrl;
     link.target = '_blank';
@@ -455,7 +468,21 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
     }
   };
 
-  const meta = PLATFORM_META[platform];
+  const primaryOs: 'windows' | 'linux' | 'android' =
+    platform === 'linux' || platform === 'android' ? platform : 'windows';
+  const meta = PLATFORM_META[primaryOs];
+  const primaryRow = useMemo(() => {
+    const pick = (fn: (r: DownloadRow) => boolean) => allRows.find(fn);
+    if (primaryOs === 'linux') return pick((r) => r.kind === 'linux_tar');
+    if (primaryOs === 'android') return pick((r) => r.kind === 'android_apk');
+    return pick((r) => r.kind === 'win_zip') ?? pick((r) => r.kind === 'win_exe');
+  }, [allRows, primaryOs]);
+  const primaryLabel =
+    primaryOs === 'linux'
+      ? 'Download for Linux'
+      : primaryOs === 'android'
+        ? 'Download Android APK'
+        : 'Download for Windows';
 
   const renderIcon = (row: DownloadRow) => {
     if (row.isSource) return FolderArchive;
@@ -473,506 +500,509 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
 
   return (
     <section id="downloads" className="scroll-mt-24 ambient-section-wash py-20 sm:py-28 px-4 sm:px-6 grid-backdrop">
-      <div className="mx-auto max-w-6xl space-y-8">
-        {/* Header + Dynamic Platform Cloud Otter */}
-        <div className="grid grid-cols-1 md:grid-cols-[1.25fr_0.75fr] items-center gap-6">
-          <div className="max-w-2xl space-y-3.5">
-            <div className="text-xs font-mono-code font-semibold uppercase tracking-widest" style={{ color: 'var(--success)' }}>
-              GitHub Releases
-            </div>
-            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
-              Download NS Cloud Drive{' '}
-              <span className="font-mono-code" style={{ color: 'var(--primary)' }}>
-                {activeRelease.tagName}
-              </span>
-            </h2>
-            <p className="text-sm sm:text-base" style={{ color: 'var(--fg-muted)' }}>
-              Pick your OS, version, and the exact files or full source folders you want — synced automatically with every GitHub release.
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <span
-                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-mono-code"
-                style={{
-                  borderColor: 'var(--border)',
-                  background: 'color-mix(in srgb, var(--card) 75%, transparent)',
-                  color: live ? 'var(--success)' : 'var(--fg-muted)',
-                }}
-              >
-                <RefreshCw className="h-3 w-3" />
-                {live ? 'Synced with GitHub' : 'Offline release snapshot'}
-              </span>
-              {activeRelease.publishedAt && (
-                <span className="text-[11px] font-mono-code" style={{ color: 'var(--fg-subtle)' }}>
-                  Released {formatPublishedDate(activeRelease.publishedAt)}
-                </span>
-              )}
-              <a
-                href={activeRelease.htmlUrl}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => void analytics.track('external_link', 'download', 'github_release_notes')}
-                className="pressable inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
-                style={{ color: 'var(--primary)' }}
-              >
-                Release Notes <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-          </div>
-
-          {/* Dynamic Character Stage matched to Selected Platform */}
-          <div className="flex flex-col items-center">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={platform}
-                initial={{ opacity: 0, y: 10, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -8, scale: 0.96 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 26 }}
-                className="w-full"
-              >
-                <MascotStage3D
-                  src={meta.mascot}
-                  alt={meta.alt}
-                  glowA={meta.glowA}
-                  glowB={meta.glowB}
-                  floatY={7}
-                  floatDuration={4.2}
-                  className="min-h-[210px]"
-                  imgClassName="w-[68%] max-w-[240px]"
-                />
-              </motion.div>
-            </AnimatePresence>
-            <div className="mt-1 text-center text-[11px] font-medium" style={{ color: 'var(--fg-muted)' }}>
-              {meta.caption}
-            </div>
-          </div>
-        </div>
-
-        {/* Unified Interactive Download Picker */}
-        <div className="surface-card relative z-20">
-          {/* Controls Toolbar: Platform Dropdown, Version Dropdown, Quick Filters */}
-          <div
-            className="rounded-t-[var(--radius-card)] border-b p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-20"
-            style={{
-              borderColor: 'var(--border)',
-              background: 'color-mix(in srgb, var(--canvas-alt) 72%, transparent)',
-            }}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-2xl">
-              <CustomDropdown<PlatformFilter>
-                label="Platform / Package"
-                ariaLabel="Select platform or package type"
-                value={platform}
-                onChange={(next) => setPlatform(next)}
-                options={[
-                  { value: 'all', label: 'All Platforms & Files' },
-                  { value: 'windows', label: 'Windows x64 (.zip / .exe)' },
-                  { value: 'linux', label: 'Linux x64 (.tar.gz CLI + Web UI)' },
-                  { value: 'android', label: 'Android (.apk)' },
-                  { value: 'source', label: 'Source Code Folders (.zip / .tar.gz)' },
-                ]}
-              />
-
-              <CustomDropdown<string>
-                label={`Release Version (${releases.length} synced)`}
-                ariaLabel="Select release version"
-                value={activeRelease.tagName}
-                mono
-                onChange={(next) => {
-                  setSelectedTag(next);
-                  setSelectedIds(new Set());
-                }}
-                options={releases.map((rel, idx) => ({
-                  value: rel.tagName,
-                  label: `${rel.tagName}${idx === 0 ? ' (Latest)' : ''}${rel.publishedAt ? ` — ${formatPublishedDate(rel.publishedAt)}` : ''}`,
-                }))}
-              />
-            </div>
-
-            {/* Optional File Toggles */}
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              {platform === 'all' && (
-                <label className="inline-flex items-center gap-2 cursor-pointer select-none" style={{ color: 'var(--fg-muted)' }}>
-                  <input
-                    type="checkbox"
-                    checked={includeSource}
-                    onChange={(e) => setIncludeSource(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[var(--primary)] cursor-pointer"
-                  />
-                  <span>Source folders</span>
-                </label>
-              )}
-              <label className="inline-flex items-center gap-2 cursor-pointer select-none" style={{ color: 'var(--fg-muted)' }}>
-                <input
-                  type="checkbox"
-                  checked={includeChecksums}
-                  onChange={(e) => setIncludeChecksums(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-[var(--primary)] cursor-pointer"
-                />
-                <span className="font-mono-code">.sha256 files</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Quick Platform Tabs Bar */}
-          <div
-            className="border-b px-4 sm:px-5 py-2.5 flex items-center gap-1.5 overflow-x-auto"
-            style={{ borderColor: 'var(--border)' }}
-          >
-            {(
-              [
-                { id: 'all', label: 'All', icon: Layers },
-                { id: 'windows', label: 'Windows', icon: Monitor },
-                { id: 'linux', label: 'Linux', icon: Terminal },
-                { id: 'android', label: 'Android', icon: Smartphone },
-                { id: 'source', label: 'Source Code', icon: FolderArchive },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = platform === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setPlatform(tab.id)}
-                  className="pressable inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer border"
-                  style={{
-                    borderColor: active ? 'var(--primary)' : 'transparent',
-                    background: active ? 'color-mix(in srgb, var(--primary) 13%, transparent)' : 'transparent',
-                    color: active ? 'var(--primary)' : 'var(--fg-muted)',
-                  }}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Selectable File List */}
-          <div>
-            {/* Table Header */}
-            <div
-              className="hidden sm:grid grid-cols-[auto_1.5fr_0.55fr_0.45fr_auto] items-center gap-4 px-5 py-2.5 text-[10px] font-mono-code font-semibold uppercase tracking-wider border-b"
-              style={{ borderColor: 'var(--border)', color: 'var(--fg-subtle)' }}
-            >
-              <button
-                type="button"
-                onClick={toggleSelectAll}
-                className="flex items-center justify-center cursor-pointer"
-                aria-label={allVisibleSelected ? 'Deselect all visible files' : 'Select all visible files'}
-              >
-                {allVisibleSelected ? (
-                  <CheckSquare className="h-4 w-4" style={{ color: 'var(--primary)' }} />
-                ) : (
-                  <Square className="h-4 w-4" />
-                )}
-              </button>
-              <span>File / Folder</span>
-              <span>Type</span>
-              <span>Size</span>
-              <span className="text-right">Action</span>
-            </div>
-
-            {visibleRows.length === 0 ? (
-              <div className="px-5 py-10 text-center text-xs" style={{ color: 'var(--fg-muted)' }}>
-                No matching files in {activeRelease.tagName}. Try switching the platform dropdown to <strong>All Platforms &amp; Files</strong>.
+      <div className="mx-auto max-w-5xl space-y-5">
+        {/* Clean, Single-Focus Primary Download Card (Hick's Law + Fitts's Law) */}
+        <div className="surface-card p-6 sm:p-10">
+          <div className="grid grid-cols-1 md:grid-cols-[1.25fr_0.75fr] items-center gap-8">
+            <div className="space-y-6 text-center md:text-left">
+              <div className="space-y-2">
+                <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
+                  Download{' '}
+                  <span className="font-mono-code" style={{ color: 'var(--primary)' }}>
+                    {activeRelease.tagName}
+                  </span>
+                </h2>
+                <p className="text-sm sm:text-base" style={{ color: 'var(--fg-muted)' }}>
+                  Free, open source, no sign-up. Pick your device and start in seconds.
+                </p>
               </div>
-            ) : (
-              <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-                {visibleRows.map((row) => {
-                  const Icon = renderIcon(row);
-                  const checked = selectedIds.has(row.id);
+
+              {/* 3 Compact OS Switchers */}
+              <div className="inline-flex flex-wrap items-center justify-center md:justify-start gap-1.5 rounded-xl border p-1" style={{ borderColor: 'var(--border)', background: 'color-mix(in srgb, var(--canvas-alt) 80%, transparent)' }}>
+                {(
+                  [
+                    { id: 'windows', label: 'Windows', icon: Monitor },
+                    { id: 'linux', label: 'Linux', icon: Terminal },
+                    { id: 'android', label: 'Android', icon: Smartphone },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = primaryOs === tab.id;
                   return (
-                    <div
-                      key={row.id}
-                      onClick={() => toggleRow(row.id)}
-                      className="grid grid-cols-1 sm:grid-cols-[auto_1.5fr_0.55fr_0.45fr_auto] items-start sm:items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3.5 cursor-pointer transition-colors"
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setPlatform(tab.id);
+                        setInstallTab(tab.id);
+                      }}
+                      className="pressable inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
                       style={{
-                        background: checked
-                          ? 'color-mix(in srgb, var(--primary) 8%, transparent)'
-                          : 'transparent',
-                        borderColor: 'var(--border)',
+                        background: active ? 'var(--card)' : 'transparent',
+                        color: active ? 'var(--fg)' : 'var(--fg-muted)',
+                        boxShadow: active ? '0 1px 4px rgba(15,23,42,0.08)' : 'none',
                       }}
                     >
-                      <div className="flex items-center gap-3 sm:gap-0">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleRow(row.id)}
-                          onClick={(e) => e.stopPropagation()}
-                          aria-label={`Select ${row.name}`}
-                          className="h-4 w-4 rounded accent-[var(--primary)] cursor-pointer shrink-0"
-                        />
-                        <div className="flex sm:hidden items-center gap-2 min-w-0">
-                          <Icon className="h-4 w-4 shrink-0" style={{ color: row.isSource ? 'var(--info)' : row.isChecksum ? 'var(--fg-muted)' : 'var(--primary)' }} />
-                          <span className="text-xs font-semibold truncate">{row.label}</span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-start gap-3 min-w-0">
-                        <div
-                          className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-                          style={{
-                            borderColor: 'var(--border)',
-                            background: 'color-mix(in srgb, var(--primary) 10%, var(--card))',
-                            color: row.isSource ? 'var(--info)' : row.isChecksum ? 'var(--fg-muted)' : 'var(--primary)',
-                          }}
-                        >
-                          <Icon className="h-4 w-4" />
-                        </div>
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="hidden sm:flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-semibold">{row.label}</span>
-                            {row.downloadCount > 0 && (
-                              <span
-                                className="rounded px-1.5 py-0.5 text-[10px] font-mono-code"
-                                style={{ background: 'var(--muted)', color: 'var(--fg-muted)' }}
-                              >
-                                {row.downloadCount} dl
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-mono-code truncate" style={{ color: 'var(--fg-subtle)' }}>
-                            {row.name}
-                          </div>
-                          <div className="text-[11px] leading-snug" style={{ color: 'var(--fg-muted)' }}>
-                            {row.description}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="hidden sm:block text-[11px] font-mono-code" style={{ color: 'var(--fg-muted)' }}>
-                        {row.platformLabel}
-                      </div>
-
-                      <div className="hidden sm:block text-[11px] font-mono-code tabular-nums" style={{ color: 'var(--fg-muted)' }}>
-                        {row.sizeBytes > 0 ? formatBytes(row.sizeBytes) : row.isChecksum ? 'Text' : 'Archive'}
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
-                        <a
-                          href={row.downloadUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void analytics.track('download_click', 'download', row.name, {
-                              release_tag: activeRelease.tagName,
-                              asset_name: row.name,
-                              asset_kind: row.kind,
-                              source_section: 'downloads_picker',
-                            });
-                          }}
-                          className="pressable inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
-                          style={{
-                            background: row.isChecksum || row.isSource ? 'var(--card)' : 'var(--primary)',
-                            color: row.isChecksum || row.isSource ? 'var(--fg)' : 'var(--primary-fg)',
-                            border: row.isChecksum || row.isSource ? '1px solid var(--border)' : '1px solid transparent',
-                          }}
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Download
-                        </a>
-                      </div>
-                    </div>
+                      <Icon className="h-3.5 w-3.5" style={{ color: active ? 'var(--primary)' : 'currentColor' }} />
+                      {tab.label}
+                    </button>
                   );
                 })}
               </div>
-            )}
-          </div>
 
-          {/* Bottom Selection Action Bar */}
-          <div
-            className="rounded-b-[var(--radius-card)] border-t px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
-            style={{
-              borderColor: 'var(--border)',
-              background: 'color-mix(in srgb, var(--canvas-alt) 78%, transparent)',
-            }}
-          >
-            <div className="flex flex-wrap items-center gap-3 text-xs" style={{ color: 'var(--fg-muted)' }}>
-              <button
-                type="button"
-                onClick={toggleSelectAll}
-                className="font-semibold hover:underline cursor-pointer"
-                style={{ color: 'var(--fg)' }}
-              >
-                {allVisibleSelected ? 'Clear selection' : `Select all (${visibleRows.length})`}
-              </button>
-              <span className="font-mono-code text-[11px]">
-                {selectedVisibleRows.length} selected
-                {selectedTotalBytes > 0 ? ` · ${formatBytes(selectedTotalBytes)}` : ''}
-              </span>
-              {batchStatus && (
-                <span className="text-[11px] font-medium" style={{ color: 'var(--success)' }}>
-                  {batchStatus}
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={activeRelease.htmlUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="pressable inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
-                style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--fg)' }}
-              >
-                Browse Release <ExternalLink className="h-3 w-3" />
-              </a>
-              <button
-                type="button"
-                disabled={selectedVisibleRows.length === 0}
-                onClick={handleDownloadSelected}
-                className="pressable inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                style={{ background: 'var(--primary)', color: 'var(--primary-fg)' }}
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download Selected{selectedVisibleRows.length > 0 ? ` (${selectedVisibleRows.length})` : ''}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Quick Start + SmartScreen */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-5">
-          <div className="surface-card p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-1">
-                {QUICKSTART.map((q) => (
-                  <button
-                    key={q.id}
-                    type="button"
-                    onClick={() => setInstallTab(q.id)}
-                    className="pressable rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
-                    style={{
-                      background: installTab === q.id ? 'color-mix(in srgb, var(--primary) 16%, transparent)' : 'transparent',
-                      color: installTab === q.id ? 'var(--fg)' : 'var(--fg-muted)',
+              {/* One Large Primary CTA */}
+              <div className="flex flex-col items-center md:items-start gap-2.5">
+                {primaryRow ? (
+                  <a
+                    href={primaryRow.downloadUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => {
+                      void analytics.track('download_click', 'download', primaryRow.name, {
+                        release_tag: activeRelease.tagName,
+                        asset_name: primaryRow.name,
+                        asset_kind: primaryRow.kind,
+                        source_section: 'downloads_primary_cta',
+                      });
+                      emitDownloadStarted({ fileName: primaryRow.name, platformLabel: primaryRow.platformLabel });
                     }}
+                    className="pressable liquid-cta inline-flex items-center justify-center gap-2 rounded-xl px-5 sm:px-8 py-4 text-sm sm:text-base font-semibold w-full sm:w-auto sm:min-w-[260px] whitespace-nowrap"
                   >
-                    {q.label}
-                  </button>
-                ))}
+                    <Download className="h-4 w-4 shrink-0" />
+                    <span>{primaryLabel}</span>
+                    {primaryRow.sizeBytes > 0 && (
+                      <span className="font-mono-code text-xs opacity-85 shrink-0">
+                        · {formatBytes(primaryRow.sizeBytes)}
+                      </span>
+                    )}
+                  </a>
+                ) : (
+                  <a
+                    href={activeRelease.htmlUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="pressable liquid-cta inline-flex items-center justify-center gap-2 rounded-xl px-6 sm:px-8 py-4 text-sm font-semibold whitespace-nowrap"
+                  >
+                    <Download className="h-4 w-4" /> Open GitHub Releases
+                  </a>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--fg-subtle)' }}>
+                  <span className="inline-flex items-center gap-1" style={{ color: live ? 'var(--success)' : 'var(--fg-muted)' }}>
+                    <RefreshCw className="h-3 w-3" />
+                    {live ? 'Synced' : 'Cached'}
+                  </span>
+                  {activeRelease.publishedAt && <span>{formatPublishedDate(activeRelease.publishedAt)}</span>}
+                  <a
+                    href={activeRelease.htmlUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => void analytics.track('external_link', 'download', 'github_release_notes')}
+                    className="hover:underline inline-flex items-center gap-1"
+                    style={{ color: 'var(--primary)' }}
+                  >
+                    Release notes <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const found = QUICKSTART.find((q) => q.id === installTab);
-                  if (found) void copyText(found.id, found.cmd);
-                }}
-                className="pressable flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer"
-                style={{ borderColor: 'var(--border)', color: 'var(--fg)' }}
-              >
-                {copiedId === installTab ? <Check className="h-3 w-3" style={{ color: 'var(--success)' }} /> : <Copy className="h-3 w-3" />}
-                {copiedId === installTab ? 'Copied' : 'Copy'}
-              </button>
             </div>
-            <pre
-              className="rounded-lg border p-4 text-xs font-mono-code overflow-x-auto leading-relaxed"
-              style={{ borderColor: 'var(--border)', background: 'var(--canvas-alt)' }}
-            >
-              {QUICKSTART.find((q) => q.id === installTab)?.cmd}
-            </pre>
+
+            {/* Dynamic Loop Character Stage matched to Selected OS */}
+            <div className="flex flex-col items-center">
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={primaryOs}
+                  initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.96, transition: { duration: 0.1 } }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                  className="w-full"
+                >
+                  <MascotStage3D
+                    src={meta.mascot}
+                    alt={meta.alt}
+                    glowA={meta.glowA}
+                    glowB={meta.glowB}
+                    floatY={7}
+                    floatDuration={4.2}
+                    priority
+                    className="min-h-[190px]"
+                    imgClassName="w-[66%] max-w-[220px]"
+                  />
+                </motion.div>
+              </AnimatePresence>
+            </div>
           </div>
 
-          <div className="surface-card p-5 space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--warning)' }}>
-              <ShieldAlert className="h-4 w-4" /> Windows SmartScreen Notice
-            </div>
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--fg-muted)' }}>
-              Commercial EV code-signing certificates cost hundreds of dollars annually. Because NS Cloud Drive is free, open-source software, Windows SmartScreen may show <em>“Windows protected your PC”</em> on first run.
-            </p>
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--fg-muted)' }}>
-              Click <strong>More info → Run anyway</strong>. Toggle <strong>.sha256 files</strong> above anytime if you prefer verifying hashes locally with <span className="font-mono-code">Get-FileHash</span>.
-            </p>
-            <div className="pt-1 text-[11px]" style={{ color: 'var(--fg-subtle)' }}>
-              Prerequisites: <a href="https://rclone.org/" target="_blank" rel="noreferrer" className="underline">rclone</a> + <a href="https://winfsp.dev/" target="_blank" rel="noreferrer" className="underline">WinFsp 2.0+</a> (Windows) or <span className="font-mono-code">pwsh + fuse3</span> (Linux).
-            </div>
+          {/* Progressive Disclosure Toggle for Power Users */}
+          <div className="mt-7 pt-5 border-t flex items-center justify-center" style={{ borderColor: 'var(--border)' }}>
+            <button
+              type="button"
+              aria-expanded={showAdvanced}
+              onClick={() => {
+                setShowAdvanced((v) => !v);
+                sound.play('click');
+              }}
+              className="pressable inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{
+                background: showAdvanced ? 'color-mix(in srgb, var(--primary) 12%, transparent)' : 'transparent',
+                color: showAdvanced ? 'var(--primary)' : 'var(--fg-muted)',
+              }}
+            >
+              <span>{showAdvanced ? 'Hide' : 'All'} versions, files &amp; commands</span>
+              <span className="font-mono-code text-[10px] opacity-75">({releases.length})</span>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${showAdvanced ? 'rotate-180' : ''}`} />
+            </button>
           </div>
         </div>
 
-        {/* Open-Source Feedback, Reviews & Direct Contact */}
-        <div className="surface-card p-5 sm:p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="text-[10px] font-mono-code font-semibold uppercase tracking-widest" style={{ color: 'var(--primary)' }}>
-                Open-Source Feedback &amp; Contact
+        {/* Collapsible Power-User Drawer: Versions, Checksums, Source, Batch Download & CLI */}
+        <AnimatePresence initial={false}>
+          {showAdvanced && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
+              className="space-y-5"
+            >
+              <div className="surface-card relative z-20">
+                <div
+                  className="rounded-t-[var(--radius-card)] border-b p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-20"
+                  style={{
+                    borderColor: 'var(--border)',
+                    background: 'color-mix(in srgb, var(--canvas-alt) 72%, transparent)',
+                  }}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-2xl">
+                    <CustomDropdown<PlatformFilter>
+                      label="Filter"
+                      ariaLabel="Select platform or package type"
+                      value={platform}
+                      onChange={(next) => setPlatform(next)}
+                      options={[
+                        { value: 'all', label: 'All Platforms & Files' },
+                        { value: 'windows', label: 'Windows x64 (.zip / .exe)' },
+                        { value: 'linux', label: 'Linux x64 (.tar.gz)' },
+                        { value: 'android', label: 'Android (.apk)' },
+                        { value: 'source', label: 'Source Code (.zip / .tar.gz)' },
+                      ]}
+                    />
+
+                    <CustomDropdown<string>
+                      label={`Version (${releases.length})`}
+                      ariaLabel="Select release version"
+                      value={activeRelease.tagName}
+                      mono
+                      onChange={(next) => {
+                        setSelectedTag(next);
+                        setSelectedIds(new Set());
+                      }}
+                      options={releases.map((rel, idx) => ({
+                        value: rel.tagName,
+                        label: `${rel.tagName}${idx === 0 ? ' (Latest)' : ''}${rel.publishedAt ? ` — ${formatPublishedDate(rel.publishedAt)}` : ''}`,
+                      }))}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    {platform === 'all' && (
+                      <label className="inline-flex items-center gap-2 cursor-pointer select-none" style={{ color: 'var(--fg-muted)' }}>
+                        <input
+                          type="checkbox"
+                          checked={includeSource}
+                          onChange={(e) => setIncludeSource(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded accent-[var(--primary)] cursor-pointer"
+                        />
+                        <span>Source</span>
+                      </label>
+                    )}
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none" style={{ color: 'var(--fg-muted)' }}>
+                      <input
+                        type="checkbox"
+                        checked={includeChecksums}
+                        onChange={(e) => setIncludeChecksums(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded accent-[var(--primary)] cursor-pointer"
+                      />
+                      <span className="font-mono-code">.sha256</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Quick Platform Tabs Bar */}
+                <div
+                  className="border-b px-4 sm:px-5 py-2 flex items-center gap-1.5 overflow-x-auto"
+                  style={{ borderColor: 'var(--border)' }}
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'All', icon: Layers },
+                      { id: 'windows', label: 'Windows', icon: Monitor },
+                      { id: 'linux', label: 'Linux', icon: Terminal },
+                      { id: 'android', label: 'Android', icon: Smartphone },
+                      { id: 'source', label: 'Source', icon: FolderArchive },
+                    ] as const
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = platform === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setPlatform(tab.id)}
+                        className="pressable inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer border"
+                        style={{
+                          borderColor: active ? 'var(--primary)' : 'transparent',
+                          background: active ? 'color-mix(in srgb, var(--primary) 13%, transparent)' : 'transparent',
+                          color: active ? 'var(--primary)' : 'var(--fg-muted)',
+                        }}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Selectable File List */}
+                <div>
+                  <div
+                    className="hidden sm:grid grid-cols-[auto_1.5fr_0.55fr_0.45fr_auto] items-center gap-4 px-5 py-2 text-[10px] font-mono-code font-semibold uppercase tracking-wider border-b"
+                    style={{ borderColor: 'var(--border)', color: 'var(--fg-subtle)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={toggleSelectAll}
+                      className="flex items-center justify-center cursor-pointer"
+                      aria-label={allVisibleSelected ? 'Deselect all visible files' : 'Select all visible files'}
+                    >
+                      {allVisibleSelected ? (
+                        <CheckSquare className="h-4 w-4" style={{ color: 'var(--primary)' }} />
+                      ) : (
+                        <Square className="h-4 w-4" />
+                      )}
+                    </button>
+                    <span>File</span>
+                    <span>Type</span>
+                    <span>Size</span>
+                    <span className="text-right">Action</span>
+                  </div>
+
+                  {visibleRows.length === 0 ? (
+                    <div className="px-5 py-8 text-center text-xs" style={{ color: 'var(--fg-muted)' }}>
+                      No matching files in {activeRelease.tagName}.
+                    </div>
+                  ) : (
+                    <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+                      {visibleRows.map((row) => {
+                        const Icon = renderIcon(row);
+                        const checked = selectedIds.has(row.id);
+                        return (
+                          <div
+                            key={row.id}
+                            onClick={() => toggleRow(row.id)}
+                            className="grid grid-cols-1 sm:grid-cols-[auto_1.5fr_0.55fr_0.45fr_auto] items-start sm:items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3 cursor-pointer transition-colors"
+                            style={{
+                              background: checked ? 'color-mix(in srgb, var(--primary) 8%, transparent)' : 'transparent',
+                              borderColor: 'var(--border)',
+                            }}
+                          >
+                            <div className="flex items-center gap-3 sm:gap-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleRow(row.id)}
+                                onClick={(e) => e.stopPropagation()}
+                                aria-label={`Select ${row.name}`}
+                                className="h-4 w-4 rounded accent-[var(--primary)] cursor-pointer shrink-0"
+                              />
+                              <div className="flex sm:hidden items-center gap-2 min-w-0">
+                                <Icon className="h-4 w-4 shrink-0" style={{ color: row.isSource ? 'var(--info)' : row.isChecksum ? 'var(--fg-muted)' : 'var(--primary)' }} />
+                                <span className="text-xs font-semibold truncate">{row.label}</span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
+                                style={{
+                                  borderColor: 'var(--border)',
+                                  background: 'color-mix(in srgb, var(--primary) 10%, var(--card))',
+                                  color: row.isSource ? 'var(--info)' : row.isChecksum ? 'var(--fg-muted)' : 'var(--primary)',
+                                }}
+                              >
+                                <Icon className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="hidden sm:flex items-center gap-2 flex-wrap">
+                                  <span className="text-sm font-semibold">{row.label}</span>
+                                  {row.downloadCount > 0 && (
+                                    <span className="rounded px-1.5 py-0.5 text-[10px] font-mono-code" style={{ background: 'var(--muted)', color: 'var(--fg-muted)' }}>
+                                      {row.downloadCount} dl
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] font-mono-code truncate" style={{ color: 'var(--fg-subtle)' }}>
+                                  {row.name}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="hidden sm:block text-[11px] font-mono-code" style={{ color: 'var(--fg-muted)' }}>
+                              {row.platformLabel}
+                            </div>
+
+                            <div className="hidden sm:block text-[11px] font-mono-code tabular-nums" style={{ color: 'var(--fg-muted)' }}>
+                              {row.sizeBytes > 0 ? formatBytes(row.sizeBytes) : row.isChecksum ? 'Text' : 'Archive'}
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
+                              <a
+                                href={row.downloadUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void analytics.track('download_click', 'download', row.name, {
+                                    release_tag: activeRelease.tagName,
+                                    asset_name: row.name,
+                                    asset_kind: row.kind,
+                                    source_section: 'downloads_picker',
+                                  });
+                                  emitDownloadStarted({ fileName: row.name, platformLabel: row.platformLabel });
+                                }}
+                                className="pressable inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                                style={{
+                                  background: row.isChecksum || row.isSource ? 'var(--card)' : 'var(--primary)',
+                                  color: row.isChecksum || row.isSource ? 'var(--fg)' : 'var(--primary-fg)',
+                                  border: row.isChecksum || row.isSource ? '1px solid var(--border)' : '1px solid transparent',
+                                }}
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                Download
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Bottom Selection Bar */}
+                <div
+                  className="rounded-b-[var(--radius-card)] border-t px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3"
+                  style={{
+                    borderColor: 'var(--border)',
+                    background: 'color-mix(in srgb, var(--canvas-alt) 78%, transparent)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center gap-3 text-xs" style={{ color: 'var(--fg-muted)' }}>
+                    <button type="button" onClick={toggleSelectAll} className="font-semibold hover:underline cursor-pointer" style={{ color: 'var(--fg)' }}>
+                      {allVisibleSelected ? 'Clear' : `Select all (${visibleRows.length})`}
+                    </button>
+                    <span className="font-mono-code text-[11px]">
+                      {selectedVisibleRows.length} selected{selectedTotalBytes > 0 ? ` · ${formatBytes(selectedTotalBytes)}` : ''}
+                    </span>
+                    {batchStatus && <span className="text-[11px] font-medium" style={{ color: 'var(--success)' }}>{batchStatus}</span>}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={selectedVisibleRows.length === 0}
+                    onClick={handleDownloadSelected}
+                    className="pressable inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    style={{ background: 'var(--primary)', color: 'var(--primary-fg)' }}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Selected{selectedVisibleRows.length > 0 ? ` (${selectedVisibleRows.length})` : ''}
+                  </button>
+                </div>
               </div>
-              <h3 className="text-lg font-bold tracking-tight">
-                Reviews, bug reports, ideas, or direct email.
-              </h3>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('NS Cloud Drive Feedback')}`}
-                onClick={() => void analytics.track('external_link', 'engagement', 'contact_email')}
-                className="pressable inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold"
-                style={{ background: 'var(--primary)', color: 'var(--primary-fg)' }}
-              >
-                <Mail className="h-3.5 w-3.5" /> {CONTACT_EMAIL}
-              </a>
-              <button
-                type="button"
-                onClick={() => void copyText('email', CONTACT_EMAIL)}
-                className="pressable inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs cursor-pointer"
-                style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--fg)' }}
-                aria-label="Copy email address"
-              >
-                {copiedId === 'email' ? <Check className="h-3.5 w-3.5" style={{ color: 'var(--success)' }} /> : <Copy className="h-3.5 w-3.5" />}
-              </button>
-            </div>
+
+              {/* Compact CLI + SmartScreen Note */}
+              <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-4">
+                <div className="surface-card p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex gap-1">
+                      {QUICKSTART.map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => setInstallTab(q.id)}
+                          className="pressable rounded-lg px-3 py-1 text-xs font-medium cursor-pointer"
+                          style={{
+                            background: installTab === q.id ? 'color-mix(in srgb, var(--primary) 16%, transparent)' : 'transparent',
+                            color: installTab === q.id ? 'var(--fg)' : 'var(--fg-muted)',
+                          }}
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const found = QUICKSTART.find((q) => q.id === installTab);
+                        if (found) void copyText(found.id, found.cmd);
+                      }}
+                      className="pressable flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer"
+                      style={{ borderColor: 'var(--border)', color: 'var(--fg)' }}
+                    >
+                      {copiedId === installTab ? <Check className="h-3 w-3" style={{ color: 'var(--success)' }} /> : <Copy className="h-3 w-3" />}
+                      {copiedId === installTab ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <pre className="rounded-lg border p-3.5 text-xs font-mono-code overflow-x-auto leading-relaxed" style={{ borderColor: 'var(--border)', background: 'var(--canvas-alt)' }}>
+                    {QUICKSTART.find((q) => q.id === installTab)?.cmd}
+                  </pre>
+                </div>
+
+                <div className="surface-card p-4 space-y-2 flex flex-col justify-center">
+                  <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--warning)' }}>
+                    <ShieldAlert className="h-4 w-4 shrink-0" /> Windows SmartScreen
+                  </div>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--fg-muted)' }}>
+                    Open source &amp; unsigned. On first run click <strong>More info → Run anyway</strong>, or verify with <span className="font-mono-code">.sha256</span> above.
+                  </p>
+                  <div className="text-[11px]" style={{ color: 'var(--fg-subtle)' }}>
+                    Needs <a href="https://rclone.org/" target="_blank" rel="noreferrer" className="underline">rclone</a> + <a href="https://winfsp.dev/" target="_blank" rel="noreferrer" className="underline">WinFsp</a> (Windows) or <span className="font-mono-code">pwsh + fuse3</span> (Linux).
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Minimal Single-Row Contact & Feedback Bar */}
+        <div className="surface-card px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('NS Cloud Drive Feedback')}`}
+              onClick={() => void analytics.track('external_link', 'engagement', 'contact_email')}
+              className="inline-flex items-center gap-1.5 font-semibold hover:underline"
+              style={{ color: 'var(--fg)' }}
+            >
+              <Mail className="h-3.5 w-3.5" style={{ color: 'var(--primary)' }} /> {CONTACT_EMAIL}
+            </a>
+            <button
+              type="button"
+              onClick={() => void copyText('email', CONTACT_EMAIL)}
+              className="pressable inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] cursor-pointer"
+              style={{ borderColor: 'var(--border)', color: 'var(--fg-muted)' }}
+              aria-label="Copy email address"
+            >
+              {copiedId === 'email' ? <Check className="h-3 w-3" style={{ color: 'var(--success)' }} /> : <Copy className="h-3 w-3" />}
+            </button>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <a
-              href="https://github.com/naborajs/CloudDrive/discussions/1"
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => void analytics.track('external_link', 'engagement', 'feedback_discussions')}
-              className="pressable rounded-lg border p-3.5 flex items-start gap-3"
-              style={{ borderColor: 'var(--border)', background: 'color-mix(in srgb, var(--canvas-alt) 68%, transparent)' }}
-            >
-              <MessageSquare className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--primary)' }} />
-              <div className="min-w-0">
-                <div className="text-xs font-bold">Reviews &amp; Feedback</div>
-                <div className="text-[11px] leading-snug mt-0.5" style={{ color: 'var(--fg-muted)' }}>
-                  Share honest feedback, reviews, or feature ideas in Discussions.
-                </div>
-              </div>
+          <div className="flex flex-wrap items-center gap-4" style={{ color: 'var(--fg-muted)' }}>
+            <a href="https://github.com/naborajs/CloudDrive/discussions/1" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:underline">
+              <MessageSquare className="h-3.5 w-3.5" style={{ color: 'var(--primary)' }} /> Discussions
             </a>
-
-            <a
-              href="https://github.com/naborajs/CloudDrive/issues/new/choose"
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => void analytics.track('external_link', 'engagement', 'report_bug')}
-              className="pressable rounded-lg border p-3.5 flex items-start gap-3"
-              style={{ borderColor: 'var(--border)', background: 'color-mix(in srgb, var(--canvas-alt) 68%, transparent)' }}
-            >
-              <Bug className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--warning)' }} />
-              <div className="min-w-0">
-                <div className="text-xs font-bold">Report a Problem</div>
-                <div className="text-[11px] leading-snug mt-0.5" style={{ color: 'var(--fg-muted)' }}>
-                  File reproducible bugs or feature requests on GitHub Issues.
-                </div>
-              </div>
+            <a href="https://github.com/naborajs/CloudDrive/issues/new/choose" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:underline">
+              <Bug className="h-3.5 w-3.5" style={{ color: 'var(--warning)' }} /> Issues
             </a>
-
-            <a
-              href="https://github.com/naborajs/CloudDrive"
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => void analytics.track('external_link', 'engagement', 'star_repo')}
-              className="pressable rounded-lg border p-3.5 flex items-start gap-3"
-              style={{ borderColor: 'var(--border)', background: 'color-mix(in srgb, var(--canvas-alt) 68%, transparent)' }}
-            >
-              <Star className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--success)' }} />
-              <div className="min-w-0">
-                <div className="text-xs font-bold">Star &amp; Support</div>
-                <div className="text-[11px] leading-snug mt-0.5" style={{ color: 'var(--fg-muted)' }}>
-                  Support open-source development by starring the repository.
-                </div>
-              </div>
+            <a href="https://github.com/naborajs/CloudDrive" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:underline">
+              <Star className="h-3.5 w-3.5" style={{ color: 'var(--success)' }} /> Star
             </a>
           </div>
         </div>

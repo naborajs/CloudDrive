@@ -18,6 +18,7 @@ import { FALLBACK_STATS, type PublicStats } from './data/fallbackStats';
 import { LiquidGlassNav } from './components/ui/LiquidGlassNav';
 import { Hero } from './components/sections/Hero';
 import { attachGlobalSoundListeners } from './lib/sound';
+import { PostDownloadBridge } from './components/ui/PostDownloadBridge';
 
 // Code-split below-the-fold sections so the initial hero paints immediately
 const InteractiveAppDemo = lazy(() =>
@@ -200,6 +201,7 @@ function WebsiteShell() {
       <Suspense fallback={null}>
         <Footer />
       </Suspense>
+      <PostDownloadBridge />
     </div>
   );
 }
