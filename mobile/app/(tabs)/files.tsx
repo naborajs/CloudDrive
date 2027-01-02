@@ -22,6 +22,7 @@ import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../../src/components/GlidingCaretInput';
+import { LoopMascot } from '../../src/components/LoopMascot';
 import { isEditableTextFile, MediaPreviewModal, PreviewTarget } from '../../src/components/MediaPreviewModal';
 import { installLocalApk, isApkFileName, saveFileToDeviceFolder } from '../../src/lib/saveToDevice';
 import { TransferQueueBar } from '../../src/components/TransferQueueBar';
@@ -1591,6 +1592,7 @@ export default function FilesScreen() {
         ListEmptyComponent={
           isLoading ? null : phoneNeedsPermission ? (
             <View style={[styles.emptyBox, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+              <LoopMascot pose="welcome" size={76} style={{ marginBottom: 8 }} />
               <Text style={[styles.name, { color: c.foreground }]}>Allow storage access</Text>
               <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center', marginTop: 4 }]}>
                 Grant permission to browse your real folders, photos, videos, and audio on this phone.
@@ -1613,6 +1615,7 @@ export default function FilesScreen() {
             </View>
           ) : (
             <View style={[styles.emptyBox, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+              <LoopMascot pose={query.trim() ? 'bug-hunt' : 'point-right'} size={76} style={{ marginBottom: 8 }} />
               <Text style={[styles.name, { color: c.foreground }]}>Folder is empty</Text>
               <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center', marginTop: 4 }]}>
                 {query.trim() ? 'No items match your search.' : 'Tap ↑ Upload or Paste Here to add files.'}

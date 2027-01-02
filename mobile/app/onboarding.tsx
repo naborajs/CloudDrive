@@ -29,6 +29,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { useAppState } from '../src/components/AppStateContext';
 import { LiquidGlassSurface } from '../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../src/components/GlidingCaretInput';
+import { LoopMascot } from '../src/components/LoopMascot';
 import { playSfx } from '../src/lib/sfx';
 import { requestNotificationPermission } from '../src/lib/notifications';
 
@@ -174,7 +175,15 @@ export default function OnboardingScreen() {
 
           {/* Flowing Permissions Setup (clear reasons before prompting) */}
           <View style={[styles.nameCard, { backgroundColor: c.card, borderColor: c.border, gap: 10 }]}>
-            <Text style={[styles.nameLabel, { color: c.mutedForeground }]}>Quick Permissions (Tap to Allow)</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <LoopMascot pose="welcome" size={44} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.nameLabel, { color: c.mutedForeground }]}>Quick Permissions (Tap to Allow)</Text>
+                <Text style={[styles.permDesc, { color: c.mutedForeground }]}>
+                  Loop only asks for what each feature actually needs.
+                </Text>
+              </View>
+            </View>
             <View style={styles.permRow}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.permTitle, { color: c.foreground }]}>Notifications</Text>

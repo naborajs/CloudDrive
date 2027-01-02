@@ -1967,6 +1967,30 @@
         });
       }
 
+      /* Loop Mascot Empty State Helper (served safely from /assets/mascot/loop/*.webp) */
+      function createLoopEmpty(pose, text) {
+        const box = document.createElement('div');
+        box.className = 'empty-box';
+        box.style.display = 'flex';
+        box.style.flexDirection = 'column';
+        box.style.alignItems = 'center';
+        box.style.justifyContent = 'center';
+        box.style.gap = '10px';
+        const img = document.createElement('img');
+        img.src = `/assets/mascot/loop/${pose}.webp`;
+        img.alt = '';
+        img.width = 76;
+        img.height = 76;
+        img.loading = 'lazy';
+        img.style.objectFit = 'contain';
+        img.setAttribute('aria-hidden', 'true');
+        img.onerror = () => { img.style.display = 'none'; };
+        const msg = document.createElement('div');
+        msg.textContent = text;
+        box.append(img, msg);
+        return box;
+      }
+
       /* Files Rendering */
       function renderFiles() {
         const crumbs = document.getElementById('fileBreadcrumbs');
@@ -1995,10 +2019,7 @@
         const q = state.searchQuery.trim().toLowerCase();
         const items = state.files.filter(f => !q || f.name.toLowerCase().includes(q) || f.drive.toLowerCase().includes(q));
         if (items.length === 0) {
-          const empty = document.createElement('div');
-          empty.className = 'empty-box';
-          empty.textContent = q ? `No files matching "${q}".` : 'This folder is empty.';
-          container.append(empty);
+          container.append(createLoopEmpty(q ? 'bug-hunt' : 'point-right', q ? `No files matching "${q}".` : 'This folder is empty. Drop a file or upload to get started.'));
         } else {
           items.forEach(f => {
             const row = document.createElement('div');
@@ -2058,10 +2079,7 @@
         host.replaceChildren();
         const combined = [...state.localQueue, ...state.queue];
         if (combined.length === 0) {
-          const empty = document.createElement('div');
-          empty.className = 'empty-box';
-          empty.textContent = 'No transfer jobs in queue. Upload a file or run Cloud Copy to begin.';
-          host.append(empty);
+          host.append(createLoopEmpty('upload', 'No transfer jobs in queue. Upload a file or run Cloud Copy to begin.'));
           return;
         }
         combined.forEach(item => {
@@ -2129,10 +2147,7 @@
         host.replaceChildren();
         document.getElementById('statPaired').textContent = String(state.pairedPcs.length);
         if (state.pairedPcs.length === 0) {
-          const empty = document.createElement('div');
-          empty.className = 'empty-box';
-          empty.textContent = 'No PC paired yet. Tap Pair PC to validate a short-lived X25519 QR payload.';
-          host.append(empty);
+          host.append(createLoopEmpty('welcome', 'No PC paired yet. Tap Pair PC to validate a short-lived X25519 QR payload.'));
           return;
         }
         state.pairedPcs.forEach(pc => {

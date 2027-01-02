@@ -15,6 +15,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { StandaloneCloudModal } from '../../src/components/StandaloneCloudModal';
+import { LoopMascot } from '../../src/components/LoopMascot';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { useAppState } from '../../src/components/AppStateContext';
 import { getProviderBadge } from '../../src/lib/sourceBadges';
@@ -285,6 +286,7 @@ export default function DrivesScreen() {
 
         {drivesError ? (
           <View style={[styles.notice, { backgroundColor: c.card, borderColor: c.warning, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+            <LoopMascot pose="oops" size={32} />
             <Text style={{ color: c.warning, fontSize: 12.5, lineHeight: 18, flex: 1 }}>{drivesError}</Text>
             <Pressable
               disabled={drivesRefreshing}
@@ -305,6 +307,10 @@ export default function DrivesScreen() {
         dismissedUpdateVersion !== availableUpdate.latestVersion ? (
           <View style={[styles.card, { backgroundColor: c.card, borderColor: readyApk ? '#10B981' : '#2563EB', borderRadius: theme.radius.card }]}>
             <View style={styles.row}>
+              <LoopMascot
+                pose={readyApk ? 'thank-you' : updateProg?.stage === 'error' ? 'oops' : 'upload'}
+                size={40}
+              />
               <View style={styles.info}>
                 <Text style={[styles.cardTitle, { color: c.foreground }]}>
                   {readyApk
@@ -381,6 +387,7 @@ export default function DrivesScreen() {
         {/* Honest empty state when nothing is paired or synced */}
         {hasNothing ? (
           <View style={[styles.emptyCard, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
+            <LoopMascot pose="welcome" size={88} style={{ alignSelf: 'center', marginBottom: 4 }} />
             <Text style={[styles.emptyTitle, { color: c.foreground }]}>No PCs or clouds connected</Text>
             <Text style={[styles.emptySub, { color: c.mutedForeground }]}>
               Connect Google Drive or TeraBox directly with no PC needed, or pair your Windows PC with a quick QR scan.

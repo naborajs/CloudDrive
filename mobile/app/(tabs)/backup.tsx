@@ -18,6 +18,7 @@ import { File as ExpoFile } from 'expo-file-system';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
+import { LoopMascot } from '../../src/components/LoopMascot';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { BackupHistoryEntry, useAppState } from '../../src/components/AppStateContext';
 import { BackupConstraints } from '../../src/lib/backupEngine';
@@ -600,14 +601,16 @@ export default function BackupScreen() {
         </View>
 
         {backupListError ? (
-          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.warning, borderRadius: theme.radius.card }]}>
-            <Text style={{ color: c.warning, fontSize: 12 }}>{backupListError}</Text>
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.warning, borderRadius: theme.radius.card, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+            <LoopMascot pose="oops" size={30} />
+            <Text style={{ color: c.warning, fontSize: 12, flex: 1 }}>{backupListError}</Text>
           </View>
         ) : null}
 
         {combinedRows.length === 0 ? (
-          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-            <Text style={[styles.sub, { color: c.mutedForeground }]}>
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, alignItems: 'center', gap: 8, paddingVertical: 18 }]}>
+            <LoopMascot pose="backup" size={76} />
+            <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center' }]}>
               No backed-up files found yet. Pick files above to create a verified backup in MobileBackups/.
             </Text>
           </View>
@@ -736,8 +739,9 @@ export default function BackupScreen() {
 
         <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Monitored Share Links</Text>
         {shares.length === 0 ? (
-          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-            <Text style={[styles.sub, { color: c.mutedForeground }]}>No active share links yet.</Text>
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
+            <LoopMascot pose="point-right" size={48} />
+            <Text style={[styles.sub, { color: c.mutedForeground, flex: 1 }]}>No active share links yet.</Text>
           </View>
         ) : (
           shares.map((s) => (

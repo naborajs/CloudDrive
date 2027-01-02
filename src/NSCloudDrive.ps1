@@ -2195,6 +2195,73 @@ $disksView.Children.Add($mainScroll) | Out-Null
 $content = [System.Windows.Controls.StackPanel]::new()
 $mainScroll.Content = $content
 
+# --- Loop (Cloud Otter) Lightweight Frozen Bitmap Helpers ---
+$script:LoopMascotCache = @{}
+function Get-LoopMascotBitmap {
+    param(
+        [Parameter(Mandatory = $true)][string]$Pose,
+        [int]$DecodeWidth = 96
+    )
+    $cacheKey = "$Pose|$DecodeWidth"
+    if ($script:LoopMascotCache.ContainsKey($cacheKey)) {
+        return $script:LoopMascotCache[$cacheKey]
+    }
+    try {
+        $repoRootDir = Split-Path -Parent $PSScriptRoot
+        $pngPath = Join-Path (Join-Path (Join-Path (Join-Path $repoRootDir 'assets') 'mascot') 'loop-png') ($Pose + '.png')
+        if (-not (Test-Path -LiteralPath $pngPath -PathType Leaf)) { return $null }
+        $fs = [System.IO.File]::Open($pngPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try {
+            $bmp = [System.Windows.Media.Imaging.BitmapImage]::new()
+            $bmp.BeginInit()
+            $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+            $bmp.DecodePixelWidth = $DecodeWidth
+            $bmp.StreamSource = $fs
+            $bmp.EndInit()
+            $bmp.Freeze()
+            $script:LoopMascotCache[$cacheKey] = $bmp
+            return $bmp
+        } finally {
+            $fs.Dispose()
+        }
+    } catch {
+        return $null
+    }
+}
+
+function New-LoopMascotImage {
+    param(
+        [Parameter(Mandatory = $true)][string]$Pose,
+        [double]$Size = 36,
+        [int]$DecodeWidth = 96
+    )
+    $img = [System.Windows.Controls.Image]::new()
+    $img.Width = $Size
+    $img.Height = $Size
+    $img.Stretch = [System.Windows.Media.Stretch]::Uniform
+    $img.VerticalAlignment = 'Center'
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($img, [System.Windows.Media.BitmapScalingMode]::HighQuality)
+    $bmp = Get-LoopMascotBitmap -Pose $Pose -DecodeWidth $DecodeWidth
+    if ($null -ne $bmp) { $img.Source = $bmp } else { $img.Visibility = [System.Windows.Visibility]::Collapsed }
+    return $img
+}
+
+function Set-LoopMascotPose {
+    param(
+        [object]$ImageControl,
+        [Parameter(Mandatory = $true)][string]$Pose,
+        [int]$DecodeWidth = 96
+    )
+    if ($null -eq $ImageControl) { return }
+    $bmp = Get-LoopMascotBitmap -Pose $Pose -DecodeWidth $DecodeWidth
+    if ($null -ne $bmp) {
+        $ImageControl.Source = $bmp
+        $ImageControl.Visibility = [System.Windows.Visibility]::Visible
+    } else {
+        $ImageControl.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+}
+
 # --- In-App Update Available Banner (Collapsed until a newer GitHub Release exists) ---
 $script:CurrentUpdateInfo = $null
 $updateBanner = [System.Windows.Controls.Border]::new()
@@ -2224,6 +2291,10 @@ $updateBannerTitleRow = [System.Windows.Controls.StackPanel]::new()
 $updateBannerTitleRow.Orientation = 'Horizontal'
 $updateBannerTitleRow.VerticalAlignment = 'Center'
 $updateBannerTextStack.Children.Add($updateBannerTitleRow) | Out-Null
+
+$updateLoopImg = New-LoopMascotImage -Pose 'download' -Size 30 -DecodeWidth 96
+$updateLoopImg.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+$updateBannerTitleRow.Children.Add($updateLoopImg) | Out-Null
 
 $updateBannerTitle = New-Label 'Update available' 13 $script:Palette.TextPrimary $true
 $updateBannerTitleRow.Children.Add($updateBannerTitle) | Out-Null
@@ -2416,6 +2487,7 @@ function Set-UpdateBannerState {
     $updateNowBtn.Content = if ($hasAuto) { 'Update Now' } else { 'Download' }
     $updateNowBtn.IsEnabled = $true
     $updateStageText.Text = 'READY'
+    Set-LoopMascotPose -ImageControl $updateLoopImg -Pose 'download'
     $updateProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
     $updateCancelBtn.Visibility = [System.Windows.Visibility]::Collapsed
     $sizeMbTxt = if ($Info.PSObject.Properties['AssetSizeBytes'] -and [int64]$Info.AssetSizeBytes -gt 0) {
@@ -2622,6 +2694,7 @@ $updateNowBtn.Add_Click({
         $sub = Get-Variable -Name 'updateBannerSubtitle' -ValueOnly -ErrorAction SilentlyContinue
         $pBar = Get-Variable -Name 'updateProgressBar' -ValueOnly -ErrorAction SilentlyContinue
         $sTxt = Get-Variable -Name 'updateStageText' -ValueOnly -ErrorAction SilentlyContinue
+        $lImg = Get-Variable -Name 'updateLoopImg' -ValueOnly -ErrorAction SilentlyContinue
         $dBox = Get-Variable -Name 'updateDetailsBox' -ValueOnly -ErrorAction SilentlyContinue
         $mLbl = Get-Variable -Name 'updateMetaLabel' -ValueOnly -ErrorAction SilentlyContinue
         $cBtn = Get-Variable -Name 'updateCancelBtn' -ValueOnly -ErrorAction SilentlyContinue
@@ -2653,6 +2726,18 @@ $updateNowBtn.Add_Click({
                                 default { $stageName.ToUpperInvariant() }
                             }
                             if ($sTxt) { $sTxt.Text = $stageUpper }
+                            if ($lImg) {
+                                $poseName = switch ($stageName) {
+                                    'verifying_sha256' { 'backup' }
+                                    'extracting' { 'docs' }
+                                    'staging_ready' { 'thank-you' }
+                                    'retrying' { 'oops' }
+                                    'cancelled' { 'oops' }
+                                    'failed' { 'bug-hunt' }
+                                    default { 'download' }
+                                }
+                                Set-LoopMascotPose -ImageControl $lImg -Pose $poseName
+                            }
                             if ($sub -and -not [string]::IsNullOrWhiteSpace($msgText)) { $sub.Text = $msgText }
                             if ($pBar) {
                                 if ($pct -ge 0 -and ($stageName -eq 'package_download' -or $stageName -eq 'extracting' -or $stageName -eq 'staging_ready')) {
@@ -2710,6 +2795,7 @@ $updateNowBtn.Add_Click({
             if ($res -and $res.Ok -and $res.UpdaterScript) {
                 if ($pBar) { $pBar.IsIndeterminate = $false; $pBar.Value = 100 }
                 if ($sTxt) { $sTxt.Text = 'VERIFIED' }
+                if ($lImg) { Set-LoopMascotPose -ImageControl $lImg -Pose 'thank-you' }
                 if ($sub) { $sub.Text = 'SHA-256 checksum verified! Restarting to apply update...' }
                 if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
                     $dlMb = if ($res.Contains('BytesDownloaded')) { [Math]::Round([int64]$res['BytesDownloaded'] / 1MB, 2) } else { 0 }
@@ -2773,12 +2859,14 @@ $updateNowBtn.Add_Click({
                 if ($pBar) { $pBar.IsIndeterminate = $false; $pBar.Visibility = [System.Windows.Visibility]::Collapsed }
                 if ($reason -eq 'cancelled') {
                     if ($sTxt) { $sTxt.Text = 'CANCELLED' }
+                    if ($lImg) { Set-LoopMascotPose -ImageControl $lImg -Pose 'oops' }
                     if ($sub) { $sub.Text = 'Update cancelled cleanly. Your current version and drives were untouched.' }
                     if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
                         Write-NSCloudLog -Severity 'Info' -Operation 'update' -Message "Update v$($dlState.TargetVersion) cancelled by user."
                     }
                 } else {
                     if ($sTxt) { $sTxt.Text = 'FAILED' }
+                    if ($lImg) { Set-LoopMascotPose -ImageControl $lImg -Pose 'bug-hunt' }
                     $detailTxt = if ($errDet) { ": $errDet" } else { '' }
                     if ($sub) { $sub.Text = "Update stopped ($reason$detailTxt). Open Details or Logs tab for full info." }
                     if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
@@ -2827,6 +2915,12 @@ $bannerIcon.VerticalAlignment = 'Center'
 $bannerIcon.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
 [System.Windows.Controls.Grid]::SetColumn($bannerIcon, 0)
 $bannerGrid.Children.Add($bannerIcon) | Out-Null
+
+$bannerLoopImg = New-LoopMascotImage -Pose 'welcome' -Size 38 -DecodeWidth 96
+$bannerLoopImg.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+$bannerLoopImg.Visibility = [System.Windows.Visibility]::Collapsed
+[System.Windows.Controls.Grid]::SetColumn($bannerLoopImg, 0)
+$bannerGrid.Children.Add($bannerLoopImg) | Out-Null
 
 $bannerTextStack = [System.Windows.Controls.StackPanel]::new()
 $bannerTextStack.VerticalAlignment = 'Center'
@@ -3567,15 +3661,26 @@ $optStartupChk.IsChecked = (Test-WindowsStartupEnabled)
 $rowStartup.Children.Add($optStartupChk) | Out-Null
 $genStack.Children.Add($rowStartup) | Out-Null
 
-# Row 2: Tray
+# Row 2: Tray (with Loop nap quiet-mode cue)
 $rowTray = [System.Windows.Controls.StackPanel]::new()
-$rowTray.Orientation = 'Horizontal'
+$rowTray.Orientation = 'Vertical'
 $rowTray.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
 $optTrayChk = [System.Windows.Controls.CheckBox]::new()
 $optTrayChk.Content = 'Minimize to system tray on close'
 $optTrayChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
 $optTrayChk.IsChecked = $script:Settings.MinimizeToTrayOnClose
 $rowTray.Children.Add($optTrayChk) | Out-Null
+$trayNapRow = [System.Windows.Controls.StackPanel]::new()
+$trayNapRow.Orientation = 'Horizontal'
+$trayNapRow.Margin = [System.Windows.Thickness]::new(22, 3, 0, 0)
+$trayNapLoop = New-LoopMascotImage -Pose 'nap' -Size 26 -DecodeWidth 80
+$trayNapLoop.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+$trayNapRow.Children.Add($trayNapLoop) | Out-Null
+$trayNapNote = New-Label 'When closed to tray, Loop naps at ~4-6 MB idle RAM while keeping mounts watched.' 10 $script:Palette.TextSecondary
+$trayNapNote.VerticalAlignment = 'Center'
+$trayNapNote.TextWrapping = 'Wrap'
+$trayNapRow.Children.Add($trayNapNote) | Out-Null
+$rowTray.Children.Add($trayNapRow) | Out-Null
 $genStack.Children.Add($rowTray) | Out-Null
 
 # Row 3: Start Minimized
@@ -6556,6 +6661,18 @@ $logsStatusLine = New-Label 'Showing 0 entries.' 11 $script:Palette.TextMuted
 $logsStatusLine.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
 $logsListStack.Children.Add($logsStatusLine) | Out-Null
 
+$logsEmptyLoopBar = [System.Windows.Controls.StackPanel]::new()
+$logsEmptyLoopBar.Orientation = 'Horizontal'
+$logsEmptyLoopBar.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$logsEmptyLoopImg = New-LoopMascotImage -Pose 'bug-hunt' -Size 34 -DecodeWidth 96
+$logsEmptyLoopImg.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+$logsEmptyLoopBar.Children.Add($logsEmptyLoopImg) | Out-Null
+$logsEmptyLoopTxt = New-Label 'No log entries yet. Loop records mounts, updates, and reconnect events locally here.' 11 $script:Palette.TextSecondary
+$logsEmptyLoopTxt.VerticalAlignment = 'Center'
+$logsEmptyLoopTxt.TextWrapping = 'Wrap'
+$logsEmptyLoopBar.Children.Add($logsEmptyLoopTxt) | Out-Null
+$logsListStack.Children.Add($logsEmptyLoopBar) | Out-Null
+
 $logsTextBox = [System.Windows.Controls.TextBox]::new()
 $logsTextBox.IsReadOnly = $true
 $logsTextBox.VerticalScrollBarVisibility = 'Auto'
@@ -6666,6 +6783,9 @@ function Render-LogsViewContent {
         try { $lines.Add((Format-LogsEntryLine $entry)) } catch { }
     }
     $logsTextBox.Text = if ($lines.Count -gt 0) { [string]::Join([Environment]::NewLine, $lines) } else { 'No matching log entries. Events are written when accounts mount, restore, or reconnect.' }
+    if ($logsEmptyLoopBar) {
+        $logsEmptyLoopBar.Visibility = if ($lines.Count -gt 0) { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
+    }
     $pageNumber = [int][Math]::Floor($script:LogsPageOffset / $script:LogsPageSize) + 1
     $logsStatusLine.Text = "Page $pageNumber; showing $($filtered.Count) of $($entries.Count) entries (newest first, bounded pages)."
     $logsNewerBtn.IsEnabled = $script:LogsPageOffset -gt 0
@@ -10918,6 +11038,8 @@ function Update-AllUIState {
             $bannerTitle.Text = "$mountedAccountsCount of $totalAccountsCount drives connected"
             $bannerSubtitle.Text = "Restoring cloud drives at startup... ($($script:StartupAutoMountProgress.Stage))"
         } elseif ($totalAccountsCount -gt 0) {
+            if ($bannerLoopImg) { $bannerLoopImg.Visibility = [System.Windows.Visibility]::Collapsed }
+            $bannerIcon.Visibility = [System.Windows.Visibility]::Visible
             if ($mountedAccountsCount -eq $totalAccountsCount) {
                 $bannerIcon.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.PillMounted)
                 $bannerTitle.Text = "All $totalAccountsCount drives connected"
@@ -10928,9 +11050,10 @@ function Update-AllUIState {
                 $bannerSubtitle.Text = if ($errorAccountsCount -gt 0) { "$errorAccountsCount drive(s) encountered an error. Click Retry on the card." } else { "$($totalAccountsCount - $mountedAccountsCount) drive(s) ready to connect." }
             }
         } else {
+            if ($bannerLoopImg) { $bannerLoopImg.Visibility = [System.Windows.Visibility]::Visible; $bannerIcon.Visibility = [System.Windows.Visibility]::Collapsed }
             $bannerIcon.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextMuted)
             $bannerTitle.Text = "No cloud drives connected"
-            $bannerSubtitle.Text = "Click '+ Add Cloud Disk' to mount Google Drive or TeraBox."
+            $bannerSubtitle.Text = "Loop is ready! Click '+ Add Cloud Disk' to mount Google Drive, TeraBox, or VPS."
         }
 
         $bannerChipsStack.Children.Clear()
