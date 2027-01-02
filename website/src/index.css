@@ -203,6 +203,42 @@ body {
     transform: scale(0.965);
   }
 
+  /* Subtle living status lamp LEDs (crisp hardware dot + soft halo, zero neon slop) */
+  .status-lamp {
+    position: relative;
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+  }
+  .status-lamp.lamp-live {
+    background: var(--success);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--success) 20%, transparent),
+      0 0 9px color-mix(in srgb, var(--success) 68%, transparent);
+  }
+  .status-lamp.lamp-primary {
+    background: var(--primary);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent),
+      0 0 9px color-mix(in srgb, var(--primary) 65%, transparent);
+  }
+  .status-lamp.lamp-warn {
+    background: var(--warning);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--warning) 22%, transparent),
+      0 0 9px color-mix(in srgb, var(--warning) 65%, transparent);
+  }
+  .status-lamp.lamp-off {
+    background: var(--fg-subtle);
+    opacity: 0.55;
+    box-shadow: none;
+  }
+  .status-lamp.lamp-pulse {
+    animation: lamp-breathe 2.6s ease-in-out infinite;
+  }
+
   /* Tactile bouncy press response */
   .pressable {
     transition: transform 120ms cubic-bezier(0.34, 1.56, 0.64, 1),
@@ -253,6 +289,17 @@ html.theme-transitioning::view-transition-new(root) {
   }
   to {
     clip-path: circle(var(--theme-vt-r, 150vmax) at var(--theme-vt-x, 92%) var(--theme-vt-y, 4%));
+  }
+}
+
+@keyframes lamp-breathe {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(0.92);
   }
 }
 

@@ -19,7 +19,6 @@ import {
   Layers,
   CheckSquare,
   Square,
-  RefreshCw,
 } from 'lucide-react';
 import type { ReleaseInfo } from '../../data/fallbackRelease';
 import type { PublicStats } from '../../data/fallbackStats';
@@ -521,9 +520,9 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
               <div className="inline-flex flex-wrap items-center justify-center md:justify-start gap-1.5 rounded-xl border p-1" style={{ borderColor: 'var(--border)', background: 'color-mix(in srgb, var(--canvas-alt) 80%, transparent)' }}>
                 {(
                   [
-                    { id: 'windows', label: 'Windows', icon: Monitor },
-                    { id: 'linux', label: 'Linux', icon: Terminal },
-                    { id: 'android', label: 'Android', icon: Smartphone },
+                    { id: 'windows', label: 'Windows', icon: Monitor, rate: 0.96 },
+                    { id: 'linux', label: 'Linux', icon: Terminal, rate: 1.04 },
+                    { id: 'android', label: 'Android', icon: Smartphone, rate: 1.12 },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -532,9 +531,11 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
                     <button
                       key={tab.id}
                       type="button"
+                      data-sfx="silent"
                       onClick={() => {
                         setPlatform(tab.id);
                         setInstallTab(tab.id);
+                        sound.play('click', 0.95, tab.rate);
                       }}
                       className="pressable inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
                       style={{
@@ -543,6 +544,13 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
                         boxShadow: active ? '0 1px 4px rgba(15,23,42,0.08)' : 'none',
                       }}
                     >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className={`status-lamp ${tab.id === 'windows' ? 'lamp-primary' : 'lamp-live'}`}
+                          style={{ width: 5.5, height: 5.5 }}
+                        />
+                      )}
                       <Icon className="h-3.5 w-3.5" style={{ color: active ? 'var(--primary)' : 'currentColor' }} />
                       {tab.label}
                     </button>
@@ -588,8 +596,12 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
                 )}
 
                 <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--fg-subtle)' }}>
-                  <span className="inline-flex items-center gap-1" style={{ color: live ? 'var(--success)' : 'var(--fg-muted)' }}>
-                    <RefreshCw className="h-3 w-3" />
+                  <span className="inline-flex items-center gap-1.5" style={{ color: live ? 'var(--success)' : 'var(--warning)' }}>
+                    <span
+                      aria-hidden="true"
+                      className={`status-lamp ${live ? 'lamp-live lamp-pulse' : 'lamp-warn'}`}
+                      style={{ width: 6, height: 6 }}
+                    />
                     {live ? 'Synced' : 'Cached'}
                   </span>
                   {activeRelease.publishedAt && <span>{formatPublishedDate(activeRelease.publishedAt)}</span>}
@@ -638,10 +650,12 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
           <div className="mt-7 pt-5 border-t flex items-center justify-center" style={{ borderColor: 'var(--border)' }}>
             <button
               type="button"
+              data-sfx="silent"
               aria-expanded={showAdvanced}
               onClick={() => {
-                setShowAdvanced((v) => !v);
-                sound.play('click');
+                const next = !showAdvanced;
+                setShowAdvanced(next);
+                sound.play(next ? 'modalOpen' : 'modalClose', 0.9);
               }}
               className="pressable inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer"
               style={{

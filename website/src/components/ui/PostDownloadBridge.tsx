@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Star, Play, Users, CheckCircle2 } from 'lucide-react';
+import { X, Star, Play, Users } from 'lucide-react';
 import { sound } from '../../lib/sound';
 import { analytics } from '../../lib/analytics';
 
@@ -17,14 +17,23 @@ export function PostDownloadBridge() {
   const [payload, setPayload] = useState<PostDownloadPayload | null>(null);
 
   useEffect(() => {
+    let chimeTimer: number | null = null;
     const onStart = (ev: Event) => {
       const detail = (ev as CustomEvent<PostDownloadPayload>).detail;
       if (!detail?.fileName) return;
       setPayload(detail);
-      sound.play('success');
+      // Two-beat cadence: let download-launch.mp3 land first, then reward with soft confirmation chime
+      if (chimeTimer !== null) window.clearTimeout(chimeTimer);
+      chimeTimer = window.setTimeout(() => {
+        chimeTimer = null;
+        sound.play('success', 0.85, 1.06);
+      }, 560);
     };
     window.addEventListener('nscd-download-started', onStart);
-    return () => window.removeEventListener('nscd-download-started', onStart);
+    return () => {
+      window.removeEventListener('nscd-download-started', onStart);
+      if (chimeTimer !== null) window.clearTimeout(chimeTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -65,7 +74,7 @@ export function PostDownloadBridge() {
             />
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--success)' }}>
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span aria-hidden="true" className="status-lamp lamp-live lamp-pulse" style={{ width: 6, height: 6 }} />
                 Download started
               </div>
               <div

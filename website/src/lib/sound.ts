@@ -218,7 +218,7 @@ class SoundEngine {
     return p;
   }
 
-  play(id: SoundId, volumeScale = 1): void {
+  play(id: SoundId, volumeScale = 1, playbackRateOverride?: number): void {
     if (this.muted || typeof window === 'undefined') return;
     if (this.activeVoices >= MAX_ACTIVE_VOICES) return;
 
@@ -238,7 +238,9 @@ class SoundEngine {
         const src = ctx.createBufferSource();
         src.buffer = buffer;
 
-        if (spec.pitchJitter) {
+        if (typeof playbackRateOverride === 'number' && Number.isFinite(playbackRateOverride)) {
+          src.playbackRate.value = Math.max(0.5, Math.min(2, playbackRateOverride));
+        } else if (spec.pitchJitter) {
           const offset = (Math.random() * 2 - 1) * spec.pitchJitter;
           src.playbackRate.value = 1 + offset;
         }

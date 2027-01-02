@@ -221,9 +221,13 @@ export function InteractiveAppDemo() {
     return () => window.removeEventListener('keydown', onKey);
   }, [showAddModal, showTransfersModal]);
 
-  const flashToast = (msg: string) => {
+  const flashToast = (msg: string, sfx: 'success' | 'connect' | 'disconnect' | 'warn' | 'skip' = 'success') => {
     setToast(msg);
-    sound.play('success');
+    if (sfx === 'connect') sound.play('success', 0.85, 1.08);
+    else if (sfx === 'skip') sound.play('success', 1.0, 1.15);
+    else if (sfx === 'disconnect') sound.play('modalClose', 0.88, 0.84);
+    else if (sfx === 'warn') sound.play('modalClose', 0.95, 0.72);
+    else sound.play('success', 0.88);
     const t = window.setTimeout(() => {
       timeoutsRef.current.delete(t);
       setToast((prev) => (prev === msg ? null : prev));
@@ -242,7 +246,10 @@ export function InteractiveAppDemo() {
         if (a.id !== id) return a;
         const next = !a.mounted;
         pushLog('Info', 'mount', `${a.displayName} (${a.driveLetter}) -> MountRequested=${next}`);
-        flashToast(next ? `Mounted ${a.displayName} at ${a.driveLetter}` : `Disconnected ${a.displayName}`);
+        flashToast(
+          next ? `Mounted ${a.displayName} at ${a.driveLetter}` : `Disconnected ${a.displayName}`,
+          next ? 'connect' : 'disconnect'
+        );
         void analytics.track('demo_drive_toggle', 'demo', a.providerId, { mounted: next });
         return { ...a, mounted: next };
       })
@@ -351,6 +358,7 @@ export function InteractiveAppDemo() {
         )
       );
       pushLog('Warn', 'terabox', `${name} (${formatBytes(sizeBytes)}) exceeds 4.0 GB ceiling`);
+      flashToast('Blocked: TeraBox 4.0 GB single-file limit', 'warn');
       return;
     }
 
@@ -370,6 +378,7 @@ export function InteractiveAppDemo() {
         )
       );
       pushLog('Info', 'dedup', `Skipped duplicate "${name}" on ${drive} (0 B transferred)`);
+      flashToast(`Duplicate skipped — 0 B uploaded`, 'skip');
       return;
     }
 
@@ -697,8 +706,9 @@ export function InteractiveAppDemo() {
                 >
                   <div className="flex items-center gap-3">
                     <span
-                      className="h-2.5 w-2.5 rounded-full shrink-0"
-                      style={{ background: mountedAccounts.length > 0 ? 'var(--success)' : 'var(--warning)' }}
+                      aria-hidden="true"
+                      className={`status-lamp ${mountedAccounts.length > 0 ? 'lamp-live lamp-pulse' : 'lamp-warn'}`}
+                      style={{ width: 9, height: 9 }}
                     />
                     <div>
                       <div className="text-xs font-semibold">
@@ -814,6 +824,7 @@ export function InteractiveAppDemo() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
+                            data-sfx="silent"
                             onClick={() => toggleMount(acc.id)}
                             className="pressable rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
                             style={{
@@ -878,10 +889,10 @@ export function InteractiveAppDemo() {
                       </div>
 
                       {/* Right Status Indicator */}
-                      <div className="sm:text-right shrink-0 text-xs font-semibold flex items-center gap-1.5">
+                      <div className="sm:text-right shrink-0 text-xs font-semibold flex items-center gap-2">
                         <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ background: acc.mounted ? 'var(--success)' : 'var(--fg-subtle)' }}
+                          aria-hidden="true"
+                          className={`status-lamp ${acc.mounted ? 'lamp-live lamp-pulse' : 'lamp-off'}`}
                         />
                         <span style={{ color: acc.mounted ? 'var(--success)' : 'var(--fg-subtle)' }}>
                           {acc.mounted ? `Mounted (${acc.driveLetter})` : 'Disconnected'}

@@ -17,9 +17,9 @@ export function SoundToggle() {
       onClick={() => sound.toggleMute()}
       whileHover={{ scale: 1.06 }}
       whileTap={{ scale: 0.92 }}
-      className="flex h-8 w-8 items-center justify-center rounded-xl border cursor-pointer transition-colors"
+      className="relative flex h-8 w-8 items-center justify-center rounded-xl border cursor-pointer transition-colors"
       style={{
-        borderColor: 'var(--border)',
+        borderColor: muted ? 'var(--border)' : 'color-mix(in srgb, var(--primary) 35%, var(--border))',
         background: 'color-mix(in srgb, var(--card) 85%, transparent)',
         color: muted ? 'var(--fg-subtle)' : 'var(--primary)',
       }}
@@ -27,6 +27,13 @@ export function SoundToggle() {
       aria-pressed={!muted}
       title={muted ? 'Sound effects: Off' : 'Sound effects: On'}
     >
+      {!muted && (
+        <span
+          aria-hidden="true"
+          className="status-lamp lamp-live lamp-pulse absolute -top-0.5 -right-0.5"
+          style={{ width: 6, height: 6 }}
+        />
+      )}
       <AnimatePresence mode="wait" initial={false}>
         {muted ? (
           <motion.span

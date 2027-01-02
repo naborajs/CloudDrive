@@ -28,13 +28,14 @@ export function LiquidGlassNav({
             NS Cloud Drive
           </span>
           <span
-            className="rounded-lg px-1.5 py-0.5 text-[10px] font-mono-code font-semibold whitespace-nowrap shrink-0 hidden min-[420px]:inline-block"
+            className="rounded-lg px-1.5 py-0.5 text-[10px] font-mono-code font-semibold whitespace-nowrap shrink-0 hidden min-[420px]:inline-flex items-center gap-1.5"
             style={{
               background: 'color-mix(in srgb, var(--success) 15%, transparent)',
               color: 'var(--success)',
             }}
             title="Auto-synced from latest GitHub Release"
           >
+            <span aria-hidden="true" className="status-lamp lamp-live lamp-pulse" style={{ width: 5.5, height: 5.5 }} />
             v{version}
           </span>
         </a>
