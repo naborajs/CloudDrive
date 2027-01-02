@@ -190,6 +190,8 @@ function Invoke-MemoryTrim {
 . (Join-Path $PSScriptRoot 'themes\ThemeRegistry.ps1')
 . (Join-Path $PSScriptRoot 'services\SettingsManager.ps1')
 . (Join-Path $PSScriptRoot 'services\UpdateCheckerService.ps1')
+. (Join-Path $PSScriptRoot 'services\HabitProgressService.ps1')
+. (Join-Path $PSScriptRoot 'services\MilestonesAndRecapService.ps1')
 . (Join-Path $PSScriptRoot 'services\IssueReporterService.ps1')
 . (Join-Path $PSScriptRoot 'services\CompanionPairingService.ps1')
 . (Join-Path $PSScriptRoot 'services\VirtualDriveManager.ps1')
@@ -2939,6 +2941,147 @@ $bannerChipsStack.VerticalAlignment = 'Center'
 $bannerGrid.Children.Add($bannerChipsStack) | Out-Null
 
 $content.Children.Add($drivesSummaryBanner) | Out-Null
+
+# --- 3-Step Setup Checklist (Zeigarnik) & "Protected & Saved" Piggy Bank Card ---
+$habitCard = [System.Windows.Controls.Border]::new()
+$habitCard.CornerRadius = [System.Windows.CornerRadius]::new(8)
+$habitCard.Padding = [System.Windows.Thickness]::new(14, 10, 14, 10)
+$habitCard.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+$habitCard.BorderThickness = [System.Windows.Thickness]::new(1)
+$habitCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$habitCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
+
+$habitOuter = [System.Windows.Controls.StackPanel]::new()
+$habitCard.Child = $habitOuter
+
+$habitHeaderDock = [System.Windows.Controls.DockPanel]::new()
+$habitOuter.Children.Add($habitHeaderDock) | Out-Null
+
+$habitDismissBtn = [System.Windows.Controls.Button]::new()
+$habitDismissBtn.Content = 'x'
+$habitDismissBtn.Padding = [System.Windows.Thickness]::new(6, 1, 6, 1)
+$habitDismissBtn.Background = [System.Windows.Media.Brushes]::Transparent
+$habitDismissBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$habitDismissBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
+$habitDismissBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$habitDismissBtn.ToolTip = 'Dismiss setup checklist'
+[System.Windows.Controls.DockPanel]::SetDock($habitDismissBtn, 'Right')
+$habitHeaderDock.Children.Add($habitDismissBtn) | Out-Null
+
+$habitLoopImg = New-LoopMascotImage -Pose 'welcome' -Size 34 -DecodeWidth 96
+$habitLoopImg.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+[System.Windows.Controls.DockPanel]::SetDock($habitLoopImg, 'Left')
+$habitHeaderDock.Children.Add($habitLoopImg) | Out-Null
+
+$habitTitleStack = [System.Windows.Controls.StackPanel]::new()
+$habitTitleStack.VerticalAlignment = 'Center'
+$habitTitle = New-Label 'Quick start with Loop (0/3)' 12.5 $script:Palette.TextPrimary $true
+$habitSubtitle = New-Label 'Protected & Saved tracks your real local backups, duplicates skipped, and space freed.' 10.5 $script:Palette.TextSecondary
+$habitSubtitle.TextWrapping = 'Wrap'
+$habitTitleStack.Children.Add($habitTitle) | Out-Null
+$habitTitleStack.Children.Add($habitSubtitle) | Out-Null
+$habitHeaderDock.Children.Add($habitTitleStack) | Out-Null
+
+$habitStepsRow = [System.Windows.Controls.WrapPanel]::new()
+$habitStepsRow.Orientation = 'Horizontal'
+$habitStepsRow.Margin = [System.Windows.Thickness]::new(44, 8, 0, 0)
+$habitOuter.Children.Add($habitStepsRow) | Out-Null
+
+$habitMetricsRow = [System.Windows.Controls.WrapPanel]::new()
+$habitMetricsRow.Orientation = 'Horizontal'
+$habitMetricsRow.Margin = [System.Windows.Thickness]::new(44, 6, 0, 0)
+$habitOuter.Children.Add($habitMetricsRow) | Out-Null
+
+$habitDismissBtn.Add_Click({
+    try {
+        $script:Settings['DismissedSetupChecklist'] = $true
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $habitStepsRow.Visibility = [System.Windows.Visibility]::Collapsed
+        $habitDismissBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        if (Get-Command Update-HabitProgressCard -ErrorAction SilentlyContinue) {
+            Update-HabitProgressCard -AccountsCount @(Get-CloudAccounts).Count
+        }
+    } catch { }
+})
+
+function Update-HabitProgressCard {
+    param([int]$AccountsCount = 0)
+    try {
+        if (-not (Get-Command Get-SetupChecklistSnapshot -ErrorAction SilentlyContinue)) { return }
+        $snap = Get-SetupChecklistSnapshot -Settings $script:Settings -MountedOrSavedAccountsCount $AccountsCount
+        $sum = $snap.Summary
+        $hasSavings = ($sum.TotalBackedUpBytes -gt 0 -or $sum.VerifiedFilesCount -gt 0 -or $sum.DuplicatesSkippedCount -gt 0 -or $sum.CacheReclaimedBytes -gt 0 -or $sum.ProtectedDays -gt 0)
+        $showSteps = (-not $snap.Dismissed) -and (-not $snap.AllComplete)
+
+        if (-not $showSteps -and -not $hasSavings -and -not $snap.AllComplete) {
+            $habitCard.Visibility = [System.Windows.Visibility]::Collapsed
+            return
+        }
+        $habitCard.Visibility = [System.Windows.Visibility]::Visible
+
+        if ($showSteps) {
+            $habitTitle.Text = [string]$snap.Headline
+            $habitSubtitle.Text = 'Finish these 3 quick steps to unlock full multi-device protection.'
+            Set-LoopMascotPose -ImageControl $habitLoopImg -Pose ([string]$snap.LoopPose)
+            $habitDismissBtn.Visibility = [System.Windows.Visibility]::Visible
+            $habitStepsRow.Visibility = [System.Windows.Visibility]::Visible
+            $habitStepsRow.Children.Clear()
+            foreach ($st in $snap.Steps) {
+                $pill = [System.Windows.Controls.Border]::new()
+                $pill.CornerRadius = [System.Windows.CornerRadius]::new(6)
+                $pill.Padding = [System.Windows.Thickness]::new(8, 3, 8, 3)
+                $pill.Margin = [System.Windows.Thickness]::new(0, 0, 8, 4)
+                $pill.BorderThickness = [System.Windows.Thickness]::new(1)
+                $pCol = if ($st.Done) { '#10B981' } else { $script:Palette.CardBorder }
+                $pill.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($pCol)
+                $pill.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+                $mark = if ($st.Done) { '[x] ' } else { '[ ] ' }
+                $lbl = New-Label ($mark + [string]$st.Title) 10.5 $(if ($st.Done) { '#10B981' } else { $script:Palette.TextPrimary }) $st.Done
+                $pill.Child = $lbl
+                $habitStepsRow.Children.Add($pill) | Out-Null
+            }
+        } else {
+            $habitTitle.Text = 'Protected & Saved'
+            $habitSubtitle.Text = if ($snap.AllComplete) { 'Setup complete (3/3). Real local history on this PC.' } else { 'Real local history on this PC.' }
+            Set-LoopMascotPose -ImageControl $habitLoopImg -Pose 'thank-you'
+            $habitDismissBtn.Visibility = [System.Windows.Visibility]::Collapsed
+            $habitStepsRow.Visibility = [System.Windows.Visibility]::Collapsed
+            if ($snap.AllComplete -and -not $snap.Celebrated) {
+                $script:Settings['SetupChecklistCelebrated'] = $true
+                try { Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues } catch { }
+            }
+        }
+
+        $habitMetricsRow.Children.Clear()
+        $metrics = @(
+            @{ L = 'Backed Up'; V = (Format-HabitBytes -Bytes ([int64]$sum.TotalBackedUpBytes)) },
+            @{ L = 'Verified Files'; V = ([string]$sum.VerifiedFilesCount) },
+            @{ L = 'Duplicates Skipped'; V = ("$($sum.DuplicatesSkippedCount) ($(Format-HabitBytes -Bytes ([int64]$sum.DuplicatesSavedBytes)))") },
+            @{ L = 'Cache Freed'; V = (Format-HabitBytes -Bytes ([int64]$sum.CacheReclaimedBytes)) },
+            @{ L = 'Days Active'; V = ([string]$sum.ProtectedDays) }
+        )
+        foreach ($m in $metrics) {
+            $box = [System.Windows.Controls.Border]::new()
+            $box.CornerRadius = [System.Windows.CornerRadius]::new(6)
+            $box.Padding = [System.Windows.Thickness]::new(8, 4, 8, 4)
+            $box.Margin = [System.Windows.Thickness]::new(0, 0, 8, 4)
+            $box.BorderThickness = [System.Windows.Thickness]::new(1)
+            $box.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
+            $box.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+            $sp = [System.Windows.Controls.StackPanel]::new()
+            $sp.Orientation = 'Horizontal'
+            $vl = New-Label ($m.V + ' ') 10.5 $script:Palette.TextPrimary $true
+            $kl = New-Label $m.L 10 $script:Palette.TextSecondary
+            $sp.Children.Add($vl) | Out-Null
+            $sp.Children.Add($kl) | Out-Null
+            $box.Child = $sp
+            $habitMetricsRow.Children.Add($box) | Out-Null
+        }
+        $habitMetricsRow.Visibility = if ($hasSavings) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    } catch { }
+}
+
+$content.Children.Add($habitCard) | Out-Null
 
 # ==============================================================================
 # CONNECTED MOBILE COMPANION CARD (Home Page - single-glance phone status & revoke)
@@ -5696,6 +5839,83 @@ $analyticsAppProcessDetails.Foreground = [System.Windows.Media.BrushConverter]::
 $analyticsTransferCard = New-AnalyticsCard 'Live transfers and staging queue' '#8B5CF6'
 $analyticsTransferCard.Card.Visibility = [System.Windows.Visibility]::Collapsed
 $analyticsContent.Children.Add($analyticsTransferCard.Card) | Out-Null
+
+# Card 7: Local Monthly & Yearly Loop Recap (100% local history, zero cloud tracking)
+$analyticsRecapCard = New-AnalyticsCard 'Loop Recap (Local History)' '#3B82F6'
+$analyticsContent.Children.Add($analyticsRecapCard.Card) | Out-Null
+
+$recapHeaderDock = [System.Windows.Controls.DockPanel]::new()
+$recapHeaderDock.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$analyticsRecapCard.Stack.Children.Add($recapHeaderDock) | Out-Null
+
+$recapBtnsPanel = [System.Windows.Controls.StackPanel]::new()
+$recapBtnsPanel.Orientation = 'Horizontal'
+$recapBtnsPanel.VerticalAlignment = 'Center'
+[System.Windows.Controls.DockPanel]::SetDock($recapBtnsPanel, 'Right')
+$recapHeaderDock.Children.Add($recapBtnsPanel) | Out-Null
+
+$recapMonthBtn = [System.Windows.Controls.Button]::new()
+$recapMonthBtn.Content = 'This Month'
+$recapMonthBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+$recapMonthBtn.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+$recapMonthBtn.FontSize = 11
+$recapMonthBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$recapMonthBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
+$recapMonthBtn.Foreground = [System.Windows.Media.Brushes]::White
+$recapMonthBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$recapBtnsPanel.Children.Add($recapMonthBtn) | Out-Null
+
+$recapYearBtn = [System.Windows.Controls.Button]::new()
+$recapYearBtn.Content = 'This Year'
+$recapYearBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+$recapYearBtn.FontSize = 11
+$recapYearBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$recapYearBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$recapYearBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$recapYearBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$recapYearBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$recapBtnsPanel.Children.Add($recapYearBtn) | Out-Null
+
+$recapLoopImg = New-LoopMascotImage -Pose 'monthly-recap' -Size 44 -DecodeWidth 96
+$recapLoopImg.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+[System.Windows.Controls.DockPanel]::SetDock($recapLoopImg, 'Left')
+$recapHeaderDock.Children.Add($recapLoopImg) | Out-Null
+
+$recapTitleStack = [System.Windows.Controls.StackPanel]::new()
+$recapTitleStack.VerticalAlignment = 'Center'
+$recapHeadline = New-Label 'Monthly Loop Recap' 13 $script:Palette.TextPrimary $true
+$recapSubline = New-Label '100% local backup & savings summary.' 10.5 $script:Palette.TextSecondary
+$recapTitleStack.Children.Add($recapHeadline) | Out-Null
+$recapTitleStack.Children.Add($recapSubline) | Out-Null
+$recapHeaderDock.Children.Add($recapTitleStack) | Out-Null
+
+$recapSummaryText = New-AnalyticsRow $analyticsRecapCard.Stack 'No completed transfers recorded for this period yet.'
+$script:RecapPeriod = 'month'
+
+function Update-AnalyticsLoopRecap {
+    param([string]$Period = $script:RecapPeriod)
+    try {
+        if (-not (Get-Command Get-LocalRecapSummary -ErrorAction SilentlyContinue)) { return }
+        $script:RecapPeriod = $Period
+        $r = Get-LocalRecapSummary -Period $Period
+        Set-LoopMascotPose -ImageControl $recapLoopImg -Pose ([string]$r.Pose)
+        $recapHeadline.Text = if ($Period -eq 'month') { "Monthly Loop Recap ($($r.Label))" } else { "Yearly Loop Recap ($($r.Label))" }
+        $recapSubline.Text = "Top drive: $($r.TopProvider) | Active days: $($r.ActiveDays)"
+        $bStr = Format-RecapBytes -Bytes ([int64]$r.BytesProtected)
+        $dStr = Format-RecapBytes -Bytes ([int64]$r.DuplicatesSaved)
+        $cStr = Format-RecapBytes -Bytes ([int64]$r.CacheFreedBytes)
+        $recapSummaryText.Text = "Protected: $($r.FilesProtected) files ($bStr)  |  Duplicates skipped: $($r.DuplicatesSkipped) ($dStr saved)  |  Cache freed: $cStr"
+        $isMonth = ($Period -eq 'month')
+        $recapMonthBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($(if ($isMonth) { $script:Palette.Accent } else { $script:Palette.ButtonBg }))
+        $recapMonthBtn.Foreground = if ($isMonth) { [System.Windows.Media.Brushes]::White } else { [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary) }
+        $recapYearBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($(if (-not $isMonth) { $script:Palette.Accent } else { $script:Palette.ButtonBg }))
+        $recapYearBtn.Foreground = if (-not $isMonth) { [System.Windows.Media.Brushes]::White } else { [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary) }
+    } catch { }
+}
+
+$recapMonthBtn.Add_Click({ Update-AnalyticsLoopRecap -Period 'month' })
+$recapYearBtn.Add_Click({ Update-AnalyticsLoopRecap -Period 'year' })
+Update-AnalyticsLoopRecap -Period 'month'
 
 $analyticsTransferRoute = New-Label ("Source: Local SSD Cache (D:\CloudCache) " + [char]0x2192 + " Destination: Cloud Storage") 12 $script:Palette.TextPrimary $true
 $analyticsTransferRoute.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
@@ -11070,6 +11290,9 @@ function Update-AllUIState {
             $chipBorder.Child = $chipLabel
             $bannerChipsStack.Children.Add($chipBorder) | Out-Null
         }
+        if (Get-Command Update-HabitProgressCard -ErrorAction SilentlyContinue) {
+            Update-HabitProgressCard -AccountsCount $totalAccountsCount
+        }
     }
 
     function Invoke-AccountCardReorder([string]$TargetAccId, [int]$Direction) {
@@ -13553,7 +13776,15 @@ function Update-LiveTransferActivity {
                 if (-not $bId.StartsWith('recovery_') -and (Test-AndSetNotifiedEventKey "batch_complete:${bId}")) {
                     if ($notificationsAllowed -and $script:Settings.NotifyOnUploadComplete) {
                         try {
-                            $notifyIcon.ShowBalloonTip(4000, "NS Cloud Drive - Batch Upload Complete", "Batch '$bName' ($totalFiles files, $totalSizeStr) was successfully uploaded and verified on $bProv.", [System.Windows.Forms.ToolTipIcon]::None)
+                            $rc = Format-ReliefNotification -Kind 'batch_complete' -Name $bName -Provider $bProv -FileCount $totalFiles -Bytes $totalSizeBytes
+                            $notifyIcon.ShowBalloonTip(4500, [string]$rc.Title, [string]$rc.Body, [System.Windows.Forms.ToolTipIcon]::None)
+                            if ((Get-Command Get-ProtectedSavedSummary -ErrorAction SilentlyContinue) -and (Get-Command Claim-NewMilestones -ErrorAction SilentlyContinue)) {
+                                $msSum = Get-ProtectedSavedSummary -Settings $script:Settings
+                                $newMs = @(Claim-NewMilestones -Summary $msSum)
+                                if ($newMs.Count -gt 0) {
+                                    $notifyIcon.ShowBalloonTip(5000, ("Loop Milestone: " + [string]$newMs[0].Title), [string]$newMs[0].Body, [System.Windows.Forms.ToolTipIcon]::Info)
+                                }
+                            }
                         } catch { }
                     }
                     Add-TransferNotificationEvent -JobId '' -BatchId $bId -BatchName $bName -FileName "Batch: $bName ($totalFiles files)" -DriveLetter $bDrive -ProviderName $bProv -FileSizeBytes $totalSizeBytes -BytesTransferred $totalSizeBytes -Status 'Completed and remotely confirmed' -Error '' -VerificationType 'Remote confirmation verified'
@@ -13583,7 +13814,8 @@ function Update-LiveTransferActivity {
             if (Test-AndSetNotifiedEventKey "${qJobId}:Failed") {
                 if ($notificationsAllowed) {
                     try {
-                        $notifyIcon.ShowBalloonTip(5000, "NS Cloud Drive - Transfer Failed", "File '$qFileName' failed: $qErr. Click to open Transfer Center.", [System.Windows.Forms.ToolTipIcon]::Warning)
+                        $rf = Format-ReliefNotification -Kind 'transfer_failed' -Name $qFileName -Provider $qProv -ErrorText $qErr
+                        $notifyIcon.ShowBalloonTip(5000, [string]$rf.Title, [string]$rf.Body, [System.Windows.Forms.ToolTipIcon]::Warning)
                     } catch { }
                 }
                 Add-TransferNotificationEvent -JobId $qJobId -BatchId $qBatchId -BatchName $qBatchName -FileName $qFileName -DriveLetter $qDrive -ProviderName $qProv -FileSizeBytes $qSize -BytesTransferred $qBytes -Status 'Failed' -Error $qErr
@@ -13599,9 +13831,9 @@ function Update-LiveTransferActivity {
                 Add-TransferNotificationEvent -JobId $qJobId -BatchId $qBatchId -BatchName $qBatchName -FileName $qFileName -DriveLetter $qDrive -ProviderName $qProv -FileSizeBytes $qSize -BytesTransferred $qSize -Status 'Completed and remotely confirmed' -Error '' -VerificationType $vType -RemoteHash $rHash
 
                 if (-not $isMultiFileBatch -and $notificationsAllowed -and $script:Settings.NotifyOnUploadComplete -and $qSize -ge $minBytes) {
-                    $sizeStr = if ($qSize -gt 0) { " (" + (Format-LocalByteSize $qSize) + ")" } else { "" }
                     try {
-                        $notifyIcon.ShowBalloonTip(4000, "NS Cloud Drive - Upload Complete", "File `"$qFileName`"$sizeStr was successfully uploaded and verified on $qProv.", [System.Windows.Forms.ToolTipIcon]::None)
+                        $rc = Format-ReliefNotification -Kind 'file_complete' -Name $qFileName -Provider $qProv -Bytes $qSize
+                        $notifyIcon.ShowBalloonTip(4500, [string]$rc.Title, [string]$rc.Body, [System.Windows.Forms.ToolTipIcon]::None)
                     } catch { }
                 }
             }
@@ -13956,10 +14188,9 @@ function Update-LiveTransferActivity {
                 $folderWasUpload = if ($fInfo.ContainsKey('IsUpload')) { [bool]$fInfo.IsUpload } else { $true }
                 if ($folderWasUpload -and $notificationsAllowed -and $script:Settings.NotifyOnUploadComplete) {
                     if ($fInfo.TotalBytes -ge $minBytes -or $fInfo.TotalItems -gt 1) {
-                        $sizeStr = if ($fInfo.TotalBytes -gt 0) { " (" + (Format-LocalByteSize $fInfo.TotalBytes) + ")" } else { "" }
-                        $itemsStr = if ($fInfo.TotalItems -gt 0) { " (" + [string][char]0x2022 + " $($fInfo.TotalItems) items)" } else { "" }
                         try {
-                            $notifyIcon.ShowBalloonTip(4000, "NS Cloud Drive - Folder Upload Complete", "Folder `"$($fInfo.FolderName)`"$sizeStr$itemsStr was successfully uploaded and verified on $($fInfo.ProviderName).", [System.Windows.Forms.ToolTipIcon]::None)
+                            $rc = Format-ReliefNotification -Kind 'folder_complete' -Name ([string]$fInfo.FolderName) -Provider ([string]$fInfo.ProviderName) -FileCount ([int]$fInfo.TotalItems) -Bytes ([int64]$fInfo.TotalBytes)
+                            $notifyIcon.ShowBalloonTip(4500, [string]$rc.Title, [string]$rc.Body, [System.Windows.Forms.ToolTipIcon]::None)
                         } catch { }
                     }
                 }
@@ -13979,8 +14210,8 @@ function Update-LiveTransferActivity {
                     if (Test-AndSetNotifiedEventKey "$dedupKey:Completed") {
                         Add-TransferNotificationEvent -JobId '' -BatchId '' -BatchName '' -FileName $prev.FileName -DriveLetter $prev.Drive -ProviderName $prev.ProviderName -FileSizeBytes $prev.FileSize -BytesTransferred $prev.FileSize -Status 'Completed and remotely confirmed' -Error '' -VerificationType 'Remote confirmation verified'
                         try {
-                            $sizeStr = if ($prev.FileSize -gt 0) { " (" + (Format-LocalByteSize $prev.FileSize) + ")" } else { "" }
-                            $notifyIcon.ShowBalloonTip(4000, "NS Cloud Drive - Upload Complete", "File `"$($prev.FileName)`"$sizeStr was successfully uploaded and verified on $($prev.ProviderName).", [System.Windows.Forms.ToolTipIcon]::None)
+                            $rc = Format-ReliefNotification -Kind 'file_complete' -Name ([string]$prev.FileName) -Provider ([string]$prev.ProviderName) -Bytes ([int64]$prev.FileSize)
+                            $notifyIcon.ShowBalloonTip(4500, [string]$rc.Title, [string]$rc.Body, [System.Windows.Forms.ToolTipIcon]::None)
                         } catch { }
                     }
                 }

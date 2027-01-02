@@ -143,6 +143,8 @@ function Get-DefaultSettings {
         ShowUpdateDetailsByDefault = $true
         UpdateChannel = 'stable'
         DismissedStarPrompt = $false
+        DismissedSetupChecklist = $false
+        SetupChecklistCelebrated = $false
 
         # Mobile Companion & QR Pairing (off by default, LAN-only unless tunnel configured)
         CompanionEnabled = $false
@@ -263,6 +265,8 @@ function Get-NSCloudDriveSettings {
             ShowUpdateDetailsByDefault = if ($json.PSObject.Properties['ShowUpdateDetailsByDefault'] -and $null -ne $json.ShowUpdateDetailsByDefault) { [bool]$json.ShowUpdateDetailsByDefault } else { $defaults.ShowUpdateDetailsByDefault }
             UpdateChannel = if ($json.PSObject.Properties['UpdateChannel'] -and [string]$json.UpdateChannel -in @('stable', 'prerelease')) { [string]$json.UpdateChannel } else { $defaults.UpdateChannel }
             DismissedStarPrompt = if ($json.PSObject.Properties['DismissedStarPrompt'] -and $null -ne $json.DismissedStarPrompt) { [bool]$json.DismissedStarPrompt } else { $defaults.DismissedStarPrompt }
+            DismissedSetupChecklist = if ($json.PSObject.Properties['DismissedSetupChecklist'] -and $null -ne $json.DismissedSetupChecklist) { [bool]$json.DismissedSetupChecklist } else { $defaults.DismissedSetupChecklist }
+            SetupChecklistCelebrated = if ($json.PSObject.Properties['SetupChecklistCelebrated'] -and $null -ne $json.SetupChecklistCelebrated) { [bool]$json.SetupChecklistCelebrated } else { $defaults.SetupChecklistCelebrated }
 
             # Mobile Companion & QR Pairing
             CompanionEnabled = if ($json.PSObject.Properties['CompanionEnabled'] -and $null -ne $json.CompanionEnabled) { [bool]$json.CompanionEnabled } else { $defaults.CompanionEnabled }
