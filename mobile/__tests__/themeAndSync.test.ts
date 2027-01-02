@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import registryData from '../src/theme/registry.json';
 import {
   listMobileThemes,
   listThemeFamilies,
@@ -29,11 +30,20 @@ describe('Mobile ThemeRegistry', () => {
 
   for (const { id, polarity, colors } of listMobileThemes()) {
     if (polarity !== 'light') continue;
-    it(`keeps ${id} subtle text at 4.5:1 or higher on cards and canvas`, () => {
+    it(`keeps ${id} subtle text at 4.5:1 or higher on cards, canvas and inputs`, () => {
       const text = luminance(colors.subtleForeground);
-      for (const surface of [colors.card, colors.canvas]) {
+      for (const surface of [colors.card, colors.canvas, colors.input]) {
         expect((luminance(surface) + 0.05) / (text + 0.05)).toBeGreaterThanOrEqual(4.5);
       }
+    });
+  }
+
+  for (const { id, polarity, desktopPalette } of registryData.themes) {
+    if (polarity !== 'light') continue;
+    it(`keeps the ${id} desktop analytics badge at 4.5:1 or higher`, () => {
+      const text = luminance(desktopPalette.TextMuted);
+      const background = luminance(desktopPalette.ButtonBg);
+      expect((background + 0.05) / (text + 0.05)).toBeGreaterThanOrEqual(4.5);
     });
   }
 
