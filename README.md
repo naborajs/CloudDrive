@@ -374,15 +374,28 @@ flowchart TD
 
 ## Quick Start, Packaging & Installation
 
-### Option 1: Published Release (Recommended for Stable Users)
+### Option 1: One-Command Install (Recommended — Windows & Linux)
+
+**Windows (PowerShell — auto-detects Windows 10 / 11 / 12 & architecture, verifies SHA-256):**
+```powershell
+irm https://raw.githubusercontent.com/naborajs/CloudDrive/main/scripts/install-windows.ps1 | iex
+```
+*(Supports `-DryRun`, `-InstallDir`, `-NoShortcut`, and `-NoLaunch` when run from disk.)*
+
+**Linux (Terminal — auto-installs dependencies & launchers):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/naborajs/CloudDrive/main/scripts/install-linux.sh | bash
+```
+
+### Option 2: Published Release (Manual Download)
 1. Open **[Releases Latest](https://github.com/naborajs/CloudDrive/releases/latest)** (**`v2.2.13`**).
 2. Download **`NSCloudDrive-v2.2.13-Windows-x64.zip`** and extract it to any folder (e.g. `C:\Tools\NSCloudDrive`).
 3. Double-click **`NSCloudDrive.exe`** to launch the dashboard.
 
-### Option 2: Native Executable Launcher (For Cloned Repository)
+### Option 3: Native Executable Launcher (For Cloned Repository)
 If you have cloned this repository, simply double-click **[`NSCloudDrive.exe`](NSCloudDrive.exe)** located directly in the root directory.
 
-### Option 3: Windows Command Prompt / PowerShell Terminal
+### Option 4: Windows Command Prompt / PowerShell Terminal
 ```cmd
 .\NSCloudDrive.cmd
 ```
@@ -390,7 +403,7 @@ If you have cloned this repository, simply double-click **[`NSCloudDrive.exe`](N
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\src\NSCloudDrive.ps1
 ```
 
-### Option 4: Linux CLI & Daemon Setup (From Repository or Linux Tarball)
+### Option 5: Linux CLI & Daemon Setup (From Repository or Linux Tarball)
 ```bash
 bash ./scripts/install-linux.sh
 nsclouddrive status
@@ -561,10 +574,19 @@ Because **NS Cloud Drive is free, open-source software (GPLv3)** (see [License &
   - No third-party ad trackers, analytics SDKs, or behavioral profiling
 - **Endpoint & Backend:** Heartbeats post directly to our self-hosted aggregate endpoint (`https://api.naborajs.me/functions/v1/clouddrive-ping`), stored inside an isolated `clouddrive` Postgres schema with Row-Level Security enabled (`anon`/`authenticated` access blocked). The public stats endpoint (`clouddrive-stats`) exposes **only aggregate integer totals** for the README badges above (`binary downloads` excluding `.sha256` checksum files via hourly GitHub Releases snapshots, `active installs` with burst/test noise quarantined, `returning users` seen on 2+ distinct UTC days, and `active users (7d)`). CI environments (`CI`, `GITHUB_ACTIONS`, `TF_BUILD`) are automatically suppressed.
 - **How to Disable (Your Choice Anytime):**
-  - Uncheck **Options → General → "Share anonymous usage count (install ID hash, app version, OS only)"**, **or**
+  - Uncheck **Options → Privacy, Data & Updates → "Share anonymous usage count (install ID hash, app version, OS only)"**, **or**
   - Set `AnonymousTelemetry` to `false` in `settings.json`, **or**
   - Set environment variable `NSCD_NO_TELEMETRY=1` or `DO_NOT_TRACK=1`.
   - When disabled, zero telemetry requests are made and the app functions identically.
+
+### Local-First Weekly Greeting, Bandwidth Ledger & Leaderboard (Phase 1)
+
+NS Cloud Drive now tracks numeric-only bandwidth and verified-storage totals **strictly locally** inside `usage-ledger.json` (zero filenames, paths, hashes, or emails):
+
+- **Low-SSD-wear writes:** Counters update in memory and flush atomically **at most once every 5 minutes when dirty**, or on window close / exit. Nothing writes while idle.
+- **Weekly Greeting Card:** Appears once per ISO week when you open the UI (configurable/disableable in **Options → Privacy, Data & Updates**).
+- **Upgraded Analytics & New `Leaderboard` Tab:** View your 7-day Up/Down bandwidth mini-bars and preview your **Bandwidth Transferred** and **Storage Managed** cards locally under all 8 Desktop themes (**0 extra background RAM**).
+- **Opt-In by Default:** `ShareLeaderboardStats` defaults to `false` (Phase 1 sends **zero** leaderboard requests to any server). Public display names automatically block email addresses and default to an anonymous alias (e.g., `Swift Otter #4821`). Use **Reset Local Usage Stats** anytime to delete the local ledger.
 
 <p align="center">
   <img src="assets/screenshots/04_logs_diagnostics.png" alt="NS Cloud Drive - Security Audit & Diagnostic Logs" width="900" />

@@ -137,6 +137,11 @@ function Get-DefaultSettings {
         TelemetryIncludeAppStats = $false
         SendCrashDiagnostics = $false
 
+        # Local Weekly Greeting & Opt-In Leaderboard (Phase 1 local-only; sharing OFF by default)
+        ShowWeeklyGreetingCard = $true
+        ShareLeaderboardStats = $false
+        LeaderboardDisplayName = ''
+
         # Updates & Community
         AutoCheckUpdates = $true
         UpdateCheckIntervalHours = 4
@@ -258,6 +263,11 @@ function Get-NSCloudDriveSettings {
             AnonymousTelemetry = if ($json.PSObject.Properties['AnonymousTelemetry'] -and $null -ne $json.AnonymousTelemetry) { [bool]$json.AnonymousTelemetry } else { $defaults.AnonymousTelemetry }
             TelemetryIncludeAppStats = if ($json.PSObject.Properties['TelemetryIncludeAppStats'] -and $null -ne $json.TelemetryIncludeAppStats) { [bool]$json.TelemetryIncludeAppStats } else { $defaults.TelemetryIncludeAppStats }
             SendCrashDiagnostics = if ($json.PSObject.Properties['SendCrashDiagnostics'] -and $null -ne $json.SendCrashDiagnostics) { [bool]$json.SendCrashDiagnostics } else { $defaults.SendCrashDiagnostics }
+
+            # Local Weekly Greeting & Opt-In Leaderboard (Phase 1 local-only; sharing OFF by default)
+            ShowWeeklyGreetingCard = if ($json.PSObject.Properties['ShowWeeklyGreetingCard'] -and $null -ne $json.ShowWeeklyGreetingCard) { [bool]$json.ShowWeeklyGreetingCard } else { $defaults.ShowWeeklyGreetingCard }
+            ShareLeaderboardStats = if ($json.PSObject.Properties['ShareLeaderboardStats'] -and $null -ne $json.ShareLeaderboardStats) { [bool]$json.ShareLeaderboardStats } else { $defaults.ShareLeaderboardStats }
+            LeaderboardDisplayName = if ($json.PSObject.Properties['LeaderboardDisplayName'] -and $null -ne $json.LeaderboardDisplayName) { ([string]$json.LeaderboardDisplayName).Trim() } else { $defaults.LeaderboardDisplayName }
 
             # Updates & Community
             AutoCheckUpdates = if ($json.PSObject.Properties['AutoCheckUpdates'] -and $null -ne $json.AutoCheckUpdates) { [bool]$json.AutoCheckUpdates } else { $defaults.AutoCheckUpdates }

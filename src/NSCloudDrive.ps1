@@ -192,6 +192,7 @@ function Invoke-MemoryTrim {
 . (Join-Path $PSScriptRoot 'services\UpdateCheckerService.ps1')
 . (Join-Path $PSScriptRoot 'services\HabitProgressService.ps1')
 . (Join-Path $PSScriptRoot 'services\MilestonesAndRecapService.ps1')
+. (Join-Path $PSScriptRoot 'services\UsageLedgerService.ps1')
 . (Join-Path $PSScriptRoot 'services\IssueReporterService.ps1')
 . (Join-Path $PSScriptRoot 'services\CompanionPairingService.ps1')
 . (Join-Path $PSScriptRoot 'services\VirtualDriveManager.ps1')
@@ -1275,6 +1276,9 @@ $navTopStack.Children.Add($navOptionsItem.Button) | Out-Null
 
 $navAnalyticsItem = New-NavButton ([string][char]0x2197) 'Analytics' $false
 $navTopStack.Children.Add($navAnalyticsItem.Button) | Out-Null
+
+$navLeaderboardItem = New-NavButton ([string][char]0x2605) 'Leaderboard' $false
+$navTopStack.Children.Add($navLeaderboardItem.Button) | Out-Null
 
 $navLogsItem = New-NavButton ([string][char]0x2261) 'Logs' $false
 $navTopStack.Children.Add($navLogsItem.Button) | Out-Null
@@ -4085,10 +4089,140 @@ try {
 
 $privacyStack.Children.Add($rowUpdates) | Out-Null
 
+# 6. Weekly Greeting Card & Opt-In Community Leaderboard (Phase 1: 100% local, zero server calls)
+$leaderboardDiv = [System.Windows.Controls.Border]::new()
+$leaderboardDiv.Height = 1
+$leaderboardDiv.Margin = [System.Windows.Thickness]::new(0, 10, 0, 10)
+$leaderboardDiv.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
+$privacyStack.Children.Add($leaderboardDiv) | Out-Null
+
+$lbSettingsTitle = New-Label 'Weekly Greeting & Community Leaderboard (Local-First)' 12 $script:Palette.TextPrimary $true
+$lbSettingsTitle.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+$privacyStack.Children.Add($lbSettingsTitle) | Out-Null
+
+$optWeeklyGreetingChk = [System.Windows.Controls.CheckBox]::new()
+$optWeeklyGreetingChk.Content = 'Show Weekly Greeting Card when opening the app (once per week)'
+$optWeeklyGreetingChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optWeeklyGreetingChk.IsChecked = if ($script:Settings.Contains('ShowWeeklyGreetingCard')) { [bool]$script:Settings.ShowWeeklyGreetingCard } else { $true }
+$optWeeklyGreetingChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
+$privacyStack.Children.Add($optWeeklyGreetingChk) | Out-Null
+
+$optLeaderboardShareChk = [System.Windows.Controls.CheckBox]::new()
+$optLeaderboardShareChk.Content = 'Share anonymous totals on Community Leaderboard (opt-in, off by default)'
+$optLeaderboardShareChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optLeaderboardShareChk.IsChecked = if ($script:Settings.Contains('ShareLeaderboardStats')) { [bool]$script:Settings.ShareLeaderboardStats } else { $false }
+$optLeaderboardShareChk.Margin = [System.Windows.Thickness]::new(0, 0, 0, 2)
+$privacyStack.Children.Add($optLeaderboardShareChk) | Out-Null
+
+$optLbNote = New-Label 'Phase 1 runs 100% locally (zero uploads). When enabled in Phase 2, only { storageBytes, bandwidthBytes, safeAlias } would be shared.' 10 $script:Palette.TextSecondary
+$optLbNote.Margin = [System.Windows.Thickness]::new(22, 0, 0, 8)
+$optLbNote.TextWrapping = 'Wrap'
+$privacyStack.Children.Add($optLbNote) | Out-Null
+
+$rowLbAlias = [System.Windows.Controls.WrapPanel]::new()
+$rowLbAlias.Margin = [System.Windows.Thickness]::new(0, 2, 0, 8)
+$lbAliasLbl = New-Label 'Public display name (emails blocked):' 11 $script:Palette.TextPrimary
+$lbAliasLbl.VerticalAlignment = 'Center'
+$lbAliasLbl.Margin = [System.Windows.Thickness]::new(0, 0, 8, 4)
+$rowLbAlias.Children.Add($lbAliasLbl) | Out-Null
+
+$optLbAliasBox = [System.Windows.Controls.TextBox]::new()
+$optLbAliasBox.Width = 180
+$optLbAliasBox.Height = 28
+$optLbAliasBox.VerticalContentAlignment = 'Center'
+$optLbAliasBox.Padding = [System.Windows.Thickness]::new(6, 0, 6, 0)
+$optLbAliasBox.Margin = [System.Windows.Thickness]::new(0, 0, 8, 4)
+$optLbAliasBox.Text = if ($script:Settings.Contains('LeaderboardDisplayName')) { [string]$script:Settings.LeaderboardDisplayName } else { '' }
+$rowLbAlias.Children.Add($optLbAliasBox) | Out-Null
+
+$optLbAliasSaveBtn = [System.Windows.Controls.Button]::new()
+$optLbAliasSaveBtn.Content = 'Save Name'
+$optLbAliasSaveBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+$optLbAliasSaveBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 4)
+$optLbAliasSaveBtn.FontSize = 11
+$optLbAliasSaveBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$optLbAliasSaveBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$optLbAliasSaveBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optLbAliasSaveBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$optLbAliasSaveBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$rowLbAlias.Children.Add($optLbAliasSaveBtn) | Out-Null
+
+$optLbResetStatsBtn = [System.Windows.Controls.Button]::new()
+$optLbResetStatsBtn.Content = 'Reset Local Usage Stats'
+$optLbResetStatsBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+$optLbResetStatsBtn.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+$optLbResetStatsBtn.FontSize = 11
+$optLbResetStatsBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$optLbResetStatsBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$optLbResetStatsBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optLbResetStatsBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$optLbResetStatsBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$rowLbAlias.Children.Add($optLbResetStatsBtn) | Out-Null
+$privacyStack.Children.Add($rowLbAlias) | Out-Null
+
 $optPrivacyStatusLabel = New-Label '' 11 '#4ADE80'
 $optPrivacyStatusLabel.Margin = [System.Windows.Thickness]::new(0, 4, 0, 0)
 $optPrivacyStatusLabel.TextWrapping = 'Wrap'
 $privacyStack.Children.Add($optPrivacyStatusLabel) | Out-Null
+
+$optWeeklyGreetingChk.Add_Click({
+    try {
+        $script:Settings['ShowWeeklyGreetingCard'] = ($optWeeklyGreetingChk.IsChecked -eq $true)
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $optPrivacyStatusLabel.Text = if ($script:Settings['ShowWeeklyGreetingCard']) { 'Weekly Greeting Card enabled (once per ISO week).' } else { 'Weekly Greeting Card disabled.' }
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to save preference: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optLeaderboardShareChk.Add_Click({
+    try {
+        $script:Settings['ShareLeaderboardStats'] = ($optLeaderboardShareChk.IsChecked -eq $true)
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $optPrivacyStatusLabel.Text = if ($script:Settings['ShareLeaderboardStats']) { 'Saved opt-in preference. Phase 1 stays 100% local until server sync launches.' } else { 'Leaderboard sharing disabled. All stats remain strictly on this device.' }
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+        if (Get-Command Update-LeaderboardView -ErrorAction SilentlyContinue) { Update-LeaderboardView }
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to save preference: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optLbAliasSaveBtn.Add_Click({
+    try {
+        $rawAlias = [string]$optLbAliasBox.Text
+        $safeAlias = if (Get-Command Get-SafeLeaderboardAlias -ErrorAction SilentlyContinue) {
+            Get-SafeLeaderboardAlias -RequestedName $rawAlias
+        } else {
+            $rawAlias.Trim()
+        }
+        $blockedEmail = ($rawAlias -match '@')
+        $script:Settings['LeaderboardDisplayName'] = if ([string]::IsNullOrWhiteSpace($rawAlias) -or $blockedEmail) { '' } else { $safeAlias }
+        $optLbAliasBox.Text = $script:Settings['LeaderboardDisplayName']
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $optPrivacyStatusLabel.Text = if ($blockedEmail) { "Emails are blocked for privacy. Using anonymous alias: $safeAlias" } else { "Display name saved: $safeAlias" }
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+        if (Get-Command Update-LeaderboardView -ErrorAction SilentlyContinue) { Update-LeaderboardView }
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to save display name: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optLbResetStatsBtn.Add_Click({
+    try {
+        if (Get-Command Reset-UsageLedger -ErrorAction SilentlyContinue) { Reset-UsageLedger }
+        if (Get-Command Update-AnalyticsBandwidthCard -ErrorAction SilentlyContinue) { Update-AnalyticsBandwidthCard }
+        if (Get-Command Update-LeaderboardView -ErrorAction SilentlyContinue) { Update-LeaderboardView }
+        $optPrivacyStatusLabel.Text = 'Local usage ledger cleared (0 bytes, zero server calls).'
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to reset usage stats: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
 
 $optTelemetryStatsChk.Add_Click({
     try {
@@ -5917,6 +6051,78 @@ $recapMonthBtn.Add_Click({ Update-AnalyticsLoopRecap -Period 'month' })
 $recapYearBtn.Add_Click({ Update-AnalyticsLoopRecap -Period 'year' })
 Update-AnalyticsLoopRecap -Period 'month'
 
+# Card 7b: Weekly Bandwidth & Local Usage Ledger (coalesced writes, zero server calls)
+$analyticsBwCard = New-AnalyticsCard 'Weekly Bandwidth (Local Ledger)' '#10B981'
+$analyticsContent.Children.Add($analyticsBwCard.Card) | Out-Null
+
+$bwMetricsLine = New-AnalyticsRow $analyticsBwCard.Stack 'Uploaded: 0 B  |  Downloaded: 0 B  |  7-day Total: 0 B  |  Peak: --'
+$bwBarsGrid = [System.Windows.Controls.Primitives.UniformGrid]::new()
+$bwBarsGrid.Columns = 7
+$bwBarsGrid.Margin = [System.Windows.Thickness]::new(0, 8, 0, 2)
+$analyticsBwCard.Stack.Children.Add($bwBarsGrid) | Out-Null
+$script:AnalyticsBwBarItems = @()
+for ($bi = 0; $bi -lt 7; $bi++) {
+    $colStack = [System.Windows.Controls.StackPanel]::new()
+    $colStack.Margin = [System.Windows.Thickness]::new(3, 0, 3, 0)
+    $barHost = [System.Windows.Controls.Border]::new()
+    $barHost.Height = 44
+    $barHost.CornerRadius = [System.Windows.CornerRadius]::new(4)
+    $barHost.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+    $barHost.VerticalAlignment = 'Bottom'
+    $barFill = [System.Windows.Controls.Border]::new()
+    $barFill.Height = 3
+    $barFill.CornerRadius = [System.Windows.CornerRadius]::new(4)
+    $barFill.VerticalAlignment = 'Bottom'
+    $barFill.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
+    $barHost.Child = $barFill
+    $colLbl = New-Label '--' 9.5 $script:Palette.TextMuted
+    $colLbl.HorizontalAlignment = 'Center'
+    $colLbl.Margin = [System.Windows.Thickness]::new(0, 3, 0, 0)
+    $colStack.Children.Add($barHost) | Out-Null
+    $colStack.Children.Add($colLbl) | Out-Null
+    $bwBarsGrid.Children.Add($colStack) | Out-Null
+    $script:AnalyticsBwBarItems += @{ Host = $barHost; Fill = $barFill; Label = $colLbl }
+}
+
+$bwStorageNote = New-Label 'Stored locally in usage-ledger.json (flushed at most every 5 min when changed). Zero filenames or paths saved.' 10 $script:Palette.TextSecondary
+$bwStorageNote.Margin = [System.Windows.Thickness]::new(0, 6, 0, 0)
+$bwStorageNote.TextWrapping = 'Wrap'
+$analyticsBwCard.Stack.Children.Add($bwStorageNote) | Out-Null
+
+function Update-AnalyticsBandwidthCard {
+    try {
+        if (-not (Get-Command Get-UsageWeeklySnapshot -ErrorAction SilentlyContinue)) { return }
+        if (Get-Command Get-ProtectedSavedSummary -ErrorAction SilentlyContinue) {
+            $sum = Get-ProtectedSavedSummary -Settings $script:Settings
+            if ($sum) {
+                Update-UsageStorageMetrics -VerifiedBackedUpBytes ([int64]$sum.TotalBackedUpBytes) -DuplicatesSavedBytes ([int64]$sum.DuplicatesSavedBytes) -CacheReclaimedBytes ([int64]$sum.CacheReclaimedBytes)
+            }
+        }
+        $snap = Get-UsageWeeklySnapshot
+        $uTxt = Format-UsageBytes -Bytes ([int64]$snap.WeekUploadedBytes)
+        $dTxt = Format-UsageBytes -Bytes ([int64]$snap.WeekDownloadedBytes)
+        $tTxt = Format-UsageBytes -Bytes ([int64]$snap.WeekTotalBytes)
+        $pTxt = if ($snap.PeakDayBytes -gt 0) { "$($snap.PeakDay) ($(Format-UsageBytes -Bytes ([int64]$snap.PeakDayBytes)))" } else { '--' }
+        $bwMetricsLine.Text = "Uploaded: $uTxt  |  Downloaded: $dTxt  |  7-day Total: $tTxt  |  Peak: $pTxt"
+
+        $maxDay = [int64]1
+        foreach ($pt in $snap.DailySeries) {
+            if ([int64]$pt.TotalBytes -gt $maxDay) { $maxDay = [int64]$pt.TotalBytes }
+        }
+        for ($i = 0; $i -lt 7 -and $i -lt $snap.DailySeries.Count; $i++) {
+            $pt = $snap.DailySeries[$i]
+            $item = $script:AnalyticsBwBarItems[$i]
+            $item.Label.Text = [string]$pt.Label
+            $ratio = if ($pt.TotalBytes -gt 0) { [Math]::Min(1.0, ([double]$pt.TotalBytes / [double]$maxDay)) } else { 0.0 }
+            $item.Fill.Height = [Math]::Max(3.0, [Math]::Round(42.0 * $ratio, 1))
+            $item.Fill.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($(if ($pt.TotalBytes -gt 0) { $script:Palette.Accent } else { $script:Palette.CardBorder }))
+            $item.Host.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+            $item.Label.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextMuted)
+        }
+    } catch { }
+}
+Update-AnalyticsBandwidthCard
+
 $analyticsTransferRoute = New-Label ("Source: Local SSD Cache (D:\CloudCache) " + [char]0x2192 + " Destination: Cloud Storage") 12 $script:Palette.TextPrimary $true
 $analyticsTransferRoute.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
 $analyticsTransferCard.Stack.Children.Add($analyticsTransferRoute) | Out-Null
@@ -6563,9 +6769,11 @@ function Show-AnalyticsView {
     $disksView.Visibility = [System.Windows.Visibility]::Collapsed
     $optionsView.Visibility = [System.Windows.Visibility]::Collapsed
     $helpView.Visibility = [System.Windows.Visibility]::Collapsed
+    $leaderboardView.Visibility = [System.Windows.Visibility]::Collapsed
     $analyticsView.Visibility = [System.Windows.Visibility]::Visible
     $logsView.Visibility = [System.Windows.Visibility]::Collapsed
     Stop-LogsViewLoad
+    if (Get-Command Update-AnalyticsBandwidthCard -ErrorAction SilentlyContinue) { Update-AnalyticsBandwidthCard }
     Update-NavActiveState
 
     # If no snapshot has been captured, show landing card and hide diagnostic cards.
@@ -7095,6 +7303,7 @@ function Show-LogsView {
     $optionsView.Visibility = [System.Windows.Visibility]::Collapsed
     $helpView.Visibility = [System.Windows.Visibility]::Collapsed
     $analyticsView.Visibility = [System.Windows.Visibility]::Collapsed
+    $leaderboardView.Visibility = [System.Windows.Visibility]::Collapsed
     $logsView.Visibility = [System.Windows.Visibility]::Visible
     Stop-AnalyticsCollection
     $script:AnalyticsStorageLastStarted = [DateTime]::MinValue
@@ -7102,6 +7311,335 @@ function Show-LogsView {
     $script:LogsPageOffset = 0
     Update-LogsViewContent
 }
+
+# ------------------------------------------------------------------------------
+# LEADERBOARD VIEW (Phase 1: 100% Local Preview -- Zero Server Calls, Zero Idle RAM)
+# ------------------------------------------------------------------------------
+$leaderboardView = [System.Windows.Controls.DockPanel]::new()
+$leaderboardView.Margin = [System.Windows.Thickness]::new(18, 16, 18, 16)
+$leaderboardView.Visibility = [System.Windows.Visibility]::Collapsed
+$leaderboardView.LastChildFill = $true
+$lbTranslate = [System.Windows.Media.TranslateTransform]::new(0, 0)
+$leaderboardView.RenderTransform = $lbTranslate
+$mainArea.Children.Add($leaderboardView) | Out-Null
+
+$lbHeader = [System.Windows.Controls.DockPanel]::new()
+[System.Windows.Controls.DockPanel]::SetDock($lbHeader, 'Top')
+$lbHeader.Margin = [System.Windows.Thickness]::new(0, 0, 0, 14)
+$leaderboardView.Children.Add($lbHeader) | Out-Null
+
+$lbBackBtn = [System.Windows.Controls.Button]::new()
+$lbBackBtn.Content = 'Back to Disks'
+$lbBackBtn.Padding = [System.Windows.Thickness]::new(12, 6, 12, 6)
+$lbBackBtn.FontSize = 11.5
+$lbBackBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$lbBackBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$lbBackBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$lbBackBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$lbBackBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+[System.Windows.Controls.DockPanel]::SetDock($lbBackBtn, 'Right')
+$lbHeader.Children.Add($lbBackBtn) | Out-Null
+
+$lbTitleStack = [System.Windows.Controls.StackPanel]::new()
+$lbTitleRow = [System.Windows.Controls.StackPanel]::new()
+$lbTitleRow.Orientation = 'Horizontal'
+$lbMainTitle = New-Label 'Leaderboard' 20 $script:Palette.TextPrimary $true
+$lbModeBadge = [System.Windows.Controls.Border]::new()
+$lbModeBadge.CornerRadius = [System.Windows.CornerRadius]::new(999)
+$lbModeBadge.Padding = [System.Windows.Thickness]::new(8, 2, 8, 2)
+$lbModeBadge.Margin = [System.Windows.Thickness]::new(10, 0, 0, 0)
+$lbModeBadge.VerticalAlignment = 'Center'
+$lbModeBadge.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$lbModeBadgeTxt = New-Label 'Local Only - Not Shared' 10 $script:Palette.PillWarning $true
+$lbModeBadge.Child = $lbModeBadgeTxt
+$lbTitleRow.Children.Add($lbMainTitle) | Out-Null
+$lbTitleRow.Children.Add($lbModeBadge) | Out-Null
+$lbSubTitle = New-Label 'Preview your Bandwidth & Storage cards locally. Zero server calls until Phase 2 opt-in launches.' 11.5 $script:Palette.TextSecondary
+$lbSubTitle.Margin = [System.Windows.Thickness]::new(0, 2, 0, 0)
+$lbTitleStack.Children.Add($lbTitleRow) | Out-Null
+$lbTitleStack.Children.Add($lbSubTitle) | Out-Null
+$lbHeader.Children.Add($lbTitleStack) | Out-Null
+
+$lbScroll = [System.Windows.Controls.ScrollViewer]::new()
+$lbScroll.VerticalScrollBarVisibility = 'Auto'
+$lbContent = [System.Windows.Controls.StackPanel]::new()
+$lbScroll.Content = $lbContent
+$leaderboardView.Children.Add($lbScroll) | Out-Null
+
+$lbHeroCard = [System.Windows.Controls.Border]::new()
+$lbHeroCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$lbHeroCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
+$lbHeroCard.BorderThickness = [System.Windows.Thickness]::new(1.5)
+$lbHeroCard.CornerRadius = [System.Windows.CornerRadius]::new(10)
+$lbHeroCard.Padding = [System.Windows.Thickness]::new(18, 14, 18, 14)
+$lbHeroCard.Margin = [System.Windows.Thickness]::new(0, 0, 0, 14)
+$lbContent.Children.Add($lbHeroCard) | Out-Null
+
+$lbHeroDock = [System.Windows.Controls.DockPanel]::new()
+$lbHeroCard.Child = $lbHeroDock
+$lbHeroImg = New-LoopMascotImage -Pose 'thank-you' -Size 62 -DecodeWidth 128
+$lbHeroImg.Margin = [System.Windows.Thickness]::new(0, 0, 14, 0)
+[System.Windows.Controls.DockPanel]::SetDock($lbHeroImg, 'Left')
+$lbHeroDock.Children.Add($lbHeroImg) | Out-Null
+
+$lbHeroRight = [System.Windows.Controls.StackPanel]::new()
+$lbHeroRight.VerticalAlignment = 'Center'
+[System.Windows.Controls.DockPanel]::SetDock($lbHeroRight, 'Right')
+$lbEditNameBtn = [System.Windows.Controls.Button]::new()
+$lbEditNameBtn.Content = 'Change Name in Options'
+$lbEditNameBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$lbEditNameBtn.FontSize = 11
+$lbEditNameBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$lbEditNameBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$lbEditNameBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$lbEditNameBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$lbEditNameBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$lbHeroRight.Children.Add($lbEditNameBtn) | Out-Null
+$lbHeroDock.Children.Add($lbHeroRight) | Out-Null
+
+$lbHeroText = [System.Windows.Controls.StackPanel]::new()
+$lbHeroText.VerticalAlignment = 'Center'
+$lbAliasLabel = New-Label 'Swift Otter' 16 $script:Palette.TextPrimary $true
+$lbHeroMeta = New-Label 'Your personal local card -- change alias anytime in Options > Privacy.' 11 $script:Palette.TextSecondary
+$lbHeroStats = New-Label 'Bandwidth: 0 B  |  Verified Storage: 0 B  |  Dedup Saved: 0 B' 11.5 $script:Palette.PillConnected $true
+$lbHeroStats.Margin = [System.Windows.Thickness]::new(0, 4, 0, 0)
+$lbHeroText.Children.Add($lbAliasLabel) | Out-Null
+$lbHeroText.Children.Add($lbHeroMeta) | Out-Null
+$lbHeroText.Children.Add($lbHeroStats) | Out-Null
+$lbHeroDock.Children.Add($lbHeroText) | Out-Null
+
+$lbBoardsGrid = [System.Windows.Controls.Primitives.UniformGrid]::new()
+$lbBoardsGrid.Columns = 2
+$lbContent.Children.Add($lbBoardsGrid) | Out-Null
+
+$lbBwCard = [System.Windows.Controls.Border]::new()
+$lbBwCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$lbBwCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
+$lbBwCard.BorderThickness = [System.Windows.Thickness]::new(1)
+$lbBwCard.CornerRadius = [System.Windows.CornerRadius]::new(8)
+$lbBwCard.Padding = [System.Windows.Thickness]::new(16)
+$lbBwCard.Margin = [System.Windows.Thickness]::new(0, 0, 7, 0)
+$lbBwStack = [System.Windows.Controls.StackPanel]::new()
+$lbBwCard.Child = $lbBwStack
+$lbBwTitle = New-Label 'Bandwidth Transferred' 14 $script:Palette.TextPrimary $true
+$lbBwValue = New-Label '0 B' 26 $script:Palette.Accent $true
+$lbBwValue.Margin = [System.Windows.Thickness]::new(0, 4, 0, 2)
+$lbBwSub = New-Label 'Lifetime local Up + Down total' 11 $script:Palette.TextSecondary
+$lbBwTier = New-Label 'Next milestone: 100 MB' 11 $script:Palette.PillMounted $true
+$lbBwTier.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+$lbBwStack.Children.Add($lbBwTitle) | Out-Null
+$lbBwStack.Children.Add($lbBwValue) | Out-Null
+$lbBwStack.Children.Add($lbBwSub) | Out-Null
+$lbBwStack.Children.Add($lbBwTier) | Out-Null
+$lbBoardsGrid.Children.Add($lbBwCard) | Out-Null
+
+$lbStCard = [System.Windows.Controls.Border]::new()
+$lbStCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$lbStCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
+$lbStCard.BorderThickness = [System.Windows.Thickness]::new(1)
+$lbStCard.CornerRadius = [System.Windows.CornerRadius]::new(8)
+$lbStCard.Padding = [System.Windows.Thickness]::new(16)
+$lbStCard.Margin = [System.Windows.Thickness]::new(7, 0, 0, 0)
+$lbStStack = [System.Windows.Controls.StackPanel]::new()
+$lbStCard.Child = $lbStStack
+$lbStTitle = New-Label 'Storage Managed' 14 $script:Palette.TextPrimary $true
+$lbStValue = New-Label '0 B' 26 $script:Palette.PillConnected $true
+$lbStValue.Margin = [System.Windows.Thickness]::new(0, 4, 0, 2)
+$lbStSub = New-Label 'Verified backed-up bytes across your clouds' 11 $script:Palette.TextSecondary
+$lbStTier = New-Label 'Next milestone: 1 GB' 11 $script:Palette.PillMounted $true
+$lbStTier.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+$lbStStack.Children.Add($lbStTitle) | Out-Null
+$lbStStack.Children.Add($lbStValue) | Out-Null
+$lbStStack.Children.Add($lbStSub) | Out-Null
+$lbStStack.Children.Add($lbStTier) | Out-Null
+$lbBoardsGrid.Children.Add($lbStCard) | Out-Null
+
+function Get-NextTierLabel {
+    param([int64]$Bytes)
+    $tiers = @(
+        @{ Name = '100 MB'; Bytes = 104857600L },
+        @{ Name = '1 GB'; Bytes = 1073741824L },
+        @{ Name = '10 GB'; Bytes = 10737418240L },
+        @{ Name = '50 GB'; Bytes = 53687091200L },
+        @{ Name = '100 GB'; Bytes = 107374182400L },
+        @{ Name = '1 TB'; Bytes = 1099511627776L }
+    )
+    foreach ($t in $tiers) {
+        if ($Bytes -lt [int64]$t.Bytes) { return "Next milestone: $($t.Name)" }
+    }
+    return 'All tiers unlocked!'
+}
+
+function Update-LeaderboardView {
+    try {
+        if (-not (Get-Command Get-UsageWeeklySnapshot -ErrorAction SilentlyContinue)) { return }
+        if (Get-Command Get-ProtectedSavedSummary -ErrorAction SilentlyContinue) {
+            $sum = Get-ProtectedSavedSummary -Settings $script:Settings
+            if ($sum) {
+                Update-UsageStorageMetrics -VerifiedBackedUpBytes ([int64]$sum.TotalBackedUpBytes) -DuplicatesSavedBytes ([int64]$sum.DuplicatesSavedBytes) -CacheReclaimedBytes ([int64]$sum.CacheReclaimedBytes)
+            }
+        }
+        $snap = Get-UsageWeeklySnapshot
+        $rawName = if ($script:Settings.Contains('LeaderboardDisplayName')) { [string]$script:Settings['LeaderboardDisplayName'] } else { '' }
+        $alias = Get-SafeLeaderboardAlias -RequestedName $rawName
+        $optedIn = ($script:Settings.Contains('ShareLeaderboardStats') -and [bool]$script:Settings['ShareLeaderboardStats'])
+
+        $lbAliasLabel.Text = $alias
+        $lbModeBadgeTxt.Text = if ($optedIn) { 'Opt-In Saved (Phase 1 Local)' } else { 'Local Only - Not Shared' }
+        $bwTotal = [Math]::Max([int64]$snap.LifetimeTotalBytes, [int64]$snap.VerifiedBackedUpBytes)
+        $stTotal = [int64]$snap.VerifiedBackedUpBytes
+        $lbBwValue.Text = Format-UsageBytes -Bytes $bwTotal
+        $lbStValue.Text = Format-UsageBytes -Bytes $stTotal
+        $lbBwTier.Text = Get-NextTierLabel -Bytes $bwTotal
+        $lbStTier.Text = Get-NextTierLabel -Bytes $stTotal
+        $lbHeroStats.Text = "Bandwidth: $(Format-UsageBytes -Bytes $bwTotal)  |  Verified Storage: $(Format-UsageBytes -Bytes $stTotal)  |  Dedup Saved: $(Format-UsageBytes -Bytes ([int64]$snap.DuplicatesSavedBytes))"
+    } catch { }
+}
+
+function Show-LeaderboardView {
+    $script:CurrentView = 'Leaderboard'
+    $disksView.Visibility = [System.Windows.Visibility]::Collapsed
+    $optionsView.Visibility = [System.Windows.Visibility]::Collapsed
+    $helpView.Visibility = [System.Windows.Visibility]::Collapsed
+    $analyticsView.Visibility = [System.Windows.Visibility]::Collapsed
+    $logsView.Visibility = [System.Windows.Visibility]::Collapsed
+    $leaderboardView.Visibility = [System.Windows.Visibility]::Visible
+    Stop-AnalyticsCollection
+    Stop-LogsViewLoad
+    $script:AnalyticsStorageLastStarted = [DateTime]::MinValue
+    Update-NavActiveState
+    Update-LeaderboardView
+
+    try {
+        $ease = [System.Windows.Media.Animation.CubicEase]::new()
+        $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+        $fade = [System.Windows.Media.Animation.DoubleAnimation]::new(0.0, 1.0, [TimeSpan]::FromMilliseconds(220))
+        $fade.EasingFunction = $ease
+        $slide = [System.Windows.Media.Animation.DoubleAnimation]::new(14.0, 0.0, [TimeSpan]::FromMilliseconds(240))
+        $slide.EasingFunction = $ease
+        $leaderboardView.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fade)
+        $lbTranslate.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $slide)
+    } catch { }
+}
+
+$lbBackBtn.Add_Click({ Show-DisksView })
+$lbEditNameBtn.Add_Click({ Show-OptionsView })
+
+# ------------------------------------------------------------------------------
+# WEEKLY GREETING CARD (Once per ISO week on app open, lightweight WPF entrance)
+# ------------------------------------------------------------------------------
+$weeklyGreetingOverlay = [System.Windows.Controls.Border]::new()
+$weeklyGreetingOverlay.Visibility = [System.Windows.Visibility]::Collapsed
+$weeklyGreetingOverlay.HorizontalAlignment = 'Right'
+$weeklyGreetingOverlay.VerticalAlignment = 'Bottom'
+$weeklyGreetingOverlay.Width = 370
+$weeklyGreetingOverlay.Margin = [System.Windows.Thickness]::new(0, 0, 20, 20)
+$weeklyGreetingOverlay.CornerRadius = [System.Windows.CornerRadius]::new(12)
+$weeklyGreetingOverlay.BorderThickness = [System.Windows.Thickness]::new(1.5)
+$weeklyGreetingOverlay.Padding = [System.Windows.Thickness]::new(16, 14, 16, 14)
+$weeklyGreetingOverlay.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$weeklyGreetingOverlay.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
+[System.Windows.Controls.Panel]::SetZIndex($weeklyGreetingOverlay, 80)
+$wgTranslate = [System.Windows.Media.TranslateTransform]::new(0, 0)
+$weeklyGreetingOverlay.RenderTransform = $wgTranslate
+$mainArea.Children.Add($weeklyGreetingOverlay) | Out-Null
+
+$wgStack = [System.Windows.Controls.StackPanel]::new()
+$weeklyGreetingOverlay.Child = $wgStack
+
+$wgTopDock = [System.Windows.Controls.DockPanel]::new()
+$wgImg = New-LoopMascotImage -Pose 'monthly-recap' -Size 52 -DecodeWidth 104
+$wgImg.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+[System.Windows.Controls.DockPanel]::SetDock($wgImg, 'Left')
+$wgTopDock.Children.Add($wgImg) | Out-Null
+
+$wgCloseBtn = [System.Windows.Controls.Button]::new()
+$wgCloseBtn.Content = 'X'
+$wgCloseBtn.Width = 24
+$wgCloseBtn.Height = 24
+$wgCloseBtn.FontSize = 10.5
+$wgCloseBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$wgCloseBtn.Background = [System.Windows.Media.Brushes]::Transparent
+$wgCloseBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$wgCloseBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextMuted)
+$wgCloseBtn.VerticalAlignment = 'Top'
+[System.Windows.Controls.DockPanel]::SetDock($wgCloseBtn, 'Right')
+$wgTopDock.Children.Add($wgCloseBtn) | Out-Null
+
+$wgHeadStack = [System.Windows.Controls.StackPanel]::new()
+$wgTitle = New-Label 'Your Weekly Cloud Summary' 14 $script:Palette.TextPrimary $true
+$wgSubtitle = New-Label '100% local -- zero data leaves your PC.' 10.5 $script:Palette.TextSecondary
+$wgHeadStack.Children.Add($wgTitle) | Out-Null
+$wgHeadStack.Children.Add($wgSubtitle) | Out-Null
+$wgTopDock.Children.Add($wgHeadStack) | Out-Null
+$wgStack.Children.Add($wgTopDock) | Out-Null
+
+$wgBody = New-Label 'Storage verified: 0 B  |  Weekly transfer: 0 B' 11.5 $script:Palette.TextPrimary $true
+$wgBody.TextWrapping = 'Wrap'
+$wgBody.Margin = [System.Windows.Thickness]::new(0, 10, 0, 8)
+$wgStack.Children.Add($wgBody) | Out-Null
+
+$wgActions = [System.Windows.Controls.StackPanel]::new()
+$wgActions.Orientation = 'Horizontal'
+$wgLbBtn = [System.Windows.Controls.Button]::new()
+$wgLbBtn.Content = 'Open Leaderboard'
+$wgLbBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$wgLbBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+$wgLbBtn.FontSize = 11
+$wgLbBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$wgLbBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
+$wgLbBtn.Foreground = [System.Windows.Media.Brushes]::White
+$wgLbBtn.BorderThickness = [System.Windows.Thickness]::new(0)
+$wgAnBtn = [System.Windows.Controls.Button]::new()
+$wgAnBtn.Content = 'Analytics'
+$wgAnBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$wgAnBtn.FontSize = 11
+$wgAnBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$wgAnBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$wgAnBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$wgAnBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$wgAnBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$wgActions.Children.Add($wgLbBtn) | Out-Null
+$wgActions.Children.Add($wgAnBtn) | Out-Null
+$wgStack.Children.Add($wgActions) | Out-Null
+
+function Hide-WeeklyGreetingCard {
+    $weeklyGreetingOverlay.Visibility = [System.Windows.Visibility]::Collapsed
+}
+function Maybe-ShowWeeklyGreetingCard {
+    try {
+        if (-not (Get-Command Test-ShouldShowWeeklyGreeting -ErrorAction SilentlyContinue)) { return }
+        $enabled = if ($script:Settings.Contains('ShowWeeklyGreetingCard')) { [bool]$script:Settings['ShowWeeklyGreetingCard'] } else { $true }
+        if (-not (Test-ShouldShowWeeklyGreeting -Enabled $enabled)) { return }
+        if (Get-Command Get-ProtectedSavedSummary -ErrorAction SilentlyContinue) {
+            $sum = Get-ProtectedSavedSummary -Settings $script:Settings
+            if ($sum) {
+                Update-UsageStorageMetrics -VerifiedBackedUpBytes ([int64]$sum.TotalBackedUpBytes) -DuplicatesSavedBytes ([int64]$sum.DuplicatesSavedBytes) -CacheReclaimedBytes ([int64]$sum.CacheReclaimedBytes)
+            }
+        }
+        $snap = Get-UsageWeeklySnapshot
+        $wgTitle.Text = "Weekly Recap ($($snap.WeekKey))"
+        $stTxt = Format-UsageBytes -Bytes ([int64]$snap.VerifiedBackedUpBytes)
+        $bwTxt = Format-UsageBytes -Bytes ([int64]$snap.WeekTotalBytes)
+        $ddTxt = Format-UsageBytes -Bytes ([int64]$snap.DuplicatesSavedBytes)
+        $wgBody.Text = "Verified storage: $stTxt  |  Transferred (7d): $bwTxt  |  Dedup saved: $ddTxt"
+        $weeklyGreetingOverlay.Visibility = [System.Windows.Visibility]::Visible
+        Mark-WeeklyGreetingShown
+        [void](Save-UsageLedger -Force)
+
+        $ease = [System.Windows.Media.Animation.CubicEase]::new()
+        $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+        $fade = [System.Windows.Media.DoubleAnimation]::new(0.0, 1.0, [TimeSpan]::FromMilliseconds(260))
+        $fade.EasingFunction = $ease
+        $slide = [System.Windows.Media.DoubleAnimation]::new(22.0, 0.0, [TimeSpan]::FromMilliseconds(280))
+        $slide.EasingFunction = $ease
+        $weeklyGreetingOverlay.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fade)
+        $wgTranslate.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $slide)
+    } catch { }
+}
+$wgCloseBtn.Add_Click({ Hide-WeeklyGreetingCard })
+$wgLbBtn.Add_Click({ Hide-WeeklyGreetingCard; Show-LeaderboardView })
+$wgAnBtn.Add_Click({ Hide-WeeklyGreetingCard; Show-AnalyticsView })
 
 # ==============================================================================
 # SAFE SYSTEM DIAGNOSTICS MODAL
@@ -9378,6 +9916,44 @@ $gdStorageBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertF
         }
     }
 
+    foreach ($glassCard in @($lbHeroCard, $lbBwCard, $lbStCard, $weeklyGreetingOverlay)) {
+        if ($null -ne $glassCard) {
+            $glassCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.CardBg)
+            $glassCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.CardBorder)
+        }
+    }
+    if ($null -ne $lbHeroCard) { $lbHeroCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.Accent) }
+    if ($null -ne $weeklyGreetingOverlay) { $weeklyGreetingOverlay.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.Accent) }
+    if ($null -ne $lbMainTitle) { $lbMainTitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $lbSubTitle) { $lbSubTitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($null -ne $lbAliasLabel) { $lbAliasLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $lbHeroMeta) { $lbHeroMeta.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($null -ne $lbBwTitle) { $lbBwTitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $lbStTitle) { $lbStTitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $lbBwSub) { $lbBwSub.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($null -ne $lbStSub) { $lbStSub.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($null -ne $lbBwValue) { $lbBwValue.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.Accent) }
+    if ($null -ne $lbStValue) { $lbStValue.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.PillConnected) }
+    if ($null -ne $wgTitle) { $wgTitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $wgSubtitle) { $wgSubtitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($null -ne $wgBody) { $wgBody.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $optWeeklyGreetingChk) { $optWeeklyGreetingChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $optLeaderboardShareChk) { $optLeaderboardShareChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $lbSettingsTitle) { $lbSettingsTitle.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $lbAliasLbl) { $lbAliasLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary) }
+    if ($null -ne $optLbNote) { $optLbNote.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextSecondary) }
+    if ($null -ne $leaderboardDiv) { $leaderboardDiv.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.CardBorder) }
+    foreach ($lbbtn in @($lbBackBtn, $lbEditNameBtn, $optLbAliasSaveBtn, $optLbResetStatsBtn, $wgAnBtn)) {
+        if ($null -ne $lbbtn) {
+            $lbbtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.ButtonBg)
+            $lbbtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.ButtonBorder)
+            $lbbtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.TextPrimary)
+        }
+    }
+    if ($null -ne $wgLbBtn) { $wgLbBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.Accent) }
+    if ($null -ne $lbModeBadge) { $lbModeBadge.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($p.ButtonBg) }
+    if (Get-Command Update-AnalyticsBandwidthCard -ErrorAction SilentlyContinue) { Update-AnalyticsBandwidthCard }
+
     Update-NavActiveState
 }
 
@@ -9387,6 +9963,7 @@ function Update-NavActiveState {
         @{ Nav = $navDisksItem; View = 'Disks' },
         @{ Nav = $navOptionsItem; View = 'Options' },
         @{ Nav = $navAnalyticsItem; View = 'Analytics' },
+        @{ Nav = $navLeaderboardItem; View = 'Leaderboard' },
         @{ Nav = $navLogsItem; View = 'Logs' },
         @{ Nav = $navHelpItem; View = 'Help' }
     )) {
@@ -9408,6 +9985,7 @@ function Show-DisksView {
     $optionsView.Visibility = [System.Windows.Visibility]::Collapsed
     $helpView.Visibility = [System.Windows.Visibility]::Collapsed
     $analyticsView.Visibility = [System.Windows.Visibility]::Collapsed
+    $leaderboardView.Visibility = [System.Windows.Visibility]::Collapsed
     $logsView.Visibility = [System.Windows.Visibility]::Collapsed
     Stop-AnalyticsCollection
     Stop-LogsViewLoad
@@ -9505,6 +10083,7 @@ function Show-OptionsView {
     $optionsView.Visibility = [System.Windows.Visibility]::Visible
     $helpView.Visibility = [System.Windows.Visibility]::Collapsed
     $analyticsView.Visibility = [System.Windows.Visibility]::Collapsed
+    $leaderboardView.Visibility = [System.Windows.Visibility]::Collapsed
     $logsView.Visibility = [System.Windows.Visibility]::Collapsed
     Stop-AnalyticsCollection
     Stop-LogsViewLoad
@@ -9520,6 +10099,7 @@ function Show-HelpView {
     $optionsView.Visibility = [System.Windows.Visibility]::Collapsed
     $helpView.Visibility = [System.Windows.Visibility]::Visible
     $analyticsView.Visibility = [System.Windows.Visibility]::Collapsed
+    $leaderboardView.Visibility = [System.Windows.Visibility]::Collapsed
     $logsView.Visibility = [System.Windows.Visibility]::Collapsed
     Stop-AnalyticsCollection
     Stop-LogsViewLoad
@@ -9530,6 +10110,7 @@ function Show-HelpView {
 $navDisksItem.Button.Add_Click({ Show-DisksView })
 $navOptionsItem.Button.Add_Click({ Show-OptionsView })
 $navAnalyticsItem.Button.Add_Click({ Show-AnalyticsView })
+$navLeaderboardItem.Button.Add_Click({ Show-LeaderboardView })
 $navLogsItem.Button.Add_Click({ Show-LogsView })
 $navHelpItem.Button.Add_Click({ Show-HelpView })
 $backToDisksBtn.Add_Click({ Show-DisksView })
@@ -12437,6 +13018,11 @@ $notifyIcon.Add_BalloonTipClicked({
 
 $window.Add_Closing({
     param($sender, $eventArgs)
+    try {
+        if (Get-Command Save-UsageLedger -ErrorAction SilentlyContinue) {
+            [void](Save-UsageLedger -Force)
+        }
+    } catch { }
     if (-not $script:IsExiting) {
         if ($script:Settings.MinimizeToTrayOnClose) {
             $eventArgs.Cancel = $true
@@ -13356,6 +13942,9 @@ $window.Add_Loaded({
         } catch { }
     }
     Start-ApplicationStartupSequence
+    if (-not $Minimized -and (Get-Command Maybe-ShowWeeklyGreetingCard -ErrorAction SilentlyContinue)) {
+        Maybe-ShowWeeklyGreetingCard
+    }
 })
 
 # ==============================================================================

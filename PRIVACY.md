@@ -1,6 +1,6 @@
 # Privacy Policy — NS Cloud Drive
 
-**Last updated:** December 2026  
+**Last updated:** January 2027  
 **Project:** [NS Cloud Drive](https://github.com/naborajs/CloudDrive) (GNU GPL-3.0)  
 **Maintainer:** NABORAJ SARKAR (`nishant.ns.business@gmail.com`)
 
@@ -56,9 +56,15 @@ To show accurate open-source adoption counts (total downloads and active desktop
 - **Backend isolation:** aggregate counters run through rate-limited public endpoints in an isolated database schema with Row-Level Security (RLS). No `service_role` key or privileged secret is ever embedded in any client or repository.
 
 ### How to Opt Out
-- **Desktop:** Open **Options → General** and toggle off **Anonymous Usage Count**.
+- **Desktop:** Open **Options → Privacy, Data & Updates** and toggle off **Share anonymous usage count**.
 - **Mobile:** Open **Settings → Anonymous Usage Count** and toggle it off.
 - **Environment variables (Desktop / CLI / CI):** set `NSCD_NO_TELEMETRY=1` or `DO_NOT_TRACK=1`.
+
+### Local Usage Ledger, Weekly Greeting & Leaderboard (Phase 1: Local Only)
+- **What is stored locally:** Only numeric totals and rolling 90-day daily buckets (`UploadedBytes`, `DownloadedBytes`, `VerifiedBackedUpBytes`, `MountedCapacityBytes`, `DuplicatesSavedBytes`, `CacheReclaimedBytes`, and `LastGreetingWeekKey`) in `state/usage-ledger.json`. Zero file names, folder paths, tokens, emails, or transfer contents are ever stored in this ledger.
+- **Low SSD wear:** Counters remain in memory and flush atomically at most once every 5 minutes when modified (or when closing the app).
+- **Leaderboard sharing (opt-in, OFF by default):** Phase 1 performs **zero** server uploads. `ShareLeaderboardStats` defaults to `false`, and public display names reject email addresses (falling back to a random anonymous alias such as `Swift Otter #4821`). You can disable the **Weekly Greeting Card** or click **Reset Local Usage Stats** anytime under **Options → Privacy, Data & Updates**.
+- **Future Phase 2 (when enabled):** Only opted-in users will send `{ storageBytes, bandwidthBytes, safeAlias }` (never file names or contents) to the isolated self-hosted endpoint, with one-click opt-out and deletion.
 
 ---
 

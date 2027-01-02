@@ -517,7 +517,7 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
               </div>
 
               {/* 3 Compact OS Switchers */}
-              <div className="inline-flex flex-wrap items-center justify-center md:justify-start gap-1.5 rounded-xl border p-1" style={{ borderColor: 'var(--border)', background: 'color-mix(in srgb, var(--canvas-alt) 80%, transparent)' }}>
+              <div className="inline-flex flex-nowrap items-center justify-center md:justify-start gap-1 rounded-xl border p-1 max-w-full" style={{ borderColor: 'var(--border)', background: 'color-mix(in srgb, var(--canvas-alt) 80%, transparent)' }}>
                 {(
                   [
                     { id: 'windows', label: 'Windows', icon: Monitor, rate: 0.96 },
@@ -537,7 +537,7 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
                         setInstallTab(tab.id);
                         sound.play('click', 0.95, tab.rate);
                       }}
-                      className="pressable inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                      className="pressable inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
                       style={{
                         background: active ? 'var(--card)' : 'transparent',
                         color: active ? 'var(--fg)' : 'var(--fg-muted)',
@@ -595,6 +595,61 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
                   </a>
                 )}
 
+                {/* One-Command Direct Install Box directly below Download CTA */}
+                {primaryOs !== 'android' ? (
+                  <div
+                    className="w-full max-w-xl rounded-xl border px-3 py-2 flex items-center gap-2 text-left"
+                    style={{
+                      borderColor: 'var(--border)',
+                      background: 'color-mix(in srgb, var(--canvas-alt) 85%, transparent)',
+                    }}
+                  >
+                    <Terminal className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--primary)' }} />
+                    <code
+                      className="text-[11px] font-mono-code truncate flex-1 select-all"
+                      style={{ color: 'var(--fg)' }}
+                      title={
+                        primaryOs === 'linux'
+                          ? 'curl -fsSL https://raw.githubusercontent.com/naborajs/CloudDrive/main/scripts/install-linux.sh | bash'
+                          : 'irm https://raw.githubusercontent.com/naborajs/CloudDrive/main/scripts/install-windows.ps1 | iex'
+                      }
+                    >
+                      {primaryOs === 'linux'
+                        ? 'curl -fsSL https://raw.githubusercontent.com/naborajs/CloudDrive/main/scripts/install-linux.sh | bash'
+                        : 'irm https://raw.githubusercontent.com/naborajs/CloudDrive/main/scripts/install-windows.ps1 | iex'}
+                    </code>
+                    <button
+                      type="button"
+                      data-sfx="silent"
+                      onClick={() => {
+                        const cmd =
+                          primaryOs === 'linux'
+                            ? 'curl -fsSL https://raw.githubusercontent.com/naborajs/CloudDrive/main/scripts/install-linux.sh | bash'
+                            : 'irm https://raw.githubusercontent.com/naborajs/CloudDrive/main/scripts/install-windows.ps1 | iex';
+                        void copyText(`hero_cmd_${primaryOs}`, cmd);
+                      }}
+                      className="pressable inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-semibold shrink-0 cursor-pointer"
+                      style={{
+                        borderColor: 'var(--border)',
+                        background: 'var(--card)',
+                        color: copiedId === `hero_cmd_${primaryOs}` ? 'var(--success)' : 'var(--fg)',
+                      }}
+                      aria-label={`Copy ${primaryOs} install command`}
+                    >
+                      {copiedId === `hero_cmd_${primaryOs}` ? (
+                        <Check className="h-3 w-3" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {copiedId === `hero_cmd_${primaryOs}` ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                    Tap the downloaded APK on Android to install.
+                  </p>
+                )}
+
                 <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--fg-subtle)' }}>
                   <span className="inline-flex items-center gap-1.5" style={{ color: live ? 'var(--success)' : 'var(--warning)' }}>
                     <span
@@ -620,7 +675,7 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
             </div>
 
             {/* Dynamic Loop Character Stage matched to Selected OS */}
-            <div className="flex flex-col items-center">
+            <div className="relative z-0 flex flex-col items-center overflow-hidden">
               <AnimatePresence mode="wait">
                 <motion.div
                   key={primaryOs}
@@ -647,7 +702,7 @@ export function DownloadsHub({ latest, history, live, stats }: DownloadsHubProps
           </div>
 
           {/* Progressive Disclosure Toggle for Power Users */}
-          <div className="mt-7 pt-5 border-t flex items-center justify-center" style={{ borderColor: 'var(--border)' }}>
+          <div className="relative z-10 mt-7 pt-5 border-t flex items-center justify-center" style={{ borderColor: 'var(--border)' }}>
             <button
               type="button"
               data-sfx="silent"

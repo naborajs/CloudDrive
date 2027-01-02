@@ -21,6 +21,7 @@ import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { LoopMascot } from '../../src/components/LoopMascot';
 import { LoopStatusBanner } from '../../src/components/LoopStatusBanner';
 import { LoopRecapCard } from '../../src/components/LoopRecapCard';
+import { AchievementsAndHeatmapCard } from '../../src/components/AchievementsAndHeatmapCard';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { BackupHistoryEntry, useAppState } from '../../src/components/AppStateContext';
 import { BackupConstraints } from '../../src/lib/backupEngine';
@@ -530,6 +531,11 @@ export default function BackupScreen() {
         </View>
 
         <LoopRecapCard history={backupHistory} />
+
+        <AchievementsAndHeatmapCard
+          history={backupHistory}
+          bandwidthSentBytes={bandwidthSentBytes + bandwidthReceivedBytes}
+        />
 
         <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Backup Destination</Text>
         <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, gap: 10 }]}>
