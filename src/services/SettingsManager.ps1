@@ -134,9 +134,14 @@ function Get-DefaultSettings {
 
         # Privacy & Anonymous Usage Telemetry (opt-out)
         AnonymousTelemetry = $true
+        TelemetryIncludeAppStats = $false
+        SendCrashDiagnostics = $false
 
         # Updates & Community
         AutoCheckUpdates = $true
+        UpdateCheckIntervalHours = 4
+        ShowUpdateDetailsByDefault = $true
+        UpdateChannel = 'stable'
         DismissedStarPrompt = $false
 
         # Mobile Companion & QR Pairing (off by default, LAN-only unless tunnel configured)
@@ -249,9 +254,14 @@ function Get-NSCloudDriveSettings {
 
             # Privacy & Anonymous Usage Telemetry (opt-out)
             AnonymousTelemetry = if ($json.PSObject.Properties['AnonymousTelemetry'] -and $null -ne $json.AnonymousTelemetry) { [bool]$json.AnonymousTelemetry } else { $defaults.AnonymousTelemetry }
+            TelemetryIncludeAppStats = if ($json.PSObject.Properties['TelemetryIncludeAppStats'] -and $null -ne $json.TelemetryIncludeAppStats) { [bool]$json.TelemetryIncludeAppStats } else { $defaults.TelemetryIncludeAppStats }
+            SendCrashDiagnostics = if ($json.PSObject.Properties['SendCrashDiagnostics'] -and $null -ne $json.SendCrashDiagnostics) { [bool]$json.SendCrashDiagnostics } else { $defaults.SendCrashDiagnostics }
 
             # Updates & Community
             AutoCheckUpdates = if ($json.PSObject.Properties['AutoCheckUpdates'] -and $null -ne $json.AutoCheckUpdates) { [bool]$json.AutoCheckUpdates } else { $defaults.AutoCheckUpdates }
+            UpdateCheckIntervalHours = if ($json.PSObject.Properties['UpdateCheckIntervalHours'] -and $null -ne $json.UpdateCheckIntervalHours -and (@(4, 12, 24, 168) -contains [int]$json.UpdateCheckIntervalHours)) { [int]$json.UpdateCheckIntervalHours } else { $defaults.UpdateCheckIntervalHours }
+            ShowUpdateDetailsByDefault = if ($json.PSObject.Properties['ShowUpdateDetailsByDefault'] -and $null -ne $json.ShowUpdateDetailsByDefault) { [bool]$json.ShowUpdateDetailsByDefault } else { $defaults.ShowUpdateDetailsByDefault }
+            UpdateChannel = if ($json.PSObject.Properties['UpdateChannel'] -and [string]$json.UpdateChannel -in @('stable', 'prerelease')) { [string]$json.UpdateChannel } else { $defaults.UpdateChannel }
             DismissedStarPrompt = if ($json.PSObject.Properties['DismissedStarPrompt'] -and $null -ne $json.DismissedStarPrompt) { [bool]$json.DismissedStarPrompt } else { $defaults.DismissedStarPrompt }
 
             # Mobile Companion & QR Pairing

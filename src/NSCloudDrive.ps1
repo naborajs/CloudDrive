@@ -2205,8 +2205,11 @@ $updateBanner.BorderThickness = [System.Windows.Thickness]::new(1)
 $updateBanner.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
 $updateBanner.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
 $updateBanner.Visibility = [System.Windows.Visibility]::Collapsed
+$updateBannerOuter = [System.Windows.Controls.StackPanel]::new()
+$updateBanner.Child = $updateBannerOuter
+
 $updateBannerGrid = [System.Windows.Controls.Grid]::new()
-$updateBanner.Child = $updateBannerGrid
+$updateBannerOuter.Children.Add($updateBannerGrid) | Out-Null
 $uCol0 = [System.Windows.Controls.ColumnDefinition]::new(); $uCol0.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
 $uCol1 = [System.Windows.Controls.ColumnDefinition]::new(); $uCol1.Width = [System.Windows.GridLength]::Auto
 $updateBannerGrid.ColumnDefinitions.Add($uCol0)
@@ -2217,9 +2220,29 @@ $updateBannerTextStack.VerticalAlignment = 'Center'
 [System.Windows.Controls.Grid]::SetColumn($updateBannerTextStack, 0)
 $updateBannerGrid.Children.Add($updateBannerTextStack) | Out-Null
 
+$updateBannerTitleRow = [System.Windows.Controls.StackPanel]::new()
+$updateBannerTitleRow.Orientation = 'Horizontal'
+$updateBannerTitleRow.VerticalAlignment = 'Center'
+$updateBannerTextStack.Children.Add($updateBannerTitleRow) | Out-Null
+
 $updateBannerTitle = New-Label 'Update available' 13 $script:Palette.TextPrimary $true
-$updateBannerTextStack.Children.Add($updateBannerTitle) | Out-Null
+$updateBannerTitleRow.Children.Add($updateBannerTitle) | Out-Null
+
+$updateStageBadge = [System.Windows.Controls.Border]::new()
+$updateStageBadge.CornerRadius = [System.Windows.CornerRadius]::new(4)
+$updateStageBadge.Padding = [System.Windows.Thickness]::new(6, 1, 6, 1)
+$updateStageBadge.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
+$updateStageBadge.VerticalAlignment = 'Center'
+$updateStageBadge.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$updateStageBadge.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$updateStageBadge.BorderThickness = [System.Windows.Thickness]::new(1)
+$updateStageText = New-Label 'READY' 9 $script:Palette.TextSecondary $true
+$updateStageBadge.Child = $updateStageText
+$updateBannerTitleRow.Children.Add($updateStageBadge) | Out-Null
+
 $updateBannerSubtitle = New-Label 'A newer release of NS Cloud Drive is ready with SHA-256 verification.' 11 $script:Palette.TextSecondary
+$updateBannerSubtitle.TextWrapping = 'Wrap'
+$updateBannerSubtitle.Margin = [System.Windows.Thickness]::new(0, 2, 0, 0)
 $updateBannerTextStack.Children.Add($updateBannerSubtitle) | Out-Null
 
 $updateBannerBtns = [System.Windows.Controls.StackPanel]::new()
@@ -2239,6 +2262,31 @@ $updateNowBtn.FontSize = 11
 $updateNowBtn.BorderThickness = [System.Windows.Thickness]::new(0)
 $updateNowBtn.Cursor = [System.Windows.Input.Cursors]::Hand
 $updateBannerBtns.Children.Add($updateNowBtn) | Out-Null
+
+$updateCancelBtn = [System.Windows.Controls.Button]::new()
+$updateCancelBtn.Content = 'Cancel'
+$updateCancelBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$updateCancelBtn.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+$updateCancelBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$updateCancelBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+$updateCancelBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$updateCancelBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+$updateCancelBtn.FontSize = 11
+$updateCancelBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$updateCancelBtn.Visibility = [System.Windows.Visibility]::Collapsed
+$updateBannerBtns.Children.Add($updateCancelBtn) | Out-Null
+
+$updateDetailsToggleBtn = [System.Windows.Controls.Button]::new()
+$updateDetailsToggleBtn.Content = 'Details'
+$updateDetailsToggleBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$updateDetailsToggleBtn.Margin = [System.Windows.Thickness]::new(0, 0, 6, 0)
+$updateDetailsToggleBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$updateDetailsToggleBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$updateDetailsToggleBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$updateDetailsToggleBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$updateDetailsToggleBtn.FontSize = 11
+$updateDetailsToggleBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$updateBannerBtns.Children.Add($updateDetailsToggleBtn) | Out-Null
 
 $updateNotesBtn = [System.Windows.Controls.Button]::new()
 $updateNotesBtn.Content = 'Release Notes'
@@ -2262,6 +2310,91 @@ $updateDismissBtn.FontSize = 11
 $updateDismissBtn.Cursor = [System.Windows.Input.Cursors]::Hand
 $updateBannerBtns.Children.Add($updateDismissBtn) | Out-Null
 
+# Live Progress Bar (hidden until update begins)
+$updateProgressBar = [System.Windows.Controls.ProgressBar]::new()
+$updateProgressBar.Height = 6
+$updateProgressBar.Minimum = 0
+$updateProgressBar.Maximum = 100
+$updateProgressBar.Value = 0
+$updateProgressBar.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+$updateProgressBar.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.Accent)
+$updateProgressBar.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$updateProgressBar.BorderThickness = [System.Windows.Thickness]::new(0)
+$updateProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
+$updateBannerOuter.Children.Add($updateProgressBar) | Out-Null
+
+# Collapsible Detailed Progress & Connection Console
+$updateDetailsPanel = [System.Windows.Controls.StackPanel]::new()
+$updateDetailsPanel.Margin = [System.Windows.Thickness]::new(0, 8, 0, 0)
+$updateDetailsPanel.Visibility = [System.Windows.Visibility]::Collapsed
+$updateBannerOuter.Children.Add($updateDetailsPanel) | Out-Null
+
+$updateDetailsBox = [System.Windows.Controls.TextBox]::new()
+$updateDetailsBox.IsReadOnly = $true
+$updateDetailsBox.AcceptsReturn = $true
+$updateDetailsBox.TextWrapping = 'NoWrap'
+$updateDetailsBox.VerticalScrollBarVisibility = 'Auto'
+$updateDetailsBox.HorizontalScrollBarVisibility = 'Auto'
+$updateDetailsBox.FontFamily = [System.Windows.Media.FontFamily]::new('Consolas')
+$updateDetailsBox.FontSize = 10.5
+$updateDetailsBox.Height = 96
+$updateDetailsBox.Padding = [System.Windows.Thickness]::new(8, 6, 8, 6)
+$updateDetailsBox.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$updateDetailsBox.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$updateDetailsBox.BorderThickness = [System.Windows.Thickness]::new(1)
+$updateDetailsBox.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
+$updateDetailsBox.Text = 'No active update download yet. Click Update Now to view live connection hops, speed, ETA, SHA-256 verification, and extraction progress.'
+$updateDetailsPanel.Children.Add($updateDetailsBox) | Out-Null
+
+$updateDetailsFooter = [System.Windows.Controls.StackPanel]::new()
+$updateDetailsFooter.Orientation = 'Horizontal'
+$updateDetailsFooter.Margin = [System.Windows.Thickness]::new(0, 6, 0, 0)
+$updateDetailsPanel.Children.Add($updateDetailsFooter) | Out-Null
+
+$updateMetaLabel = New-Label '' 10 $script:Palette.TextSecondary
+$updateMetaLabel.VerticalAlignment = 'Center'
+$updateMetaLabel.Margin = [System.Windows.Thickness]::new(0, 0, 12, 0)
+$updateDetailsFooter.Children.Add($updateMetaLabel) | Out-Null
+
+$updateOpenLogsBtn = [System.Windows.Controls.Button]::new()
+$updateOpenLogsBtn.Content = 'Open Logs Tab'
+$updateOpenLogsBtn.Padding = [System.Windows.Thickness]::new(8, 3, 8, 3)
+$updateOpenLogsBtn.Background = [System.Windows.Media.Brushes]::Transparent
+$updateOpenLogsBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$updateOpenLogsBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$updateOpenLogsBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$updateOpenLogsBtn.FontSize = 10
+$updateOpenLogsBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$updateDetailsFooter.Children.Add($updateOpenLogsBtn) | Out-Null
+
+$script:ActiveUpdateCancelFile = ''
+
+$updateDetailsToggleBtn.Add_Click({
+    if ($updateDetailsPanel.Visibility -eq [System.Windows.Visibility]::Visible) {
+        $updateDetailsPanel.Visibility = [System.Windows.Visibility]::Collapsed
+        $updateDetailsToggleBtn.Content = 'Details'
+    } else {
+        $updateDetailsPanel.Visibility = [System.Windows.Visibility]::Visible
+        $updateDetailsToggleBtn.Content = 'Hide Details'
+    }
+})
+
+$updateOpenLogsBtn.Add_Click({
+    try { Show-LogsView } catch { }
+})
+
+$updateCancelBtn.Add_Click({
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($script:ActiveUpdateCancelFile)) {
+            [System.IO.File]::WriteAllText($script:ActiveUpdateCancelFile, 'cancel', [System.Text.Encoding]::ASCII)
+            $updateCancelBtn.IsEnabled = $false
+            $updateCancelBtn.Content = 'Cancelling...'
+            $updateStageText.Text = 'CANCELLING'
+            $updateBannerSubtitle.Text = 'Cancelling update and cleaning up staging folder...'
+        }
+    } catch { }
+})
+
 $content.Children.Add($updateBanner) | Out-Null
 
 function Set-UpdateBannerState {
@@ -2282,6 +2415,16 @@ function Set-UpdateBannerState {
     }
     $updateNowBtn.Content = if ($hasAuto) { 'Update Now' } else { 'Download' }
     $updateNowBtn.IsEnabled = $true
+    $updateStageText.Text = 'READY'
+    $updateProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
+    $updateCancelBtn.Visibility = [System.Windows.Visibility]::Collapsed
+    $sizeMbTxt = if ($Info.PSObject.Properties['AssetSizeBytes'] -and [int64]$Info.AssetSizeBytes -gt 0) {
+        "Package: $([Math]::Round([int64]$Info.AssetSizeBytes / 1MB, 2)) MB"
+    } else { '' }
+    $pubTxt = if ($Info.PSObject.Properties['PublishedAt'] -and -not [string]::IsNullOrWhiteSpace([string]$Info.PublishedAt)) {
+        "Published: $(([string]$Info.PublishedAt).Substring(0, [Math]::Min(10, ([string]$Info.PublishedAt).Length)))"
+    } else { '' }
+    $updateMetaLabel.Text = ((@($sizeMbTxt, $pubTxt) | Where-Object { $_ }) -join '  |  ')
     $updateBanner.Visibility = [System.Windows.Visibility]::Visible
 }
 
@@ -2338,20 +2481,34 @@ function Start-BackgroundUpdateCheck {
                         if ($info -and $info.UpdateAvailable) {
                             Set-UpdateBannerState -Info $info
                         }
-                        if ($isForce -and $statusLbl) {
-                            if ($info -and $info.UpdateAvailable) {
-                                $statusLbl.Text = "Update available: v$($info.LatestVersion) (see Disks banner to update)."
-                                $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#38BDF8')
-                            } elseif ($info -and $info.Checked) {
-                                $statusLbl.Text = "You are up to date (v$($info.CurrentVersion))."
-                                $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
-                            } else {
-                                $statusLbl.Text = 'Could not reach GitHub Releases right now. Try again later.'
+                        if ($info -and $info.Checked) {
+                            $durTxt = if ($info.PSObject.Properties['DurationMs'] -and [int]$info.DurationMs -ge 0) { " in $([int]$info.DurationMs) ms" } else { '' }
+                            $szTxt = if ($info.PSObject.Properties['AssetSizeBytes'] -and [int64]$info.AssetSizeBytes -gt 0) { ", $([Math]::Round([int64]$info.AssetSizeBytes / 1MB, 2)) MB" } else { '' }
+                            if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+                                $msgLog = if ($info.UpdateAvailable) { "Update available: v$($info.LatestVersion) (current v$($info.CurrentVersion)$szTxt)$durTxt via api.github.com" } else { "Up to date at v$($info.CurrentVersion)$durTxt via api.github.com" }
+                                Write-NSCloudLog -Severity 'Info' -Operation 'update-check' -DurationMilliseconds $(if ($info.PSObject.Properties['DurationMs']) { [int]$info.DurationMs } else { -1 }) -Message $msgLog
+                            }
+                            if ($isForce -and $statusLbl) {
+                                if ($info.UpdateAvailable) {
+                                    $statusLbl.Text = "Update available: v$($info.LatestVersion)$szTxt (checked api.github.com$durTxt)."
+                                    $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#38BDF8')
+                                } else {
+                                    $statusLbl.Text = "Up to date (v$($info.CurrentVersion)). Checked api.github.com$durTxt."
+                                    $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+                                }
+                            }
+                        } else {
+                            $errDet = if ($info -and $info.PSObject.Properties['ErrorDetail'] -and $info.ErrorDetail) { [string]$info.ErrorDetail } elseif ($info -and $info.Reason) { [string]$info.Reason } else { 'unreachable' }
+                            if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+                                Write-NSCloudLog -Severity 'Warning' -Operation 'update-check' -Message "GitHub Releases check failed: $errDet"
+                            }
+                            if ($isForce -and $statusLbl) {
+                                $statusLbl.Text = "Could not reach GitHub Releases ($errDet). See Logs tab for details."
                                 $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FBBF24')
                             }
                         }
                     } elseif ($isForce -and $statusLbl) {
-                        $statusLbl.Text = 'Could not reach GitHub Releases right now. Try again later.'
+                        $statusLbl.Text = 'Could not reach GitHub Releases right now. See Logs tab for details.'
                         $statusLbl.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FBBF24')
                     }
                     if ($checkBtn) { $checkBtn.IsEnabled = $true }
@@ -2410,11 +2567,30 @@ $updateNowBtn.Add_Click({
     )
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
     $updateNowBtn.IsEnabled = $false
-    $updateNowBtn.Content = 'Downloading...'
+    $updateNowBtn.Content = 'Working...'
+    $updateStageText.Text = 'CONNECTING'
     $updateBannerSubtitle.Text = 'Connecting to GitHub Releases...'
+    $updateProgressBar.IsIndeterminate = $true
+    $updateProgressBar.Value = 0
+    $updateProgressBar.Visibility = [System.Windows.Visibility]::Visible
+    $updateCancelBtn.IsEnabled = $true
+    $updateCancelBtn.Content = 'Cancel'
+    $updateCancelBtn.Visibility = [System.Windows.Visibility]::Visible
+    $showDetailsDef = if ($script:Settings.Contains('ShowUpdateDetailsByDefault')) { [bool]$script:Settings['ShowUpdateDetailsByDefault'] } else { $true }
+    if ($showDetailsDef) {
+        $updateDetailsPanel.Visibility = [System.Windows.Visibility]::Visible
+        $updateDetailsToggleBtn.Content = 'Hide Details'
+    }
+    $updateDetailsBox.Text = "$([DateTime]::Now.ToString('HH:mm:ss'))  Preparing update to v$($info.LatestVersion)..."
     $sourceRoot = $PSScriptRoot
     $installRoot = Split-Path -Parent $PSScriptRoot
-    $dlProgressFile = Join-Path ([System.IO.Path]::GetTempPath()) ('nscd_upd_prog_' + [Guid]::NewGuid().ToString('N') + '.json')
+    $progId = [Guid]::NewGuid().ToString('N')
+    $dlProgressFile = Join-Path ([System.IO.Path]::GetTempPath()) ('nscd_upd_prog_' + $progId + '.json')
+    $dlCancelFile = Join-Path ([System.IO.Path]::GetTempPath()) ('nscd_upd_cancel_' + $progId + '.flag')
+    $script:ActiveUpdateCancelFile = $dlCancelFile
+    if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+        Write-NSCloudLog -Severity 'Info' -Operation 'update' -Message "Starting verified update download for v$($info.LatestVersion)."
+    }
     $waitPids = @($PID)
     try {
         foreach ($procName in @('NSCloudDrive', 'NSCloudDrive.TeraBoxBridge')) {
@@ -2424,65 +2600,131 @@ $updateNowBtn.Add_Click({
         }
     } catch { }
     $dlWorker = Start-NSBackgroundOperation -ScriptBlock {
-        param($rootPath, $ver, $assetUrl, $shaUrl, $installDir, $pidsToWait, $progressPath)
+        param($rootPath, $ver, $assetUrl, $shaUrl, $installDir, $pidsToWait, $progressPath, $cancelPath)
         . (Join-Path $rootPath 'services\UpdateCheckerService.ps1')
-        return (Install-VerifiedWindowsUpdate -Version $ver -AssetUrl $assetUrl -Sha256Url $shaUrl -InstallDirectory $installDir -WaitProcessIds $pidsToWait -ProgressFile $progressPath)
-    } -ArgumentList @($sourceRoot, [string]$info.LatestVersion, [string]$info.AssetUrl, [string]$info.Sha256Url, $installRoot, $waitPids, $dlProgressFile)
+        return (Install-VerifiedWindowsUpdate -Version $ver -AssetUrl $assetUrl -Sha256Url $shaUrl -InstallDirectory $installDir -WaitProcessIds $pidsToWait -ProgressFile $progressPath -CancelFile $cancelPath)
+    } -ArgumentList @($sourceRoot, [string]$info.LatestVersion, [string]$info.AssetUrl, [string]$info.Sha256Url, $installRoot, $waitPids, $dlProgressFile, $dlCancelFile)
     $dlTimer = [System.Windows.Threading.DispatcherTimer]::new()
-    $dlTimer.Interval = [TimeSpan]::FromMilliseconds(350)
+    $dlTimer.Interval = [TimeSpan]::FromMilliseconds(300)
     [void]$script:ActiveUpdateTimers.Add($dlTimer)
     $dlState = @{
         Worker = $dlWorker
         Timer = $dlTimer
         ProgressFile = $dlProgressFile
+        CancelFile = $dlCancelFile
         StartedAt = [DateTime]::UtcNow
         LastBytes = [int64]-1
-        LastProgressAt = [DateTime]::UtcNow
+        LastEventCount = 0
+        TargetVersion = [string]$info.LatestVersion
     }
     $dlTimer.Add_Tick({
         $btn = Get-Variable -Name 'updateNowBtn' -ValueOnly -ErrorAction SilentlyContinue
         $sub = Get-Variable -Name 'updateBannerSubtitle' -ValueOnly -ErrorAction SilentlyContinue
+        $pBar = Get-Variable -Name 'updateProgressBar' -ValueOnly -ErrorAction SilentlyContinue
+        $sTxt = Get-Variable -Name 'updateStageText' -ValueOnly -ErrorAction SilentlyContinue
+        $dBox = Get-Variable -Name 'updateDetailsBox' -ValueOnly -ErrorAction SilentlyContinue
+        $mLbl = Get-Variable -Name 'updateMetaLabel' -ValueOnly -ErrorAction SilentlyContinue
+        $cBtn = Get-Variable -Name 'updateCancelBtn' -ValueOnly -ErrorAction SilentlyContinue
         try {
             if (-not (Test-NSBackgroundOperationCompleted $dlState.Worker)) {
+                $elapsedSec = [Math]::Round(([DateTime]::UtcNow - $dlState.StartedAt).TotalSeconds, 1)
                 if (Test-Path -LiteralPath $dlState.ProgressFile -PathType Leaf) {
                     try {
                         $pJson = (Get-Content -LiteralPath $dlState.ProgressFile -Raw -ErrorAction SilentlyContinue) | ConvertFrom-Json
-                        if ($pJson -and $null -ne $pJson.BytesRead) {
-                            $br = [int64]$pJson.BytesRead
-                            $tb = [int64]$pJson.TotalBytes
-                            $pct = [int]$pJson.Percent
-                            if ($br -ne $dlState.LastBytes) {
-                                $dlState.LastBytes = $br
-                                $dlState.LastProgressAt = [DateTime]::UtcNow
+                        if ($pJson) {
+                            $stageName = if ($pJson.PSObject.Properties['Stage'] -and $pJson.Stage) { [string]$pJson.Stage } else { 'connecting' }
+                            $msgText = if ($pJson.PSObject.Properties['Message'] -and $pJson.Message) { [string]$pJson.Message } else { '' }
+                            $pct = if ($pJson.PSObject.Properties['Percent'] -and $null -ne $pJson.Percent) { [int]$pJson.Percent } else { -1 }
+                            $br = if ($pJson.PSObject.Properties['BytesRead'] -and $null -ne $pJson.BytesRead) { [int64]$pJson.BytesRead } else { [int64]0 }
+                            $tb = if ($pJson.PSObject.Properties['TotalBytes'] -and $null -ne $pJson.TotalBytes) { [int64]$pJson.TotalBytes } else { [int64]-1 }
+                            $spd = if ($pJson.PSObject.Properties['SpeedBytesPerSec'] -and $null -ne $pJson.SpeedBytesPerSec) { [double]$pJson.SpeedBytesPerSec } else { 0 }
+                            $hostStr = if ($pJson.PSObject.Properties['Host'] -and $pJson.Host) { [string]$pJson.Host } else { '' }
+                            $httpCode = if ($pJson.PSObject.Properties['HttpStatus'] -and $null -ne $pJson.HttpStatus) { [int]$pJson.HttpStatus } else { 0 }
+                            $stageUpper = switch ($stageName) {
+                                'connecting' { 'CONNECTING' }
+                                'checksum_download' { 'CHECKSUM' }
+                                'package_download' { 'DOWNLOADING' }
+                                'verifying_sha256' { 'VERIFYING' }
+                                'extracting' { 'EXTRACTING' }
+                                'staging_ready' { 'STAGED' }
+                                'retrying' { 'RETRYING' }
+                                'cancelled' { 'CANCELLED' }
+                                'failed' { 'FAILED' }
+                                default { $stageName.ToUpperInvariant() }
                             }
-                            $mbRead = [Math]::Round($br / 1MB, 1)
-                            if ($tb -gt 0 -and $pct -ge 0) {
-                                $mbTotal = [Math]::Round($tb / 1MB, 1)
-                                if ($sub) { $sub.Text = "Downloading update: $mbRead / $mbTotal MB ($pct%)..." }
-                                if ($btn) { $btn.Content = "$pct%" }
-                            } else {
-                                if ($sub) { $sub.Text = "Downloading update: $mbRead MB..." }
+                            if ($sTxt) { $sTxt.Text = $stageUpper }
+                            if ($sub -and -not [string]::IsNullOrWhiteSpace($msgText)) { $sub.Text = $msgText }
+                            if ($pBar) {
+                                if ($pct -ge 0 -and ($stageName -eq 'package_download' -or $stageName -eq 'extracting' -or $stageName -eq 'staging_ready')) {
+                                    $pBar.IsIndeterminate = $false
+                                    $pBar.Value = [Math]::Max(0, [Math]::Min(100, $pct))
+                                } else {
+                                    $pBar.IsIndeterminate = $true
+                                }
+                            }
+                            if ($btn) {
+                                $btn.Content = if ($stageName -eq 'package_download' -and $pct -ge 0) { "$pct%" } elseif ($stageName -eq 'extracting' -and $pct -ge 0) { "Extract $pct%" } elseif ($stageName -eq 'verifying_sha256') { 'Verifying' } else { 'Working...' }
+                            }
+                            if ($mLbl) {
+                                $metaParts = @()
+                                if ($hostStr) { $metaParts += "Host: $hostStr" }
+                                if ($httpCode -gt 0) { $metaParts += "HTTP $httpCode" }
+                                if ($br -gt 0) {
+                                    $mbR = [Math]::Round($br / 1MB, 2)
+                                    $metaParts += if ($tb -gt 0) { "$mbR / $([Math]::Round($tb / 1MB, 2)) MB" } else { "$mbR MB" }
+                                }
+                                if ($spd -gt 1024) { $metaParts += "$([Math]::Round($spd / 1MB, 2)) MB/s" }
+                                $metaParts += "Elapsed: ${elapsedSec}s"
+                                $mLbl.Text = ($metaParts -join '  |  ')
+                            }
+                            if ($dBox -and $pJson.PSObject.Properties['Events'] -and $pJson.Events) {
+                                $evArr = @($pJson.Events)
+                                if ($evArr.Count -gt 0) {
+                                    $dBox.Text = ($evArr -join [Environment]::NewLine)
+                                    $dBox.ScrollToEnd()
+                                }
                             }
                         }
                     } catch { }
-                } elseif ((([DateTime]::UtcNow - $dlState.StartedAt).TotalSeconds) -ge 8) {
-                    if ($sub) { $sub.Text = 'Still connecting to GitHub Releases (retrying automatically if stalled)...' }
+                } elseif ($elapsedSec -ge 6) {
+                    if ($sub) { $sub.Text = "Connecting to GitHub Releases (${elapsedSec}s elapsed, automatic retry enabled)..." }
                 }
                 return
             }
             $dlState.Timer.Stop()
             $null = $script:ActiveUpdateTimers.Remove($dlState.Timer)
+            $script:ActiveUpdateCancelFile = ''
+            if ($cBtn) { $cBtn.Visibility = [System.Windows.Visibility]::Collapsed }
             try { if (Test-Path -LiteralPath $dlState.ProgressFile) { Remove-Item -LiteralPath $dlState.ProgressFile -Force -ErrorAction SilentlyContinue } } catch { }
+            try { if (Test-Path -LiteralPath $dlState.CancelFile) { Remove-Item -LiteralPath $dlState.CancelFile -Force -ErrorAction SilentlyContinue } } catch { }
             $completed = Complete-NSBackgroundOperation $dlState.Worker
             $resObj = $completed.Output
             $res = if ($resObj -and @($resObj).Count -gt 0) { @($resObj)[-1] } else { $null }
+            if ($dBox -and $res -and $res.PSObject.Properties['Events'] -and $res.Events) {
+                $dBox.Text = (@($res.Events) -join [Environment]::NewLine)
+                $dBox.ScrollToEnd()
+            } elseif ($dBox -and $res -and $res -is [System.Collections.IDictionary] -and $res.Contains('Events') -and $res['Events']) {
+                $dBox.Text = (@($res['Events']) -join [Environment]::NewLine)
+                $dBox.ScrollToEnd()
+            }
             if ($res -and $res.Ok -and $res.UpdaterScript) {
-                if ($sub) { $sub.Text = 'Checksum verified! Restarting to apply update...' }
+                if ($pBar) { $pBar.IsIndeterminate = $false; $pBar.Value = 100 }
+                if ($sTxt) { $sTxt.Text = 'VERIFIED' }
+                if ($sub) { $sub.Text = 'SHA-256 checksum verified! Restarting to apply update...' }
+                if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+                    $dlMb = if ($res.Contains('BytesDownloaded')) { [Math]::Round([int64]$res['BytesDownloaded'] / 1MB, 2) } else { 0 }
+                    $ent = if ($res.Contains('ExtractedEntries')) { [int]$res['ExtractedEntries'] } else { 0 }
+                    $dur = if ($res.Contains('DurationMs')) { [int]$res['DurationMs'] } else { -1 }
+                    Write-NSCloudLog -Severity 'Info' -Operation 'update' -DurationMilliseconds $dur -Message "Update v$($dlState.TargetVersion) verified ($dlMb MB, $ent files). Launching updater script."
+                }
                 try {
                     $quotedUpdater = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ([string]$res.UpdaterScript).Replace('"', '\"') + '"'
                     Start-Process -FilePath 'powershell.exe' -ArgumentList $quotedUpdater -WindowStyle Hidden | Out-Null
                 } catch {
                     if ($sub) { $sub.Text = 'Could not launch updater script. Opening release page instead.' }
+                    if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+                        Write-NSCloudLog -Severity 'Error' -Operation 'update' -Message "Failed to launch updater script: $($_.Exception.Message)"
+                    }
                     try { Start-Process 'https://github.com/naborajs/CloudDrive/releases/latest' | Out-Null } catch { }
                     if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Update Now' }
                     return
@@ -2497,15 +2739,38 @@ $updateNowBtn.Add_Click({
                 try { [System.Windows.Application]::Current.Shutdown() } catch { [Environment]::Exit(0) }
             } else {
                 $reason = if ($res -and $res.Reason) { [string]$res.Reason } else { 'unknown_error' }
-                if ($sub) { $sub.Text = "Update stopped ($reason). Click Retry Update or Release Notes to download manually." }
+                $errDet = if ($res -and $res -is [System.Collections.IDictionary] -and $res.Contains('ErrorDetail') -and $res['ErrorDetail']) { [string]$res['ErrorDetail'] } else { '' }
+                if ($pBar) { $pBar.IsIndeterminate = $false; $pBar.Visibility = [System.Windows.Visibility]::Collapsed }
+                if ($reason -eq 'cancelled') {
+                    if ($sTxt) { $sTxt.Text = 'CANCELLED' }
+                    if ($sub) { $sub.Text = 'Update cancelled cleanly. Your current version and drives were untouched.' }
+                    if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+                        Write-NSCloudLog -Severity 'Info' -Operation 'update' -Message "Update v$($dlState.TargetVersion) cancelled by user."
+                    }
+                } else {
+                    if ($sTxt) { $sTxt.Text = 'FAILED' }
+                    $detailTxt = if ($errDet) { ": $errDet" } else { '' }
+                    if ($sub) { $sub.Text = "Update stopped ($reason$detailTxt). Open Details or Logs tab for full info." }
+                    if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+                        Write-NSCloudLog -Severity 'Error' -Operation 'update' -Message "Update v$($dlState.TargetVersion) stopped ($reason$detailTxt)."
+                    }
+                }
                 if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Retry Update' }
             }
         } catch {
             try { $dlState.Timer.Stop() } catch { }
             try { $null = $script:ActiveUpdateTimers.Remove($dlState.Timer) } catch { }
+            $script:ActiveUpdateCancelFile = ''
+            if ($cBtn) { $cBtn.Visibility = [System.Windows.Visibility]::Collapsed }
             try { Stop-NSBackgroundOperation $dlState.Worker } catch { }
             try { if (Test-Path -LiteralPath $dlState.ProgressFile) { Remove-Item -LiteralPath $dlState.ProgressFile -Force -ErrorAction SilentlyContinue } } catch { }
-            if ($sub) { $sub.Text = 'Update failed unexpectedly. Click Retry Update or download from GitHub Releases.' }
+            try { if (Test-Path -LiteralPath $dlState.CancelFile) { Remove-Item -LiteralPath $dlState.CancelFile -Force -ErrorAction SilentlyContinue } } catch { }
+            if ($pBar) { $pBar.IsIndeterminate = $false; $pBar.Visibility = [System.Windows.Visibility]::Collapsed }
+            if ($sTxt) { $sTxt.Text = 'FAILED' }
+            if ($sub) { $sub.Text = "Update failed unexpectedly: $($_.Exception.Message)" }
+            if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+                Write-NSCloudLog -Severity 'Error' -Operation 'update' -Message "Update timer error: $($_.Exception.Message)"
+            }
             if ($btn) { $btn.IsEnabled = $true; $btn.Content = 'Retry Update' }
         }
     }.GetNewClosure())
@@ -3316,37 +3581,138 @@ $optAutoMountChk.IsChecked = $script:Settings.AutoMountDrives
 $rowAutoMount.Children.Add($optAutoMountChk) | Out-Null
 $genStack.Children.Add($rowAutoMount) | Out-Null
 
-# Row 6: Anonymous Usage Telemetry (opt-out)
+$optStatusLabel = New-Label '' 11 '#4ADE80'
+$optStatusLabel.Margin = [System.Windows.Thickness]::new(0, 6, 0, 0)
+$genStack.Children.Add($optStatusLabel) | Out-Null
+
+# Card A2: Privacy, Telemetry & Updates (Full Control Over Outgoing Data & Logs)
+$privacyCard = [System.Windows.Controls.Border]::new()
+$privacyCard.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBg)
+$privacyCard.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.CardBorder)
+$privacyCard.BorderThickness = [System.Windows.Thickness]::new(1)
+$privacyCard.CornerRadius = [System.Windows.CornerRadius]::new(8)
+$privacyCard.Padding = [System.Windows.Thickness]::new(18)
+$privacyCard.Margin = [System.Windows.Thickness]::new(0, 0, 0, 16)
+$optContent.Children.Add($privacyCard) | Out-Null
+
+$privacyStack = [System.Windows.Controls.StackPanel]::new()
+$privacyCard.Child = $privacyStack
+
+$privacyTitle = New-Label 'Privacy, Data & Updates' 15 $script:Palette.TextPrimary $true
+$privacyStack.Children.Add($privacyTitle) | Out-Null
+$privacyIntro = New-Label 'Control every outgoing connection and local log. Never sends files, folders, emails, passwords, cookies, OAuth tokens, or raw IPs.' 11 $script:Palette.TextSecondary
+$privacyIntro.TextWrapping = 'Wrap'
+$privacyIntro.Margin = [System.Windows.Thickness]::new(0, 4, 0, 12)
+$privacyStack.Children.Add($privacyIntro) | Out-Null
+
+# 1. Anonymous Usage Telemetry (opt-out)
 $rowTelemetry = [System.Windows.Controls.StackPanel]::new()
 $rowTelemetry.Orientation = 'Vertical'
-$rowTelemetry.Margin = [System.Windows.Thickness]::new(0, 0, 0, 4)
+$rowTelemetry.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
 $optTelemetryChk = [System.Windows.Controls.CheckBox]::new()
 $optTelemetryChk.Content = 'Share anonymous usage count (install ID hash, app version, OS only)'
 $optTelemetryChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
 $optTelemetryChk.IsChecked = if ($script:Settings.Contains('AnonymousTelemetry')) { [bool]$script:Settings.AnonymousTelemetry } else { $true }
 $rowTelemetry.Children.Add($optTelemetryChk) | Out-Null
-$optTelemetryNote = New-Label 'Optional: helps display public active-user totals. Never sends emails, files, cloud accounts, tokens, or raw IPs. Set NSCD_NO_TELEMETRY=1 or uncheck anytime to stop.' 10 $script:Palette.TextSecondary
+$optTelemetryNote = New-Label 'Exact payload: { hash (SHA-256), version, platform } once per 24h. Set NSCD_NO_TELEMETRY=1 or DO_NOT_TRACK=1 or uncheck anytime to stop.' 10 $script:Palette.TextSecondary
 $optTelemetryNote.Margin = [System.Windows.Thickness]::new(22, 2, 0, 0)
 $optTelemetryNote.TextWrapping = 'Wrap'
 $rowTelemetry.Children.Add($optTelemetryNote) | Out-Null
-$genStack.Children.Add($rowTelemetry) | Out-Null
+$privacyStack.Children.Add($rowTelemetry) | Out-Null
 
-# Row 7: Automatic Update Check & Manual Check Button
+# 2. Aggregate Feature Counts (opt-in, default OFF)
+$rowTelStats = [System.Windows.Controls.StackPanel]::new()
+$rowTelStats.Orientation = 'Vertical'
+$rowTelStats.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+$optTelemetryStatsChk = [System.Windows.Controls.CheckBox]::new()
+$optTelemetryStatsChk.Content = 'Include anonymous aggregate mount counts (opt-in, off by default)'
+$optTelemetryStatsChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optTelemetryStatsChk.IsChecked = if ($script:Settings.Contains('TelemetryIncludeAppStats')) { [bool]$script:Settings.TelemetryIncludeAppStats } else { $false }
+$rowTelStats.Children.Add($optTelemetryStatsChk) | Out-Null
+$optTelStatsNote = New-Label 'Optional preference for future aggregate stats (number of mounted drives only; zero provider names, emails, or paths).' 10 $script:Palette.TextSecondary
+$optTelStatsNote.Margin = [System.Windows.Thickness]::new(22, 2, 0, 0)
+$optTelStatsNote.TextWrapping = 'Wrap'
+$rowTelStats.Children.Add($optTelStatsNote) | Out-Null
+$privacyStack.Children.Add($rowTelStats) | Out-Null
+
+# 3. Anonymized Crash Diagnostics (opt-in, default OFF)
+$rowCrashDiag = [System.Windows.Controls.StackPanel]::new()
+$rowCrashDiag.Orientation = 'Vertical'
+$rowCrashDiag.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+$optCrashDiagChk = [System.Windows.Controls.CheckBox]::new()
+$optCrashDiagChk.Content = 'Include anonymized error codes in bug/issue reports (opt-in, off by default)'
+$optCrashDiagChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optCrashDiagChk.IsChecked = if ($script:Settings.Contains('SendCrashDiagnostics')) { [bool]$script:Settings.SendCrashDiagnostics } else { $false }
+$rowCrashDiag.Children.Add($optCrashDiagChk) | Out-Null
+$optCrashDiagNote = New-Label 'All secrets, cookies, tokens, and local paths are scrubbed automatically before previewing any report.' 10 $script:Palette.TextSecondary
+$optCrashDiagNote.Margin = [System.Windows.Thickness]::new(22, 2, 0, 0)
+$optCrashDiagNote.TextWrapping = 'Wrap'
+$rowCrashDiag.Children.Add($optCrashDiagNote) | Out-Null
+$privacyStack.Children.Add($rowCrashDiag) | Out-Null
+
+# 4. Local Diagnostic Logging Level
+$rowLogLevel = [System.Windows.Controls.StackPanel]::new()
+$rowLogLevel.Orientation = 'Horizontal'
+$rowLogLevel.Margin = [System.Windows.Thickness]::new(0, 2, 0, 10)
+$logLevelLbl = New-Label 'Local diagnostic logging level:' 11 $script:Palette.TextPrimary
+$logLevelLbl.VerticalAlignment = 'Center'
+$logLevelLbl.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
+$rowLogLevel.Children.Add($logLevelLbl) | Out-Null
+$optLogLevelCombo = [System.Windows.Controls.ComboBox]::new()
+$optLogLevelCombo.Width = 140
+$optLogLevelCombo.Height = 28
+$optLogLevelCombo.VerticalContentAlignment = 'Center'
+foreach ($lvl in @('Off', 'Minimal', 'Normal', 'Verbose')) { [void]$optLogLevelCombo.Items.Add($lvl) }
+$curLogLvl = if ($script:Settings.Contains('DiagnosticLogging') -and $script:Settings.DiagnosticLogging) { [string]$script:Settings.DiagnosticLogging } else { 'Normal' }
+$optLogLevelCombo.SelectedItem = if (@('Off', 'Minimal', 'Normal', 'Verbose') -contains $curLogLvl) { $curLogLvl } else { 'Normal' }
+$rowLogLevel.Children.Add($optLogLevelCombo) | Out-Null
+$logLevelNote = New-Label 'Stored locally only (rotates at 2 MB)' 10 $script:Palette.TextSecondary
+$logLevelNote.VerticalAlignment = 'Center'
+$logLevelNote.Margin = [System.Windows.Thickness]::new(10, 0, 0, 0)
+$rowLogLevel.Children.Add($logLevelNote) | Out-Null
+$privacyStack.Children.Add($rowLogLevel) | Out-Null
+
+# 5. Automatic Update Check & Interval + Detailed Console Toggle
 $rowUpdates = [System.Windows.Controls.StackPanel]::new()
 $rowUpdates.Orientation = 'Vertical'
-$rowUpdates.Margin = [System.Windows.Thickness]::new(0, 6, 0, 4)
+$rowUpdates.Margin = [System.Windows.Thickness]::new(0, 4, 0, 8)
 $optAutoUpdateChk = [System.Windows.Controls.CheckBox]::new()
 $optAutoUpdateChk.Content = 'Automatically check GitHub Releases for updates'
 $optAutoUpdateChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
 $optAutoUpdateChk.IsChecked = if ($script:Settings.Contains('AutoCheckUpdates')) { [bool]$script:Settings.AutoCheckUpdates } else { $true }
 $rowUpdates.Children.Add($optAutoUpdateChk) | Out-Null
 
-$optUpdateBtnRow = [System.Windows.Controls.StackPanel]::new()
+$optUpdateIntervalRow = [System.Windows.Controls.StackPanel]::new()
+$optUpdateIntervalRow.Orientation = 'Horizontal'
+$optUpdateIntervalRow.Margin = [System.Windows.Thickness]::new(22, 6, 0, 4)
+$optUpdIntLbl = New-Label 'Check frequency:' 11 $script:Palette.TextSecondary
+$optUpdIntLbl.VerticalAlignment = 'Center'
+$optUpdIntLbl.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+$optUpdateIntervalRow.Children.Add($optUpdIntLbl) | Out-Null
+$optUpdateIntervalCombo = [System.Windows.Controls.ComboBox]::new()
+$optUpdateIntervalCombo.Width = 140
+$optUpdateIntervalCombo.Height = 26
+$optUpdateIntervalCombo.VerticalContentAlignment = 'Center'
+foreach ($intLabel in @('Every 4 hours', 'Every 12 hours', 'Daily (24h)', 'Weekly')) { [void]$optUpdateIntervalCombo.Items.Add($intLabel) }
+$curIntHrs = if ($script:Settings.Contains('UpdateCheckIntervalHours')) { [int]$script:Settings.UpdateCheckIntervalHours } else { 4 }
+$optUpdateIntervalCombo.SelectedIndex = switch ($curIntHrs) { 12 { 1 } 24 { 2 } 168 { 3 } default { 0 } }
+$optUpdateIntervalRow.Children.Add($optUpdateIntervalCombo) | Out-Null
+$rowUpdates.Children.Add($optUpdateIntervalRow) | Out-Null
+
+$optShowUpdateDetailsChk = [System.Windows.Controls.CheckBox]::new()
+$optShowUpdateDetailsChk.Content = 'Auto-expand live download progress & connection log during updates'
+$optShowUpdateDetailsChk.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optShowUpdateDetailsChk.Margin = [System.Windows.Thickness]::new(22, 4, 0, 4)
+$optShowUpdateDetailsChk.IsChecked = if ($script:Settings.Contains('ShowUpdateDetailsByDefault')) { [bool]$script:Settings.ShowUpdateDetailsByDefault } else { $true }
+$rowUpdates.Children.Add($optShowUpdateDetailsChk) | Out-Null
+
+$optUpdateBtnRow = [System.Windows.Controls.WrapPanel]::new()
 $optUpdateBtnRow.Orientation = 'Horizontal'
-$optUpdateBtnRow.Margin = [System.Windows.Thickness]::new(22, 6, 0, 0)
+$optUpdateBtnRow.Margin = [System.Windows.Thickness]::new(22, 8, 0, 0)
 $optCheckUpdatesBtn = [System.Windows.Controls.Button]::new()
 $optCheckUpdatesBtn.Content = 'Check for Updates'
-$optCheckUpdatesBtn.Padding = [System.Windows.Thickness]::new(12, 4, 12, 4)
+$optCheckUpdatesBtn.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
+$optCheckUpdatesBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 6)
 $optCheckUpdatesBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
 $optCheckUpdatesBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
 $optCheckUpdatesBtn.BorderThickness = [System.Windows.Thickness]::new(1)
@@ -3355,10 +3721,59 @@ $optCheckUpdatesBtn.Cursor = [System.Windows.Input.Cursors]::Hand
 $optCheckUpdatesBtn.FontSize = 11
 $optUpdateBtnRow.Children.Add($optCheckUpdatesBtn) | Out-Null
 
+$optOpenUpdateLogBtn = [System.Windows.Controls.Button]::new()
+$optOpenUpdateLogBtn.Content = 'Update History'
+$optOpenUpdateLogBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$optOpenUpdateLogBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 6)
+$optOpenUpdateLogBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$optOpenUpdateLogBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$optOpenUpdateLogBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$optOpenUpdateLogBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optOpenUpdateLogBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$optOpenUpdateLogBtn.FontSize = 11
+$optUpdateBtnRow.Children.Add($optOpenUpdateLogBtn) | Out-Null
+
+$optViewAnalyticsBtn = [System.Windows.Controls.Button]::new()
+$optViewAnalyticsBtn.Content = 'Open Analytics'
+$optViewAnalyticsBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$optViewAnalyticsBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 6)
+$optViewAnalyticsBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$optViewAnalyticsBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$optViewAnalyticsBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$optViewAnalyticsBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optViewAnalyticsBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$optViewAnalyticsBtn.FontSize = 11
+$optUpdateBtnRow.Children.Add($optViewAnalyticsBtn) | Out-Null
+
+$optViewLogsBtn = [System.Windows.Controls.Button]::new()
+$optViewLogsBtn.Content = 'Open Logs'
+$optViewLogsBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$optViewLogsBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 6)
+$optViewLogsBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBg)
+$optViewLogsBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$optViewLogsBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$optViewLogsBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextPrimary)
+$optViewLogsBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$optViewLogsBtn.FontSize = 11
+$optUpdateBtnRow.Children.Add($optViewLogsBtn) | Out-Null
+
+$optResetInstallIdBtn = [System.Windows.Controls.Button]::new()
+$optResetInstallIdBtn.Content = 'Reset Install ID'
+$optResetInstallIdBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$optResetInstallIdBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 6)
+$optResetInstallIdBtn.Background = [System.Windows.Media.Brushes]::Transparent
+$optResetInstallIdBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
+$optResetInstallIdBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+$optResetInstallIdBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
+$optResetInstallIdBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+$optResetInstallIdBtn.FontSize = 11
+$optResetInstallIdBtn.ToolTip = 'Generate a fresh random anonymous install ID locally'
+$optUpdateBtnRow.Children.Add($optResetInstallIdBtn) | Out-Null
+
 $optStarGithubBtn = [System.Windows.Controls.Button]::new()
 $optStarGithubBtn.Content = ([string][char]0x2605) + ' Star on GitHub'
-$optStarGithubBtn.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
-$optStarGithubBtn.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
+$optStarGithubBtn.Padding = [System.Windows.Thickness]::new(10, 5, 10, 5)
+$optStarGithubBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 6)
 $optStarGithubBtn.Background = [System.Windows.Media.Brushes]::Transparent
 $optStarGithubBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.ButtonBorder)
 $optStarGithubBtn.BorderThickness = [System.Windows.Thickness]::new(1)
@@ -3367,44 +3782,184 @@ $optStarGithubBtn.Cursor = [System.Windows.Input.Cursors]::Hand
 $optStarGithubBtn.FontSize = 11
 $optStarGithubBtn.ToolTip = 'Support NS Cloud Drive by starring the repository on GitHub'
 $optUpdateBtnRow.Children.Add($optStarGithubBtn) | Out-Null
-
-$optUpdateStatusLabel = New-Label '' 10 $script:Palette.TextSecondary
-$optUpdateStatusLabel.Margin = [System.Windows.Thickness]::new(10, 0, 0, 0)
-$optUpdateStatusLabel.VerticalAlignment = 'Center'
-$optUpdateBtnRow.Children.Add($optUpdateStatusLabel) | Out-Null
 $rowUpdates.Children.Add($optUpdateBtnRow) | Out-Null
-$genStack.Children.Add($rowUpdates) | Out-Null
+
+$optUpdateStatusLabel = New-Label '' 10.5 $script:Palette.TextSecondary
+$optUpdateStatusLabel.Margin = [System.Windows.Thickness]::new(22, 4, 0, 0)
+$optUpdateStatusLabel.TextWrapping = 'Wrap'
+$rowUpdates.Children.Add($optUpdateStatusLabel) | Out-Null
+
+# Live cached summary line (last update check, package size, telemetry ping timestamp)
+try {
+    $initUpdState = Get-CachedUpdateStatus -CurrentVersion (Get-NSCloudDriveCurrentVersion)
+    $summaryParts = @("Installed: v$($initUpdState.CurrentVersion)")
+    if ($initUpdState.HasData) {
+        if ($initUpdState.LatestVersion) {
+            $szInit = if ($initUpdState.Contains('AssetSizeBytes') -and [int64]$initUpdState['AssetSizeBytes'] -gt 0) { " ($([Math]::Round([int64]$initUpdState['AssetSizeBytes'] / 1MB, 2)) MB)" } else { '' }
+            $summaryParts += "Latest seen: v$($initUpdState.LatestVersion)$szInit"
+        }
+        if ($initUpdState.LastCheckUtc) { $summaryParts += "Last check: $($initUpdState.LastCheckUtc)" }
+    } else {
+        $summaryParts += 'No update check recorded yet'
+    }
+    $optUpdateStatusLabel.Text = ($summaryParts -join '  |  ')
+} catch { }
+
+$privacyStack.Children.Add($rowUpdates) | Out-Null
+
+$optPrivacyStatusLabel = New-Label '' 11 '#4ADE80'
+$optPrivacyStatusLabel.Margin = [System.Windows.Thickness]::new(0, 4, 0, 0)
+$optPrivacyStatusLabel.TextWrapping = 'Wrap'
+$privacyStack.Children.Add($optPrivacyStatusLabel) | Out-Null
+
+$optTelemetryStatsChk.Add_Click({
+    try {
+        $script:Settings['TelemetryIncludeAppStats'] = ($optTelemetryStatsChk.IsChecked -eq $true)
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $optPrivacyStatusLabel.Text = if ($script:Settings['TelemetryIncludeAppStats']) { 'Saved: aggregate mount counts opted in.' } else { 'Saved: aggregate mount counts disabled.' }
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optCrashDiagChk.Add_Click({
+    try {
+        $script:Settings['SendCrashDiagnostics'] = ($optCrashDiagChk.IsChecked -eq $true)
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $optPrivacyStatusLabel.Text = if ($script:Settings['SendCrashDiagnostics']) { 'Saved: anonymized error diagnostics enabled for reports.' } else { 'Saved: anonymized error diagnostics disabled.' }
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optLogLevelCombo.Add_SelectionChanged({
+    try {
+        $selLvl = [string]$optLogLevelCombo.SelectedItem
+        if (-not [string]::IsNullOrWhiteSpace($selLvl)) {
+            $script:Settings['DiagnosticLogging'] = $selLvl
+            Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+            $optPrivacyStatusLabel.Text = "Local diagnostic logging set to '$selLvl' (stored locally only)."
+            $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+        }
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to save logging level: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optUpdateIntervalCombo.Add_SelectionChanged({
+    try {
+        $hrs = switch ($optUpdateIntervalCombo.SelectedIndex) { 1 { 12 } 2 { 24 } 3 { 168 } default { 4 } }
+        $script:Settings['UpdateCheckIntervalHours'] = $hrs
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $optPrivacyStatusLabel.Text = "Update check frequency saved (every $hrs hours)."
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to save update frequency: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
+
+$optShowUpdateDetailsChk.Add_Click({
+    try {
+        $script:Settings['ShowUpdateDetailsByDefault'] = ($optShowUpdateDetailsChk.IsChecked -eq $true)
+        Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
+        $optPrivacyStatusLabel.Text = if ($script:Settings['ShowUpdateDetailsByDefault']) { 'Live update console will auto-expand during updates.' } else { 'Live update console will stay collapsed unless Details is clicked.' }
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+    } catch {
+        $optPrivacyStatusLabel.Text = "Failed to save preference: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
+})
 
 $optAutoUpdateChk.Add_Click({
     try {
         $script:Settings['AutoCheckUpdates'] = ($optAutoUpdateChk.IsChecked -eq $true)
         Set-NSCloudDriveUiSettings $script:Settings $script:UiSettingsPreviousValues
-        $optStatusLabel.Text = if ($script:Settings['AutoCheckUpdates']) {
-            'Automatic update checks enabled (every 12h via GitHub Releases).'
+        $optPrivacyStatusLabel.Text = if ($script:Settings['AutoCheckUpdates']) {
+            'Automatic update checks enabled via GitHub Releases.'
         } else {
             'Automatic update checks disabled.'
         }
-        $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
     } catch {
-        $optStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
-        $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+        $optPrivacyStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
     }
 })
 
 $optCheckUpdatesBtn.Add_Click({
     $optCheckUpdatesBtn.IsEnabled = $false
-    $optUpdateStatusLabel.Text = 'Checking GitHub Releases...'
+    $optUpdateStatusLabel.Text = 'Connecting to api.github.com for latest release...'
     $optUpdateStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($script:Palette.TextSecondary)
     Start-BackgroundUpdateCheck -Force
+})
+
+$optOpenUpdateLogBtn.Add_Click({
+    try {
+        $localApp = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData) }
+        $updLogPath = Join-Path (Join-Path (Join-Path $localApp 'NSCloudDrive') 'updates') 'last-update.log'
+        $stateInfo = Get-CachedUpdateStatus -CurrentVersion (Get-NSCloudDriveCurrentVersion)
+        $lines = @(
+            "Installed Version : v$($stateInfo.CurrentVersion)",
+            "Latest Seen       : $(if ($stateInfo.LatestVersion) { 'v' + $stateInfo.LatestVersion } else { 'None yet' })",
+            "Package Size      : $(if ($stateInfo.Contains('AssetSizeBytes') -and [int64]$stateInfo['AssetSizeBytes'] -gt 0) { "$([Math]::Round([int64]$stateInfo['AssetSizeBytes'] / 1MB, 2)) MB" } else { 'Unknown' })",
+            "Last Check (UTC)  : $(if ($stateInfo.LastCheckUtc) { $stateInfo.LastCheckUtc } else { 'Never' })",
+            "Release URL       : $($stateInfo.ReleaseUrl)",
+            ''
+        )
+        if (Test-Path -LiteralPath $updLogPath -PathType Leaf) {
+            $lines += '--- last-update.log ---'
+            $lines += @(Get-Content -LiteralPath $updLogPath -Tail 25 -ErrorAction SilentlyContinue)
+        } else {
+            $lines += 'No apply-update log written yet. Detailed check & download events are also recorded in the Logs tab.'
+        }
+        [System.Windows.MessageBox]::Show(($lines -join [Environment]::NewLine), 'Update History & Connection Status', [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Information) | Out-Null
+    } catch { }
+})
+
+$optViewAnalyticsBtn.Add_Click({
+    try { Show-AnalyticsView } catch { }
+})
+
+$optViewLogsBtn.Add_Click({
+    try { Show-LogsView } catch { }
+})
+
+$optResetInstallIdBtn.Add_Click({
+    try {
+        $confirm = [System.Windows.MessageBox]::Show(
+            'Generate a fresh random anonymous install ID? This only updates your local telemetry-state.json file and does not affect saved accounts or mounts.',
+            'Reset Anonymous Install ID',
+            [System.Windows.MessageBoxButton]::YesNo,
+            [System.Windows.MessageBoxImage]::Question
+        )
+        if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
+        $localApp = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData) }
+        $tPath = Join-Path (Join-Path (Join-Path $localApp 'NSCloudDrive') 'state') 'telemetry-state.json'
+        $tDir = Split-Path -Parent $tPath
+        if (-not (Test-Path -LiteralPath $tDir)) { [void](New-Item -ItemType Directory -Path $tDir -Force) }
+        $newId = [Guid]::NewGuid().ToString()
+        $obj = [ordered]@{ InstallId = $newId; LastPingUtc = '' }
+        [System.IO.File]::WriteAllText($tPath, ($obj | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
+        $optPrivacyStatusLabel.Text = 'Generated a fresh random anonymous install ID locally.'
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+        if (Get-Command Write-NSCloudLog -ErrorAction SilentlyContinue) {
+            Write-NSCloudLog -Severity 'Info' -Operation 'privacy' -Message 'Anonymous install ID rotated by user.'
+        }
+    } catch {
+        $optPrivacyStatusLabel.Text = "Could not reset install ID: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+    }
 })
 
 $optStarGithubBtn.Add_Click({
     try { Start-Process -FilePath 'https://github.com/naborajs/CloudDrive' } catch { }
 })
-
-$optStatusLabel = New-Label '' 11 '#4ADE80'
-$optStatusLabel.Margin = [System.Windows.Thickness]::new(0, 6, 0, 0)
-$genStack.Children.Add($optStatusLabel) | Out-Null
 
 $optStartupChk.Add_Click({
     try {
@@ -3483,17 +4038,17 @@ $optTelemetryChk.Add_Click({
                 if ($envNorm -eq '1' -or $envNorm -eq 'true' -or $envNorm -eq 'yes') { $envBlocked = $true }
             }
         }
-        $optStatusLabel.Text = if ($envBlocked) {
+        $optPrivacyStatusLabel.Text = if ($envBlocked) {
             'Saved preference, but environment override (NSCD_NO_TELEMETRY / DO_NOT_TRACK) keeps telemetry disabled.'
         } elseif ($script:Settings['AnonymousTelemetry']) {
             'Anonymous usage count enabled (hash, version, OS only).'
         } else {
             'Anonymous usage count disabled. No telemetry pings will be sent.'
         }
-        $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#4ADE80')
     } catch {
-        $optStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
-        $optStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
+        $optPrivacyStatusLabel.Text = "Failed to save settings: $($_.Exception.Message)"
+        $optPrivacyStatusLabel.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F87171')
     }
 })
 

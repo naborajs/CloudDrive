@@ -201,25 +201,116 @@ function Save-UpdateStateFile {
     }
 }
 
+function Write-UpdateProgressEvent {
+    param(
+        [string]$ProgressFile = '',
+        [string]$Stage = 'connecting',
+        [string]$Message = '',
+        [string]$HostName = '',
+        [int]$Attempt = 0,
+        [int]$MaxRetries = 3,
+        [int]$HttpStatus = 0,
+        [int64]$BytesRead = 0,
+        [int64]$TotalBytes = -1,
+        [int]$Percent = -1,
+        [double]$SpeedBytesPerSec = 0,
+        [int]$EtaSec = -1,
+        [int]$EntriesDone = 0,
+        [int]$EntriesTotal = 0,
+        [string]$Sha256Prefix = '',
+        [double]$ElapsedSec = 0,
+        [System.Collections.Generic.List[string]]$EventLog = $null,
+        [string]$EventLine = ''
+    )
+
+    if ($null -ne $EventLog -and -not [string]::IsNullOrWhiteSpace($EventLine)) {
+        $stamp = [DateTime]::Now.ToString('HH:mm:ss')
+        [void]$EventLog.Add("$stamp  $EventLine")
+        while ($EventLog.Count -gt 20) {
+            $EventLog.RemoveAt(0)
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($ProgressFile)) { return }
+    try {
+        $eventsArr = if ($null -ne $EventLog) { @($EventLog.ToArray()) } else { @() }
+        $pObj = [ordered]@{
+            Stage = $Stage
+            Message = $Message
+            Host = $HostName
+            Attempt = $Attempt
+            MaxRetries = $MaxRetries
+            HttpStatus = $HttpStatus
+            BytesRead = $BytesRead
+            TotalBytes = $TotalBytes
+            Percent = $Percent
+            SpeedBytesPerSec = [Math]::Round($SpeedBytesPerSec, 0)
+            EtaSec = $EtaSec
+            EntriesDone = $EntriesDone
+            EntriesTotal = $EntriesTotal
+            Sha256Prefix = $Sha256Prefix
+            ElapsedSec = [Math]::Round($ElapsedSec, 1)
+            UpdatedUtc = [DateTime]::UtcNow.ToString('o')
+            Events = $eventsArr
+        }
+        $json = $pObj | ConvertTo-Json -Depth 3 -Compress
+        $tmp = $ProgressFile + '.tmp'
+        [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
+        if ([System.IO.File]::Exists($ProgressFile)) {
+            try { [System.IO.File]::Replace($tmp, $ProgressFile, $null) }
+            catch { [System.IO.File]::Copy($tmp, $ProgressFile, $true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        } else {
+            [System.IO.File]::Move($tmp, $ProgressFile)
+        }
+    } catch { }
+}
+
+function Test-UpdateCancelled {
+    param([string]$CancelFile = '')
+    if ([string]::IsNullOrWhiteSpace($CancelFile)) { return $false }
+    try { return (Test-Path -LiteralPath $CancelFile -PathType Leaf) } catch { return $false }
+}
+
 function Invoke-TrustedHttpsGet {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
         [string]$Accept = '',
-        [string]$UserAgent = 'NSCloudDrive/2.2.3',
+        [string]$UserAgent = 'NSCloudDrive/2.2.13',
         [int]$TimeoutSec = 15,
         [string]$OutFile = '',
         [string]$ProgressFile = '',
+        [string]$StageName = 'package_download',
+        [string]$CancelFile = '',
+        [System.Collections.Generic.List[string]]$EventLog = $null,
+        [DateTime]$StartedAtUtc = ([DateTime]::UtcNow),
         [int]$MaxRetries = 3
     )
 
-    # TLS 1.2 is configured by the compiled launcher (Program.cs) and OS/.NET 4.8+ defaults.
+    # Ensure TLS 1.2 is enabled even when invoked directly outside the compiled launcher.
+    try {
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+    } catch { }
+
     $lastErr = $null
+    $lastHttpStatus = 0
     for ($attempt = 1; $attempt -le [Math]::Max(1, $MaxRetries); $attempt++) {
+        if (Test-UpdateCancelled -CancelFile $CancelFile) { throw 'cancelled' }
         $currentUrl = $Url
         $shouldRetry = $false
         for ($hop = 0; $hop -le 5; $hop++) {
+            if (Test-UpdateCancelled -CancelFile $CancelFile) { throw 'cancelled' }
             if (-not (Test-TrustedUpdateUrl -Url $currentUrl)) {
                 throw 'untrusted_redirect_url'
+            }
+            $hostName = ''
+            try { $hostName = ([System.Uri]$currentUrl).Host } catch { }
+            $elapsedNow = ([DateTime]::UtcNow - $StartedAtUtc).TotalSeconds
+            if (-not [string]::IsNullOrWhiteSpace($ProgressFile)) {
+                $stageLabel = if ($StageName -eq 'checksum_download') { 'checksum' } else { 'package' }
+                Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage 'connecting' `
+                    -Message "Connecting to $hostName ($stageLabel, attempt $attempt/$MaxRetries)..." `
+                    -HostName $hostName -Attempt $attempt -MaxRetries $MaxRetries -ElapsedSec $elapsedNow `
+                    -EventLog $EventLog -EventLine "Connecting to $hostName ($stageLabel, attempt $attempt/$MaxRetries)"
             }
             $req = [System.Net.HttpWebRequest]::Create($currentUrl)
             $req.Method = 'GET'
@@ -234,10 +325,20 @@ function Invoke-TrustedHttpsGet {
             try {
                 $resp = [System.Net.HttpWebResponse]$req.GetResponse()
                 $code = [int]$resp.StatusCode
+                $lastHttpStatus = $code
                 if ($code -in @(301, 302, 303, 307, 308)) {
                     $loc = [string]$resp.Headers['Location']
                     if ([string]::IsNullOrWhiteSpace($loc)) { throw 'invalid_redirect' }
                     $resolved = [System.Uri]::new([System.Uri]$currentUrl, $loc).AbsoluteUri
+                    $nextHost = ''
+                    try { $nextHost = ([System.Uri]$resolved).Host } catch { }
+                    if (-not [string]::IsNullOrWhiteSpace($ProgressFile)) {
+                        Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage 'connecting' `
+                            -Message "Redirected (HTTP $code) to $nextHost..." `
+                            -HostName $nextHost -Attempt $attempt -MaxRetries $MaxRetries -HttpStatus $code `
+                            -ElapsedSec ([DateTime]::UtcNow - $StartedAtUtc).TotalSeconds `
+                            -EventLog $EventLog -EventLine "HTTP $code redirect -> $nextHost"
+                    }
                     $resp.Close()
                     $resp = $null
                     $currentUrl = $resolved
@@ -245,6 +346,7 @@ function Invoke-TrustedHttpsGet {
                 }
                 if ($code -in @(429, 500, 502, 503, 504) -and $attempt -lt $MaxRetries) {
                     $shouldRetry = $true
+                    $lastErr = [System.InvalidOperationException]::new("http_$code from $hostName")
                     break
                 }
                 if ($code -lt 200 -or $code -ge 300) {
@@ -254,23 +356,52 @@ function Invoke-TrustedHttpsGet {
                     $totalBytes = [int64]$resp.ContentLength
                     $bytesReadTotal = [int64]0
                     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-                    $lastWriteMs = [int64]0
+                    $lastWriteMs = [int64]-250
+                    $sizeDesc = if ($totalBytes -gt 0) { "$([Math]::Round($totalBytes / 1MB, 2)) MB" } else { 'size pending' }
+                    if (-not [string]::IsNullOrWhiteSpace($ProgressFile)) {
+                        Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage $StageName `
+                            -Message "Connected to $hostName (HTTP $code, $sizeDesc)..." `
+                            -HostName $hostName -Attempt $attempt -MaxRetries $MaxRetries -HttpStatus $code `
+                            -BytesRead 0 -TotalBytes $totalBytes -Percent $(if ($totalBytes -gt 0) { 0 } else { -1 }) `
+                            -ElapsedSec ([DateTime]::UtcNow - $StartedAtUtc).TotalSeconds `
+                            -EventLog $EventLog -EventLine "Connected to $hostName (HTTP $code, $sizeDesc)"
+                    }
                     $buf = New-Object byte[] 65536
                     $inStream = $resp.GetResponseStream()
                     $fs = [System.IO.File]::Open($OutFile, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
                     try {
                         while ($true) {
+                            if (Test-UpdateCancelled -CancelFile $CancelFile) { throw 'cancelled' }
                             $n = $inStream.Read($buf, 0, $buf.Length)
                             if ($n -le 0) { break }
                             $fs.Write($buf, 0, $n)
                             $bytesReadTotal += $n
-                            if (-not [string]::IsNullOrWhiteSpace($ProgressFile) -and (($sw.ElapsedMilliseconds - $lastWriteMs) -ge 200 -or ($totalBytes -gt 0 -and $bytesReadTotal -ge $totalBytes))) {
-                                $lastWriteMs = $sw.ElapsedMilliseconds
+                            $elMs = $sw.ElapsedMilliseconds
+                            if (-not [string]::IsNullOrWhiteSpace($ProgressFile) -and (($elMs - $lastWriteMs) -ge 200 -or ($totalBytes -gt 0 -and $bytesReadTotal -ge $totalBytes))) {
+                                $lastWriteMs = $elMs
                                 $pct = if ($totalBytes -gt 0) { [Math]::Min(100, [int][Math]::Floor(($bytesReadTotal * 100.0) / $totalBytes)) } else { -1 }
-                                try {
-                                    $pObj = [ordered]@{ BytesRead = $bytesReadTotal; TotalBytes = $totalBytes; Percent = $pct; Attempt = $attempt }
-                                    [System.IO.File]::WriteAllText($ProgressFile, ($pObj | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
-                                } catch { }
+                                $speed = if ($sw.Elapsed.TotalSeconds -gt 0.05) { $bytesReadTotal / $sw.Elapsed.TotalSeconds } else { 0 }
+                                $eta = if ($totalBytes -gt 0 -and $speed -gt 1) { [int][Math]::Max(0, [Math]::Round(($totalBytes - $bytesReadTotal) / $speed)) } else { -1 }
+                                $mbRead = [Math]::Round($bytesReadTotal / 1MB, 2)
+                                $speedMb = [Math]::Round($speed / 1MB, 2)
+                                $msgText = if ($StageName -eq 'checksum_download') {
+                                    "Downloading checksum sidecar ($bytesReadTotal B) from $hostName..."
+                                } elseif ($totalBytes -gt 0 -and $pct -ge 0) {
+                                    $mbTot = [Math]::Round($totalBytes / 1MB, 2)
+                                    $etaTxt = if ($eta -ge 0) { " | ETA ${eta}s" } else { '' }
+                                    "Downloading package: $mbRead / $mbTot MB ($pct%) | $speedMb MB/s$etaTxt"
+                                } else {
+                                    "Downloading package: $mbRead MB | $speedMb MB/s"
+                                }
+                                $doneLine = if ($totalBytes -gt 0 -and $bytesReadTotal -ge $totalBytes) {
+                                    "Downloaded $mbRead MB from $hostName in $([Math]::Round($sw.Elapsed.TotalSeconds, 1))s ($speedMb MB/s)"
+                                } else { '' }
+                                Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage $StageName `
+                                    -Message $msgText -HostName $hostName -Attempt $attempt -MaxRetries $MaxRetries -HttpStatus $code `
+                                    -BytesRead $bytesReadTotal -TotalBytes $totalBytes -Percent $pct `
+                                    -SpeedBytesPerSec $speed -EtaSec $eta `
+                                    -ElapsedSec ([DateTime]::UtcNow - $StartedAtUtc).TotalSeconds `
+                                    -EventLog $EventLog -EventLine $doneLine
                             }
                         }
                         if ($totalBytes -gt 0 -and $bytesReadTotal -ne $totalBytes) {
@@ -292,6 +423,7 @@ function Invoke-TrustedHttpsGet {
                 if ($_.Exception.Response) {
                     $errResp = [System.Net.HttpWebResponse]$_.Exception.Response
                     $code = [int]$errResp.StatusCode
+                    $lastHttpStatus = $code
                     if ($code -in @(301, 302, 303, 307, 308)) {
                         $loc = [string]$errResp.Headers['Location']
                         $resolved = if (-not [string]::IsNullOrWhiteSpace($loc)) { [System.Uri]::new([System.Uri]$currentUrl, $loc).AbsoluteUri } else { '' }
@@ -316,7 +448,7 @@ function Invoke-TrustedHttpsGet {
                 throw
             } catch {
                 $lastErr = $_.Exception
-                if ($_.Exception.Message -eq 'untrusted_redirect_url' -or $_.Exception.Message -eq 'invalid_redirect' -or $_.Exception.Message -match '^http_') {
+                if ($_.Exception.Message -eq 'cancelled' -or $_.Exception.Message -eq 'untrusted_redirect_url' -or $_.Exception.Message -eq 'invalid_redirect' -or $_.Exception.Message -match '^http_') {
                     throw
                 }
                 if ($attempt -lt $MaxRetries) {
@@ -329,7 +461,16 @@ function Invoke-TrustedHttpsGet {
             }
         }
         if ($shouldRetry -and $attempt -lt $MaxRetries) {
-            Start-Sleep -Milliseconds (400 * $attempt * $attempt)
+            $delayMs = 400 * $attempt * $attempt
+            if (-not [string]::IsNullOrWhiteSpace($ProgressFile)) {
+                $errBrief = if ($lastErr) { $lastErr.Message } else { "HTTP $lastHttpStatus" }
+                Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage 'retrying' `
+                    -Message "Retrying connection (attempt $($attempt + 1)/$MaxRetries) after: $errBrief" `
+                    -Attempt $attempt -MaxRetries $MaxRetries -HttpStatus $lastHttpStatus `
+                    -ElapsedSec ([DateTime]::UtcNow - $StartedAtUtc).TotalSeconds `
+                    -EventLog $EventLog -EventLine "Retry scheduled in ${delayMs}ms ($errBrief)"
+            }
+            Start-Sleep -Milliseconds $delayMs
             continue
         }
         break
@@ -382,6 +523,10 @@ function Get-CachedUpdateStatus {
             LastCheckUtc = if ($st.PSObject.Properties['LastCheckUtc']) { [string]$st.LastCheckUtc } else { '' }
             LastNotifiedVersion = if ($st.PSObject.Properties['LastNotifiedVersion']) { [string]$st.LastNotifiedVersion } else { '' }
             NotesPreview = if ($st.PSObject.Properties['NotesPreview']) { [string]$st.NotesPreview } else { '' }
+            AssetSizeBytes = if ($st.PSObject.Properties['AssetSizeBytes']) { [int64]$st.AssetSizeBytes } else { [int64]0 }
+            PublishedAt = if ($st.PSObject.Properties['PublishedAt']) { [string]$st.PublishedAt } else { '' }
+            LastCheckDurationMs = if ($st.PSObject.Properties['LastCheckDurationMs']) { [int]$st.LastCheckDurationMs } else { -1 }
+            LastError = if ($st.PSObject.Properties['LastError']) { [string]$st.LastError } else { '' }
         }
     } catch {
         return [ordered]@{
@@ -396,6 +541,10 @@ function Get-CachedUpdateStatus {
             LastCheckUtc = ''
             LastNotifiedVersion = ''
             NotesPreview = ''
+            AssetSizeBytes = [int64]0
+            PublishedAt = ''
+            LastCheckDurationMs = -1
+            LastError = ''
         }
     }
 }
@@ -440,6 +589,7 @@ function Invoke-ReleaseUpdateCheck {
         }
     }
 
+    $checkSw = [System.Diagnostics.Stopwatch]::StartNew()
     $release = $null
     try {
         if ($null -ne $Transport) {
@@ -450,19 +600,25 @@ function Invoke-ReleaseUpdateCheck {
                 $release = $raw
             }
         } else {
-            $rawJson = Invoke-TrustedHttpsGet -Url $script:UpdateLatestApiUrl -Accept 'application/vnd.github+json' -UserAgent "NSCloudDrive/$curVer" -TimeoutSec 6
+            $rawJson = Invoke-TrustedHttpsGet -Url $script:UpdateLatestApiUrl -Accept 'application/vnd.github+json' -UserAgent "NSCloudDrive/$curVer" -TimeoutSec 8
             $release = $rawJson | ConvertFrom-Json
         }
     } catch {
+        $checkSw.Stop()
         return [ordered]@{
             Checked = $false
             UpdateAvailable = [bool]$cached.UpdateAvailable
             Reason = 'network_error'
+            ErrorDetail = [string]$_.Exception.Message
+            DurationMs = [int]$checkSw.ElapsedMilliseconds
             CurrentVersion = $curVer
             LatestVersion = $cached.LatestVersion
             ReleaseUrl = $cached.ReleaseUrl
+            AssetSizeBytes = [int64]$cached.AssetSizeBytes
+            PublishedAt = $cached.PublishedAt
         }
     }
+    $checkSw.Stop()
 
     if ($null -eq $release -or -not $release.PSObject.Properties['tag_name'] -or [string]::IsNullOrWhiteSpace([string]$release.tag_name)) {
         return [ordered]@{ Checked = $false; UpdateAvailable = $false; Reason = 'invalid_response'; CurrentVersion = $curVer; LatestVersion = '' }
@@ -490,6 +646,7 @@ function Invoke-ReleaseUpdateCheck {
     $assetPattern = if ($plat -eq 'linux') { 'Linux-x64\.tar\.gz$' } else { 'Windows-x64\.zip$' }
     $assetName = ''
     $assetUrl = ''
+    $assetSizeBytes = [int64]0
     $shaUrl = ''
     if ($release.PSObject.Properties['assets'] -and $release.assets) {
         $assetArr = @($release.assets)
@@ -500,6 +657,9 @@ function Invoke-ReleaseUpdateCheck {
                 if ($n -match $assetPattern -and (Test-TrustedUpdateUrl $u)) {
                     $assetName = $n
                     $assetUrl = $u
+                    if ($a.PSObject.Properties['size'] -and $null -ne $a.size) {
+                        $assetSizeBytes = [int64]$a.size
+                    }
                     break
                 }
             }
@@ -524,6 +684,7 @@ function Invoke-ReleaseUpdateCheck {
         if ($rawNotes.Length -gt 500) { $notes = $rawNotes.Substring(0, 500) + '...' } else { $notes = $rawNotes }
     }
 
+    $publishedAt = if ($release.PSObject.Properties['published_at']) { [string]$release.published_at } else { '' }
     $isNewer = (Compare-AppVersions -CandidateVersion $latestVer -CurrentVersion $curVer) -gt 0
     $nowIso = [DateTime]::UtcNow.ToString('o')
     $nextState = [ordered]@{
@@ -531,10 +692,14 @@ function Invoke-ReleaseUpdateCheck {
         ReleaseUrl = $relUrl
         AssetName = $assetName
         AssetUrl = $assetUrl
+        AssetSizeBytes = $assetSizeBytes
+        PublishedAt = $publishedAt
         Sha256Url = $shaUrl
         LastCheckUtc = $nowIso
+        LastCheckDurationMs = [int]$checkSw.ElapsedMilliseconds
         LastNotifiedVersion = if ($cached.LastNotifiedVersion) { $cached.LastNotifiedVersion } else { '' }
         NotesPreview = $notes
+        LastError = ''
     }
     try { Save-UpdateStateFile -StatePath $statePath -State $nextState } catch { }
 
@@ -547,9 +712,13 @@ function Invoke-ReleaseUpdateCheck {
         ReleaseUrl = $relUrl
         AssetName = $assetName
         AssetUrl = $assetUrl
+        AssetSizeBytes = $assetSizeBytes
+        PublishedAt = $publishedAt
         Sha256Url = $shaUrl
         NotesPreview = $notes
         LastCheckUtc = $nowIso
+        DurationMs = [int]$checkSw.ElapsedMilliseconds
+        CheckedHost = 'api.github.com'
     }
 }
 
@@ -589,9 +758,17 @@ function Install-VerifiedWindowsUpdate {
         [string]$StagingRootOverride = '',
         [int[]]$WaitProcessIds = @(),
         [string]$ProgressFile = '',
+        [string]$CancelFile = '',
         [switch]$SkipRelaunch,
         [scriptblock]$DownloadTransport = $null
     )
+
+    $updSw = [System.Diagnostics.Stopwatch]::StartNew()
+    $updStartUtc = [DateTime]::UtcNow
+    $eventLog = [System.Collections.Generic.List[string]]::new()
+    $extractedEntries = 0
+    $bytesDownloaded = [int64]0
+    $stageCurrent = 'init'
 
     $parsedVer = ConvertTo-NormalizedSemVer -VersionText $Version
     if ($null -eq $parsedVer) {
@@ -627,28 +804,46 @@ function Install-VerifiedWindowsUpdate {
         }
         [void](New-Item -ItemType Directory -Path $extractDir -Force)
 
+        $stageCurrent = 'checksum_download'
+        Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage 'checksum_download' `
+            -Message "Downloading SHA-256 checksum for v$($parsedVer.Normalized)..." `
+            -HostName 'github.com' -ElapsedSec $updSw.Elapsed.TotalSeconds `
+            -EventLog $eventLog -EventLine "Starting update staging for v$($parsedVer.Normalized)"
+
         if ($null -ne $DownloadTransport) {
             & $DownloadTransport $Sha256Url $shaPath
+            $stageCurrent = 'package_download'
             & $DownloadTransport $AssetUrl $zipPath
         } else {
             $origProg = $ProgressPreference
             try {
                 $ProgressPreference = 'SilentlyContinue'
-                $null = Invoke-TrustedHttpsGet -Url $Sha256Url -UserAgent "NSCloudDrive-Updater/$($parsedVer.Normalized)" -TimeoutSec 20 -OutFile $shaPath -MaxRetries 3
-                $null = Invoke-TrustedHttpsGet -Url $AssetUrl -UserAgent "NSCloudDrive-Updater/$($parsedVer.Normalized)" -TimeoutSec 30 -OutFile $zipPath -ProgressFile $ProgressFile -MaxRetries 3
+                $null = Invoke-TrustedHttpsGet -Url $Sha256Url -UserAgent "NSCloudDrive-Updater/$($parsedVer.Normalized)" -TimeoutSec 20 -OutFile $shaPath -ProgressFile $ProgressFile -StageName 'checksum_download' -CancelFile $CancelFile -EventLog $eventLog -StartedAtUtc $updStartUtc -MaxRetries 3
+                $stageCurrent = 'package_download'
+                $null = Invoke-TrustedHttpsGet -Url $AssetUrl -UserAgent "NSCloudDrive-Updater/$($parsedVer.Normalized)" -TimeoutSec 30 -OutFile $zipPath -ProgressFile $ProgressFile -StageName 'package_download' -CancelFile $CancelFile -EventLog $eventLog -StartedAtUtc $updStartUtc -MaxRetries 3
             } finally {
                 $ProgressPreference = $origProg
             }
         }
 
+        if (Test-UpdateCancelled -CancelFile $CancelFile) { throw 'cancelled' }
+
         if (-not (Test-Path -LiteralPath $shaPath -PathType Leaf) -or -not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
             throw 'missing_download'
         }
+        $bytesDownloaded = [int64](Get-Item -LiteralPath $zipPath).Length
+
+        $stageCurrent = 'verifying_sha256'
+        Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage 'verifying_sha256' `
+            -Message "Verifying SHA-256 integrity of $([Math]::Round($bytesDownloaded / 1MB, 2)) MB package..." `
+            -BytesRead $bytesDownloaded -TotalBytes $bytesDownloaded -Percent 100 `
+            -ElapsedSec $updSw.Elapsed.TotalSeconds `
+            -EventLog $eventLog -EventLine "Verifying SHA-256 checksum ($([Math]::Round($bytesDownloaded / 1MB, 2)) MB)"
 
         $expectedSha = ConvertFrom-Sha256Sidecar -SidecarText (Get-Content -LiteralPath $shaPath -Raw -ErrorAction Stop)
         if ([string]::IsNullOrEmpty($expectedSha)) {
             Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
-            return [ordered]@{ Ok = $false; Reason = 'missing_sha256' }
+            return [ordered]@{ Ok = $false; Reason = 'missing_sha256'; Stage = $stageCurrent; ErrorDetail = 'Checksum sidecar file was empty or malformed.'; Events = @($eventLog.ToArray()) }
         }
 
         $actualSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -657,15 +852,30 @@ function Install-VerifiedWindowsUpdate {
             return [ordered]@{
                 Ok = $false
                 Reason = 'sha256_mismatch'
+                Stage = $stageCurrent
                 ExpectedSha256 = $expectedSha
                 ActualSha256 = $actualSha
+                ErrorDetail = "Expected $($expectedSha.Substring(0, 12))..., got $($actualSha.Substring(0, 12))..."
+                Events = @($eventLog.ToArray())
             }
         }
+
+        $shaPrefix = $actualSha.Substring(0, 12)
+        $stageCurrent = 'extracting'
+        Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage 'extracting' `
+            -Message "SHA-256 verified ($shaPrefix...). Opening archive..." `
+            -BytesRead $bytesDownloaded -TotalBytes $bytesDownloaded -Percent 100 -Sha256Prefix $shaPrefix `
+            -ElapsedSec $updSw.Elapsed.TotalSeconds `
+            -EventLog $eventLog -EventLine "SHA-256 verified ($shaPrefix...)"
 
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
         try {
+            $totalEntries = $archive.Entries.Count
+            $lastExtractMs = [int64]-250
+            $extractSw = [System.Diagnostics.Stopwatch]::StartNew()
             foreach ($entry in $archive.Entries) {
+                if (Test-UpdateCancelled -CancelFile $CancelFile) { throw 'cancelled' }
                 if (-not (Test-ZipEntrySafe -EntryFullName $entry.FullName -DestinationRoot $extractDir)) {
                     throw "unsafe_zip_entry"
                 }
@@ -674,6 +884,7 @@ function Install-VerifiedWindowsUpdate {
                     if (-not (Test-Path -LiteralPath $dirTarget)) {
                         [void](New-Item -ItemType Directory -Path $dirTarget -Force)
                     }
+                    $extractedEntries++
                     continue
                 }
                 $destPath = [System.IO.Path]::GetFullPath((Join-Path $extractDir $entry.FullName))
@@ -682,6 +893,18 @@ function Install-VerifiedWindowsUpdate {
                     [void](New-Item -ItemType Directory -Path $destParent -Force)
                 }
                 [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)
+                $extractedEntries++
+                if (-not [string]::IsNullOrWhiteSpace($ProgressFile) -and (($extractSw.ElapsedMilliseconds - $lastExtractMs) -ge 200 -or $extractedEntries -ge $totalEntries)) {
+                    $lastExtractMs = $extractSw.ElapsedMilliseconds
+                    $ePct = if ($totalEntries -gt 0) { [Math]::Min(100, [int][Math]::Floor(($extractedEntries * 100.0) / $totalEntries)) } else { 100 }
+                    $doneMsg = if ($extractedEntries -ge $totalEntries) { "Extracted $extractedEntries files cleanly" } else { '' }
+                    Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage 'extracting' `
+                        -Message "Extracting files: $extractedEntries / $totalEntries ($ePct%)..." `
+                        -BytesRead $bytesDownloaded -TotalBytes $bytesDownloaded -Percent $ePct `
+                        -EntriesDone $extractedEntries -EntriesTotal $totalEntries -Sha256Prefix $shaPrefix `
+                        -ElapsedSec $updSw.Elapsed.TotalSeconds `
+                        -EventLog $eventLog -EventLine $doneMsg
+                }
             }
         } finally {
             $archive.Dispose()
@@ -772,19 +995,46 @@ try {
 '@
         [System.IO.File]::WriteAllText($updaterScriptPath, $scriptBody, [System.Text.UTF8Encoding]::new($false))
 
+        Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage 'staging_ready' `
+            -Message "Verified & extracted ($extractedEntries files). Preparing restart..." `
+            -BytesRead $bytesDownloaded -TotalBytes $bytesDownloaded -Percent 100 `
+            -EntriesDone $extractedEntries -EntriesTotal $extractedEntries -Sha256Prefix $actualSha.Substring(0, 12) `
+            -ElapsedSec $updSw.Elapsed.TotalSeconds `
+            -EventLog $eventLog -EventLine "Staging ready in $([Math]::Round($updSw.Elapsed.TotalSeconds, 1))s"
+
+        $updSw.Stop()
         return [ordered]@{
             Ok = $true
             Reason = 'ready'
+            Stage = 'staging_ready'
             StagingDir = $stageDir
             PayloadRoot = $payloadRoot
             ManifestPath = $manifestPath
             UpdaterScript = $updaterScriptPath
             ExpectedSha256 = $expectedSha
             ActualSha256 = $actualSha
+            BytesDownloaded = $bytesDownloaded
+            ExtractedEntries = $extractedEntries
+            DurationMs = [int]$updSw.ElapsedMilliseconds
+            Events = @($eventLog.ToArray())
         }
     } catch {
-        $reason = if ($_.Exception.Message -eq 'unsafe_zip_entry') { 'unsafe_zip_entry' } else { 'download_or_extract_failed' }
+        $updSw.Stop()
+        $errMsg = [string]$_.Exception.Message
+        $reason = if ($errMsg -eq 'cancelled') { 'cancelled' } elseif ($errMsg -eq 'unsafe_zip_entry') { 'unsafe_zip_entry' } else { 'download_or_extract_failed' }
+        Write-UpdateProgressEvent -ProgressFile $ProgressFile -Stage $(if ($reason -eq 'cancelled') { 'cancelled' } else { 'failed' }) `
+            -Message $(if ($reason -eq 'cancelled') { 'Update cancelled by user.' } else { "Failed during ${stageCurrent}: $errMsg" }) `
+            -ElapsedSec $updSw.Elapsed.TotalSeconds `
+            -EventLog $eventLog -EventLine $(if ($reason -eq 'cancelled') { 'Cancelled by user' } else { "ERROR ($stageCurrent): $errMsg" })
         try { if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
-        return [ordered]@{ Ok = $false; Reason = $reason }
+        return [ordered]@{
+            Ok = $false
+            Reason = $reason
+            Stage = $stageCurrent
+            ErrorDetail = $errMsg
+            BytesDownloaded = $bytesDownloaded
+            DurationMs = [int]$updSw.ElapsedMilliseconds
+            Events = @($eventLog.ToArray())
+        }
     }
 }
