@@ -170,7 +170,7 @@ The **Logs** view offers full transparency into application events, provider ses
 ### 7.1 Linux VPS / Remote Agent Server (SSH & SFTP)
 Connect remote Linux VPS instances (e.g. cloud servers running AI agents, remote databases, or computational jobs) to mount them directly as Windows drive letters:
 1. Click **+ Add Cloud Disk** and select **VPS / Remote Server (SSH & SFTP)**.
-2. Enter your VPS **Server Host / IP** (e.g., `130.210.42.209` or domain) and **SSH Port** (default `22`).
+2. Enter your VPS **Server Host / IP** (e.g., `203.0.113.10` or domain) and **SSH Port** (default `22`).
 3. Enter your **SSH Username** (e.g., `root` or user account).
 4. Choose authentication: **Password** or **SSH Private Key** (browse `.pem`, `id_rsa`, or OpenSSH keys).
 5. Specify the **Remote Root Path** (e.g., `/` for root, `/home/user`, or `/workspace`).
