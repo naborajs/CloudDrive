@@ -9,7 +9,9 @@ export type LoopPose =
   | 'oops'
   | 'point-right'
   | 'bug-hunt'
-  | 'nap';
+  | 'nap'
+  | 'monthly-recap'
+  | 'yearly-recap';
 
 const LOOP_SOURCES: Record<LoopPose, number> = {
   welcome: require('../../assets/loop/welcome.png'),
@@ -20,6 +22,8 @@ const LOOP_SOURCES: Record<LoopPose, number> = {
   'point-right': require('../../assets/loop/point-right.png'),
   'bug-hunt': require('../../assets/loop/bug-hunt.png'),
   nap: require('../../assets/loop/nap.png'),
+  'monthly-recap': require('../../assets/loop/monthly-recap.png'),
+  'yearly-recap': require('../../assets/loop/yearly-recap.png'),
 };
 
 interface LoopMascotProps {

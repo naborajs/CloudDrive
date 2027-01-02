@@ -171,6 +171,10 @@ interface AppStateContextValue {
   removeStandaloneAccount: (id: string) => Promise<void>;
   starPromptDismissed: boolean;
   dismissStarPrompt: () => void;
+  dismissedSetupChecklist: boolean;
+  dismissSetupChecklist: () => void;
+  setupCelebrated: boolean;
+  markSetupCelebrated: () => void;
   vaultVerifier: VaultVerifier | null;
   setVaultVerifier: (v: VaultVerifier | null) => void;
   vaultItems: EncryptedVaultItem[];
@@ -239,6 +243,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [syncedAccounts, setSyncedAccounts] = useState<ConnectedCloudAccount[]>([]);
   const [standaloneAccounts, setStandaloneAccounts] = useState<ConnectedCloudAccount[]>([]);
   const [starPromptDismissed, setStarPromptDismissed] = useState(false);
+  const [dismissedSetupChecklist, setDismissedSetupChecklist] = useState(false);
+  const [setupCelebrated, setSetupCelebrated] = useState(false);
   const [vaultVerifier, setVaultVerifierState] = useState<VaultVerifier | null>(null);
   const [vaultItems, setVaultItems] = useState<EncryptedVaultItem[]>([]);
   const [shares, setShares] = useState<MonitoredShareLink[]>([]);
@@ -299,6 +305,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           if (typeof d.notificationsEnabled === 'boolean') setNotificationsEnabledState(d.notificationsEnabled);
           if (typeof d.dismissedUpdateVersion === 'string') setDismissedUpdateVersion(d.dismissedUpdateVersion);
           if (typeof d.starPromptDismissed === 'boolean') setStarPromptDismissed(d.starPromptDismissed);
+          if (typeof d.dismissedSetupChecklist === 'boolean') setDismissedSetupChecklist(d.dismissedSetupChecklist);
+          if (typeof d.setupCelebrated === 'boolean') setSetupCelebrated(d.setupCelebrated);
           if (Array.isArray(d.standaloneAccounts)) {
             setStandaloneAccounts(
               d.standaloneAccounts
@@ -386,6 +394,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         remoteDrives,
         standaloneAccounts,
         starPromptDismissed,
+        dismissedSetupChecklist,
+        setupCelebrated,
         vaultVerifier,
         vaultItems,
         shares,
@@ -424,6 +434,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     soundEnabled,
     standaloneAccounts,
     starPromptDismissed,
+    dismissedSetupChecklist,
+    setupCelebrated,
     telemetryEnabled,
     tempCacheBytes,
     userName,
@@ -929,6 +941,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       removeStandaloneAccount,
       starPromptDismissed,
       dismissStarPrompt: () => setStarPromptDismissed(true),
+      dismissedSetupChecklist,
+      dismissSetupChecklist: () => setDismissedSetupChecklist(true),
+      setupCelebrated,
+      markSetupCelebrated: () => setSetupCelebrated(true),
       vaultVerifier,
       setVaultVerifier: setVaultVerifierState,
       vaultItems,
@@ -1042,6 +1058,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addStandaloneAccount,
       removeStandaloneAccount,
       starPromptDismissed,
+      dismissedSetupChecklist,
+      setupCelebrated,
       syncedAccounts,
       telemetryEnabled,
       tempCacheBytes,

@@ -251,13 +251,16 @@ export default function OnboardingScreen() {
           <View style={styles.privacyCenterWrap}>
             <Pressable
               accessibilityRole="checkbox"
+              accessibilityLabel="Agree to Privacy Policy"
               accessibilityState={{ checked: agreed }}
+              hitSlop={8}
               onPress={toggleAgree}
               style={({ pressed }) => [
                 styles.agreePill,
                 {
                   backgroundColor: c.card,
                   borderColor: agreeError ? c.destructive : agreed ? c.primary : c.border,
+                  minHeight: 48,
                 },
                 pressed && { transform: [{ scale: 0.97 }] },
               ]}
@@ -298,38 +301,48 @@ export default function OnboardingScreen() {
           </View>
         </Animated.View>
 
-        {/* Bottom Block: Primary Action Buttons */}
+        {/* Bottom Block: Paved Path Primary Action (Hick's Law + Fitts's Law >= 58dp thumb zone) */}
         <Animated.View style={[styles.ctaWrap, bodyAnim]}>
           <Pressable
             disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Pair with PC (Recommended)"
             onPress={() => finishSetup(true)}
             style={({ pressed }) => [
               styles.primaryBtn,
               {
                 backgroundColor: c.primary,
                 borderRadius: 18,
+                minHeight: 60,
                 opacity: agreed ? 1 : 0.72,
               },
               pressed && { transform: [{ scale: 0.96 }] },
             ]}
           >
-            <Text style={[styles.primaryText, { color: c.primaryForeground }]}>Pair with PC</Text>
-            <Text style={[styles.btnHint, { color: c.primaryForeground, opacity: 0.78 }]}>
-              Scan QR or enter 8-letter code
+            <Text style={[styles.primaryText, { color: c.primaryForeground }]}>Pair with PC (Recommended)</Text>
+            <Text style={[styles.btnHint, { color: c.primaryForeground, opacity: 0.82 }]}>
+              Fastest setup · Scan QR or 8-letter code
             </Text>
           </Pressable>
 
           <Pressable
             disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Skip for now and connect a cloud directly"
             onPress={() => finishSetup(false)}
-            style={({ pressed }) => [{ opacity: agreed ? 1 : 0.72 }, pressed && { transform: [{ scale: 0.96 }] }]}
+            style={({ pressed }) => [
+              {
+                minHeight: 48,
+                justifyContent: 'center',
+                alignItems: 'center',
+                opacity: agreed ? 0.92 : 0.65,
+              },
+              pressed && { transform: [{ scale: 0.97 }] },
+            ]}
           >
-            <LiquidGlassSurface theme={theme} borderRadius={18} isInteractive contentStyle={styles.secondaryBtn}>
-              <Text style={[styles.secondaryText, { color: c.foreground }]}>Add Cloud Storage</Text>
-              <Text style={[styles.btnHint, { color: c.mutedForeground }]}>
-                Google Drive, TeraBox, VPS, S3, MEGA, Proton
-              </Text>
-            </LiquidGlassSurface>
+            <Text style={{ color: c.mutedForeground, fontSize: 13.5, fontWeight: '600' }}>
+              Skip for now — connect a cloud directly →
+            </Text>
           </Pressable>
         </Animated.View>
       </ScrollView>

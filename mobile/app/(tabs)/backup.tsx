@@ -19,6 +19,8 @@ import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { LoopMascot } from '../../src/components/LoopMascot';
+import { LoopStatusBanner } from '../../src/components/LoopStatusBanner';
+import { LoopRecapCard } from '../../src/components/LoopRecapCard';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { BackupHistoryEntry, useAppState } from '../../src/components/AppStateContext';
 import { BackupConstraints } from '../../src/lib/backupEngine';
@@ -527,12 +529,30 @@ export default function BackupScreen() {
           ) : null}
         </View>
 
+        <LoopRecapCard history={backupHistory} />
+
         <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Backup Destination</Text>
         <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, gap: 10 }]}>
           {destinationDrives.length === 0 ? (
-            <Text style={[styles.sub, { color: c.mutedForeground }]}>
-              Pair your PC to pick a live destination (Google Drive, TeraBox, VPS, or Local PC).
-            </Text>
+            <View style={{ gap: 10, alignItems: 'center', paddingVertical: 4 }}>
+              <LoopMascot pose="welcome" size={56} />
+              <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center' }]}>
+                Pair your PC to unlock live backup destinations (Google Drive, TeraBox, VPS, or Local PC).
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Pair with PC (Recommended)"
+                onPress={() => {
+                  playSfx('tap');
+                  router.push('/pair');
+                }}
+                style={[styles.ctaBtn, { backgroundColor: c.primary, width: '100%', minHeight: 48 }]}
+              >
+                <Text style={{ color: c.primaryForeground, fontWeight: '700', fontSize: 13.5 }}>
+                  Pair with PC (Recommended)
+                </Text>
+              </Pressable>
+            </View>
           ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {destinationDrives.map(({ key, drive }) => {
@@ -561,22 +581,24 @@ export default function BackupScreen() {
               })}
             </ScrollView>
           )}
-          <Pressable
-            disabled={Boolean(busyMsg)}
-            onPress={handleBackupNow}
-            style={[styles.ctaBtn, { backgroundColor: c.primary, opacity: activeDest && backupEnabled ? 1 : 0.6 }]}
-          >
-            {busyMsg ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <ActivityIndicator size="small" color={c.primaryForeground} />
-                <Text style={{ color: c.primaryForeground, fontWeight: '600', fontSize: 13 }}>{busyMsg}</Text>
-              </View>
-            ) : (
-              <Text style={{ color: c.primaryForeground, fontWeight: '700', fontSize: 13.5 }}>
+          {busyMsg ? (
+            <LoopStatusBanner pose="upload" message={busyMsg} />
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Pick Files and Back Up Now"
+              onPress={handleBackupNow}
+              style={({ pressed }) => [
+                styles.ctaBtn,
+                { backgroundColor: c.primary, minHeight: 50, opacity: activeDest && backupEnabled ? 1 : 0.72 },
+                pressed && { transform: [{ scale: 0.97 }] },
+              ]}
+            >
+              <Text style={{ color: c.primaryForeground, fontWeight: '700', fontSize: 14 }}>
                 Pick Files &amp; Back Up Now
               </Text>
-            )}
-          </Pressable>
+            </Pressable>
+          )}
           {statusMsg ? (
             <Text style={{ color: c.mutedForeground, fontSize: 12, lineHeight: 17 }}>{statusMsg}</Text>
           ) : null}
@@ -600,6 +622,13 @@ export default function BackupScreen() {
           </Pressable>
         </View>
 
+        {loadingBackups ? (
+          <LoopStatusBanner
+            pose="backup"
+            steps={['Checking paired PC...', 'Listing MobileBackups/...']}
+          />
+        ) : null}
+
         {backupListError ? (
           <View style={[styles.card, { backgroundColor: c.card, borderColor: c.warning, borderRadius: theme.radius.card, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
             <LoopMascot pose="oops" size={30} />
@@ -608,11 +637,29 @@ export default function BackupScreen() {
         ) : null}
 
         {combinedRows.length === 0 ? (
-          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, alignItems: 'center', gap: 8, paddingVertical: 18 }]}>
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, alignItems: 'center', gap: 10, paddingVertical: 18 }]}>
             <LoopMascot pose="backup" size={76} />
             <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center' }]}>
-              No backed-up files found yet. Pick files above to create a verified backup in MobileBackups/.
+              No backed-up files found yet. Protect your first file with SHA-256 verification.
             </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={destinationDrives.length > 0 ? 'Back Up Your First File' : 'Pair with PC to Back Up'}
+              onPress={() => {
+                playSfx('tap');
+                if (destinationDrives.length > 0) handleBackupNow();
+                else router.push('/pair');
+              }}
+              style={({ pressed }) => [
+                styles.ctaBtn,
+                { backgroundColor: c.primary, width: '100%', minHeight: 48 },
+                pressed && { transform: [{ scale: 0.97 }] },
+              ]}
+            >
+              <Text style={{ color: c.primaryForeground, fontWeight: '700', fontSize: 13.5 }}>
+                {destinationDrives.length > 0 ? 'Back Up Your First File' : 'Pair with PC to Start'}
+              </Text>
+            </Pressable>
           </View>
         ) : (
           combinedRows.map((row) => {
@@ -739,9 +786,24 @@ export default function BackupScreen() {
 
         <Text style={[styles.sectionLabel, { color: c.mutedForeground }]}>Monitored Share Links</Text>
         {shares.length === 0 ? (
-          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
-            <LoopMascot pose="point-right" size={48} />
-            <Text style={[styles.sub, { color: c.mutedForeground, flex: 1 }]}>No active share links yet.</Text>
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, gap: 10 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <LoopMascot pose="point-right" size={48} />
+              <Text style={[styles.sub, { color: c.mutedForeground, flex: 1 }]}>
+                No active share links yet. Pick any file to create a monitored link or send via P2P.
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Browse Files to Share"
+              onPress={() => {
+                playSfx('tap');
+                router.push('/(tabs)/files');
+              }}
+              style={[styles.ctaBtn, { backgroundColor: c.secondary, borderColor: c.border, borderWidth: 1, minHeight: 46 }]}
+            >
+              <Text style={{ color: c.foreground, fontWeight: '600', fontSize: 13 }}>Browse Files to Share →</Text>
+            </Pressable>
           </View>
         ) : (
           shares.map((s) => (

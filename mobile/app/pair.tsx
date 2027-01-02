@@ -15,6 +15,8 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../src/components/GlidingCaretInput';
+import { LoopMascot } from '../src/components/LoopMascot';
+import { LoopStatusBanner } from '../src/components/LoopStatusBanner';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { useAppState } from '../src/components/AppStateContext';
 import {
@@ -432,18 +434,18 @@ export default function PairScreen() {
             />
             <Pressable
               disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="Connect to PC"
               onPress={handleCodePair}
               style={({ pressed }) => [
                 styles.submitBtn,
-                { backgroundColor: c.primary, borderRadius: 14 },
+                { backgroundColor: c.primary, borderRadius: 14, minHeight: 52 },
                 pressed && { transform: [{ scale: 0.96 }] },
               ]}
             >
-              {busy ? (
-                <ActivityIndicator color={c.primaryForeground} />
-              ) : (
-                <Text style={{ color: c.primaryForeground, fontSize: 14.5, fontWeight: '600' }}>Connect to PC</Text>
-              )}
+              <Text style={{ color: c.primaryForeground, fontSize: 15, fontWeight: '700' }}>
+                {busy ? 'Connecting...' : 'Connect to PC'}
+              </Text>
             </Pressable>
           </View>
         )}
@@ -467,9 +469,21 @@ export default function PairScreen() {
           </View>
         ) : null}
 
-        <View style={[styles.card, { backgroundColor: c.card, borderColor: statusKind === 'err' ? c.destructive : statusKind === 'ok' ? c.success : c.border, borderRadius: theme.radius.card }]}>
-          <Text style={[styles.cardSub, { color: statusColor }]}>{status}</Text>
-        </View>
+        {busy ? (
+          <LoopStatusBanner
+            pose="upload"
+            message={status}
+            tone="primary"
+          />
+        ) : (
+          <View style={[styles.card, { backgroundColor: c.card, borderColor: statusKind === 'err' ? c.destructive : statusKind === 'ok' ? c.success : c.border, borderRadius: theme.radius.card, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+            <LoopMascot
+              pose={statusKind === 'err' ? 'oops' : statusKind === 'ok' ? 'thank-you' : 'point-right'}
+              size={34}
+            />
+            <Text style={[styles.cardSub, { color: statusColor, flex: 1 }]}>{status}</Text>
+          </View>
+        )}
 
         {pairedDevices.length > 0 ? (
           <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>

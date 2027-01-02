@@ -16,6 +16,9 @@ import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { StandaloneCloudModal } from '../../src/components/StandaloneCloudModal';
 import { LoopMascot } from '../../src/components/LoopMascot';
+import { LoopStatusBanner } from '../../src/components/LoopStatusBanner';
+import { SetupAndSavingsCard } from '../../src/components/SetupAndSavingsCard';
+import { computeSetupChecklist } from '../../src/lib/habitProgress';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { useAppState } from '../../src/components/AppStateContext';
 import { getProviderBadge } from '../../src/lib/sourceBadges';
@@ -62,6 +65,12 @@ export default function DrivesScreen() {
     removeStandaloneAccount,
     bandwidthSentBytes,
     bandwidthReceivedBytes,
+    backupHistory,
+    lastBackupAtUtc,
+    dismissedSetupChecklist,
+    dismissSetupChecklist,
+    setupCelebrated,
+    markSetupCelebrated,
     clearMobileCache,
   } = useAppState();
   const insets = useSafeAreaInsets();
@@ -209,6 +218,22 @@ export default function DrivesScreen() {
   };
 
   const hasNothing = pairedDevices.length === 0 && syncedAccounts.length === 0 && standaloneAccounts.length === 0;
+  const habitSnapshot = computeSetupChecklist({
+    connectedCount: standaloneAccounts.length + syncedAccounts.length + remoteDrives.length,
+    pairedDevices,
+    backupHistory,
+    lastBackupAtUtc,
+    bandwidthSentBytes,
+    dismissedSetupChecklist,
+  });
+
+  useEffect(() => {
+    if (habitSnapshot.allComplete && !setupCelebrated) {
+      markSetupCelebrated();
+      playSfx('success');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    }
+  }, [habitSnapshot.allComplete, setupCelebrated, markSetupCelebrated]);
   const driveSummary =
     `${pairedDevices.length} PC · ${remoteDrives.length} drive${remoteDrives.length === 1 ? '' : 's'}` +
     (standaloneAccounts.length > 0 ? ` · ${standaloneAccounts.length} direct` : '') +
@@ -267,7 +292,7 @@ export default function DrivesScreen() {
       </View>
 
       <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 104 }]}
+        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 172 }]}
         refreshControl={
           <RefreshControl
             refreshing={drivesRefreshing}
@@ -278,6 +303,13 @@ export default function DrivesScreen() {
           />
         }
       >
+        {drivesRefreshing ? (
+          <LoopStatusBanner
+            pose="upload"
+            steps={['Pinging PC on LAN...', 'Checking mounted drives...', 'Syncing storage totals...']}
+          />
+        ) : null}
+
         {notice ? (
           <View style={[styles.notice, { backgroundColor: c.card, borderColor: c.border, borderRadius: 14 }]}>
             <Text style={{ color: c.foreground, fontSize: 12.5, lineHeight: 18 }}>{notice}</Text>
@@ -285,21 +317,44 @@ export default function DrivesScreen() {
         ) : null}
 
         {drivesError ? (
-          <View style={[styles.notice, { backgroundColor: c.card, borderColor: c.warning, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
-            <LoopMascot pose="oops" size={32} />
-            <Text style={{ color: c.warning, fontSize: 12.5, lineHeight: 18, flex: 1 }}>{drivesError}</Text>
-            <Pressable
-              disabled={drivesRefreshing}
-              onPress={() => {
-                playSfx('tap');
-                refreshRemoteDrives().catch(() => {});
-              }}
-              style={[styles.smBtn, { backgroundColor: c.warning, borderRadius: 10, minHeight: 32, paddingHorizontal: 11 }]}
-            >
-              <Text style={{ color: '#111827', fontSize: 12, fontWeight: '700' }}>
-                {drivesRefreshing ? '...' : 'Reconnect'}
-              </Text>
-            </Pressable>
+          <View style={[styles.notice, { backgroundColor: c.card, borderColor: c.warning, borderRadius: 14, gap: 10 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <LoopMascot pose="oops" size={34} />
+              <Text style={{ color: c.warning, fontSize: 12.5, lineHeight: 18, flex: 1 }}>{drivesError}</Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                disabled={drivesRefreshing}
+                accessibilityRole="button"
+                accessibilityLabel="Reconnect to PC"
+                onPress={() => {
+                  playSfx('tap');
+                  refreshRemoteDrives().catch(() => {});
+                }}
+                style={[styles.smBtn, { flex: 1, backgroundColor: c.warning, borderRadius: 10, minHeight: 44 }]}
+              >
+                <Text style={{ color: '#111827', fontSize: 12.5, fontWeight: '700' }}>
+                  {drivesRefreshing ? 'Reconnecting...' : 'Reconnect PC'}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={standaloneAccounts.length > 0 ? 'Browse Direct Clouds' : 'Connect a direct cloud'}
+                onPress={() => {
+                  playSfx('tap');
+                  if (standaloneAccounts.length > 0) {
+                    router.push({ pathname: '/(tabs)/files', params: { standaloneId: standaloneAccounts[0].id } });
+                  } else {
+                    setCloudInfoOpen(true);
+                  }
+                }}
+                style={[styles.smBtn, { flex: 1, backgroundColor: c.secondary, borderColor: c.border, borderWidth: 1, borderRadius: 10, minHeight: 44 }]}
+              >
+                <Text style={{ color: c.foreground, fontSize: 12.5, fontWeight: '600' }}>
+                  {standaloneAccounts.length > 0 ? 'Direct Clouds' : '+ Add Cloud'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         ) : null}
 
@@ -384,42 +439,60 @@ export default function DrivesScreen() {
           </View>
         ) : null}
 
-        {/* Honest empty state when nothing is paired or synced */}
+        {/* Zeigarnik 3-Step Setup Checklist & "Protected & Saved" Piggy Bank */}
+        <SetupAndSavingsCard
+          snapshot={habitSnapshot}
+          onDismissChecklist={() => {
+            playSfx('tap');
+            dismissSetupChecklist();
+          }}
+          onStepPress={(stepId) => {
+            playSfx('tap');
+            if (stepId === 'connect') setCloudInfoOpen(true);
+            else if (stepId === 'pair') router.push('/pair');
+            else router.push('/(tabs)/backup');
+          }}
+        />
+
+        {/* Honest empty state — Paved Path (1 clear primary CTA + subtle secondary) */}
         {hasNothing ? (
           <View style={[styles.emptyCard, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
             <LoopMascot pose="welcome" size={88} style={{ alignSelf: 'center', marginBottom: 4 }} />
             <Text style={[styles.emptyTitle, { color: c.foreground }]}>No PCs or clouds connected</Text>
             <Text style={[styles.emptySub, { color: c.mutedForeground }]}>
-              Connect Google Drive or TeraBox directly with no PC needed, or pair your Windows PC with a quick QR scan.
+              Start by pairing your Windows PC for instant access to every mounted drive, or connect a cloud directly.
             </Text>
-            <View style={styles.emptyActions}>
-              <Pressable
-                onPress={() => {
-                  playSfx('tap');
-                  setCloudInfoOpen(true);
-                }}
-                style={({ pressed }) => [
-                  styles.ctaBtn,
-                  { backgroundColor: c.primary, borderRadius: 14 },
-                  pressed && { transform: [{ scale: 0.96 }] },
-                ]}
-              >
-                <Text style={[styles.ctaText, { color: c.primaryForeground }]}>+ Add Cloud</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  playSfx('tap');
-                  router.push('/pair');
-                }}
-                style={({ pressed }) => [
-                  styles.ctaBtn,
-                  { backgroundColor: c.secondary, borderColor: c.border, borderWidth: 1, borderRadius: 14 },
-                  pressed && { transform: [{ scale: 0.96 }] },
-                ]}
-              >
-                <Text style={[styles.ctaText, { color: c.foreground }]}>Pair with PC</Text>
-              </Pressable>
-            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Pair with PC (Recommended)"
+              onPress={() => {
+                playSfx('tap');
+                router.push('/pair');
+              }}
+              style={({ pressed }) => [
+                styles.ctaBtn,
+                { backgroundColor: c.primary, borderRadius: 14, width: '100%', minHeight: 50, marginTop: 4 },
+                pressed && { transform: [{ scale: 0.96 }] },
+              ]}
+            >
+              <Text style={[styles.ctaText, { color: c.primaryForeground }]}>Pair with PC (Recommended)</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Connect a cloud directly"
+              onPress={() => {
+                playSfx('tap');
+                setCloudInfoOpen(true);
+              }}
+              style={({ pressed }) => [
+                { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14 },
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '600' }}>
+                Or connect Google Drive / TeraBox directly →
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -741,6 +814,62 @@ export default function DrivesScreen() {
           </View>
         </View>
       </ScrollView>
+
+      {/* Lazy Thumb (Fitts's Law) Floating Primary CTA above Tab Bar */}
+      {(() => {
+        const hasOnlinePc = pairedDevices.some((d) => deviceOnlineMap[d.id] === true);
+        const ctaLabel = hasNothing
+          ? 'Pair with PC (Recommended)'
+          : hasOnlinePc
+            ? 'Quick Back Up →'
+            : '+ Add Direct Cloud';
+        const onCta = () => {
+          playSfx('tap');
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          if (hasNothing) router.push('/pair');
+          else if (hasOnlinePc) router.push('/(tabs)/backup');
+          else setCloudInfoOpen(true);
+        };
+        return (
+          <View
+            pointerEvents="box-none"
+            style={{
+              position: 'absolute',
+              left: 16,
+              right: 16,
+              bottom: Math.max(insets.bottom, 12) + 74,
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={ctaLabel}
+              onPress={onCta}
+              style={({ pressed }) => [
+                {
+                  minHeight: 52,
+                  borderRadius: 16,
+                  backgroundColor: c.primary,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexDirection: 'row',
+                  gap: 8,
+                  paddingHorizontal: 18,
+                  shadowColor: '#000',
+                  shadowOffset: { width: 0, height: 6 },
+                  shadowOpacity: 0.18,
+                  shadowRadius: 12,
+                  elevation: 6,
+                },
+                pressed && { transform: [{ scale: 0.97 }] },
+              ]}
+            >
+              <Text style={{ color: c.primaryForeground, fontSize: 14.5, fontWeight: '700' }}>
+                {ctaLabel}
+              </Text>
+            </Pressable>
+          </View>
+        );
+      })()}
 
       {/* Real Standalone Cloud Connection Modal (Google Drive + TeraBox, NO PC needed!) */}
       <StandaloneCloudModal

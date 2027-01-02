@@ -23,6 +23,7 @@ import * as Haptics from 'expo-haptics';
 import { LiquidGlassSurface } from '../../src/components/LiquidGlassSurface';
 import { GlidingCaretInput } from '../../src/components/GlidingCaretInput';
 import { LoopMascot } from '../../src/components/LoopMascot';
+import { LoopStatusBanner } from '../../src/components/LoopStatusBanner';
 import { isEditableTextFile, MediaPreviewModal, PreviewTarget } from '../../src/components/MediaPreviewModal';
 import { installLocalApk, isApkFileName, saveFileToDeviceFolder } from '../../src/lib/saveToDevice';
 import { TransferQueueBar } from '../../src/components/TransferQueueBar';
@@ -1337,11 +1338,8 @@ export default function FilesScreen() {
       </View>
 
       {busyAction ? (
-        <View style={[styles.toastBar, styles.busyRow, { backgroundColor: c.card, borderColor: c.primary }]}>
-          <ActivityIndicator size="small" color={c.primary} />
-          <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 12.5, flex: 1 }}>
-            {busyAction}
-          </Text>
+        <View style={{ paddingHorizontal: 14, marginBottom: 6 }}>
+          <LoopStatusBanner pose="upload" message={busyAction} />
         </View>
       ) : null}
 
@@ -1583,8 +1581,10 @@ export default function FilesScreen() {
 
             {isLoading ? (
               <View style={styles.loadingRow}>
-                <ActivityIndicator size="small" color={c.primary} />
-                <Text style={{ color: c.mutedForeground, fontSize: 12.5 }}>Loading {activeSourceInfo.label}...</Text>
+                <LoopStatusBanner
+                  pose="point-right"
+                  steps={[`Connecting to ${activeSourceInfo.label}...`, 'Listing folder entries...']}
+                />
               </View>
             ) : null}
           </View>
@@ -1614,12 +1614,29 @@ export default function FilesScreen() {
               </Pressable>
             </View>
           ) : (
-            <View style={[styles.emptyBox, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card }]}>
-              <LoopMascot pose={query.trim() ? 'bug-hunt' : 'point-right'} size={76} style={{ marginBottom: 8 }} />
-              <Text style={[styles.name, { color: c.foreground }]}>Folder is empty</Text>
-              <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center', marginTop: 4 }]}>
-                {query.trim() ? 'No items match your search.' : 'Tap ↑ Upload or Paste Here to add files.'}
+            <View style={[styles.emptyBox, { backgroundColor: c.card, borderColor: c.border, borderRadius: theme.radius.card, gap: 8 }]}>
+              <LoopMascot pose={query.trim() ? 'bug-hunt' : 'point-right'} size={76} style={{ marginBottom: 4 }} />
+              <Text style={[styles.name, { color: c.foreground }]}>
+                {query.trim() ? 'No matching files' : 'Folder is empty'}
               </Text>
+              <Text style={[styles.sub, { color: c.mutedForeground, textAlign: 'center' }]}>
+                {query.trim()
+                  ? `Nothing matched "${query.trim()}" in ${activeSourceInfo.label}.`
+                  : 'Upload a file or paste from your clipboard to fill this folder.'}
+              </Text>
+              {query.trim() ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  onPress={() => {
+                    playSfx('tap');
+                    setQuery('');
+                  }}
+                  style={[styles.permBtn, { backgroundColor: c.primary, borderRadius: 12, minHeight: 48, paddingHorizontal: 20, marginTop: 4 }]}
+                >
+                  <Text style={{ color: c.primaryForeground, fontSize: 13.5, fontWeight: '600' }}>Clear Search</Text>
+                </Pressable>
+              ) : null}
             </View>
           )
         }
