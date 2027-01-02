@@ -1486,3 +1486,9 @@ Desktop preference saves rewrote the account list captured at application startu
 ## GitHub #57: Explorer provider icon mappings (2027-01-01)
 
 - Map VPS, Proton Drive, MEGA and S3 to existing provider-specific PNG and ICO cache names; preserve prior aliases and unknown-provider rejection. Independent review approved. [Windows CI](https://github.com/stoic312/CloudDrive/actions/runs/53169867357) passed all eight Explorer integration checks, including six valid ICOs and isolated registry ownership/cleanup. Live Explorer rendering was not tested.
+
+## GitHub #47: Mobile contributor setup documentation
+
+- Root cause: `mobile/README.md` was absent; setup and release instructions were distributed across the release workflow and integration guide.
+- Fix: add a concise contributor README covering Node.js 22, dependency installation, type checking, Jest, Android arm64 release builds, signing environment variables, and the optional external NishDrop AAR.
+- Verification: documentation reviewed against `mobile/package.json`, `.github/workflows/release.yml`, and the NishDrop integration guide; independent documentation review approved. Fork CI run [53168782804](https://github.com/stoic312/CloudDrive/actions/runs/53168782804) recorded successful `npm ci --legacy-peer-deps`, `npx tsc --noEmit`, and `npx jest --ci` (11 suites, 54 tests passed). Android APK build and device validation were not performed.
