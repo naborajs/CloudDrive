@@ -50,6 +50,7 @@ $testScripts = @(
     (Join-Path $PSScriptRoot 'Test-AccountCreationSaveFlow.ps1'),
     (Join-Path $PSScriptRoot 'Test-VirtualDriveFilesystemVerification.ps1'),
     (Join-Path $PSScriptRoot 'Test-DesktopUIRegression.ps1'),
+    (Join-Path $PSScriptRoot 'Test-DesktopHelpProviders.ps1'),
     (Join-Path $PSScriptRoot 'Test-EmbeddedBrowserWindow.ps1'),
     (Join-Path $PSScriptRoot 'Test-MultiAccountIsolation.ps1'),
     (Join-Path $PSScriptRoot 'Test-TeraBoxAccountIsolation.ps1'),

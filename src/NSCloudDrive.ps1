@@ -5406,7 +5406,7 @@ $h2 = New-HelpSectionCard 'Security & DPAPI Encryption' "All credentials, OAuth 
 $helpSecCard = $h2.Card; $helpSecTitle = $h2.Title; $helpSecText = $h2.Text
 $helpContent.Children.Add($helpSecCard) | Out-Null
 
-$h3 = New-HelpSectionCard 'Supported Providers & Capabilities' "* Google Drive: Full read and write support, streaming media playback, folder creation, multi-account isolation, and automatic token refresh.`n* TeraBox: High-speed browsing, direct video and music streaming via loopback WebDAV bridge, and direct file uploads."
+$h3 = New-HelpSectionCard 'Supported Providers & Capabilities' "* Google Drive: Full read and write support, streaming media playback, folder creation, multi-account isolation, and automatic token refresh.`n* TeraBox: High-speed browsing, direct video and music streaming via loopback WebDAV bridge on Windows, and direct file uploads.`n* Linux VPS (SSH/SFTP): Mount remote server folders as local drives using SSH key or password authentication.`n* Proton Drive: Connect with SRP authentication and two-factor authentication when enabled; mount through rclone.`n* MEGA: Mount encrypted cloud storage through the native rclone MEGA backend.`n* S3-compatible storage: Connect object storage using endpoint and bucket settings (AWS S3, Cloudflare R2, MinIO and others)."
 $helpProvCard = $h3.Card; $helpProvTitle = $h3.Title; $helpProvText = $h3.Text
 $helpContent.Children.Add($helpProvCard) | Out-Null
 
