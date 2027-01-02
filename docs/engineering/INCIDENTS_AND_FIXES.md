@@ -1486,3 +1486,7 @@ Desktop preference saves rewrote the account list captured at application startu
 ## GitHub #57: Explorer provider icon mappings (2027-01-01)
 
 - Map VPS, Proton Drive, MEGA and S3 to existing provider-specific PNG and ICO cache names; preserve prior aliases and unknown-provider rejection. Independent review approved. [Windows CI](https://github.com/stoic312/CloudDrive/actions/runs/53169867357) passed all eight Explorer integration checks, including six valid ICOs and isolated registry ownership/cleanup. Live Explorer rendering was not tested.
+
+## GitHub #45: Cross-platform pairing QR temporary files (2027-01-01)
+
+- Resolve the temporary directory through .NET instead of relying on the Windows-only TEMP variable. Regression coverage uses the real QR encoder, verifies the PNG signature, and checks cleanup after success and failure with TEMP unset. Independent review approved. The regression also verifies exact restoration of TEMP, TMP and TMPDIR (including their absence). Targeted companion pairing suite: Linux 25 assertions, Windows 26 assertions, both passing in [CI](https://github.com/stoic312/CloudDrive/actions/runs/53171406948). Physical companion pairing was not tested.

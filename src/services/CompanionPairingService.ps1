@@ -477,7 +477,7 @@ function New-CompanionQrPng {
     $repoSrc = Split-Path -Parent $PSScriptRoot
     $qrScript = Join-Path (Join-Path $repoSrc 'companion') 'qr_encoder.py'
     if (-not (Test-Path -LiteralPath $qrScript -PathType Leaf)) { return $false }
-    $tmpPayload = Join-Path $env:TEMP ('nscd-qr-payload-' + [Guid]::NewGuid().ToString('N') + '.json')
+    $tmpPayload = Join-Path ([System.IO.Path]::GetTempPath()) ('nscd-qr-payload-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {
         [System.IO.File]::WriteAllText($tmpPayload, $PayloadJson, [System.Text.UTF8Encoding]::new($false))
         $psi = [System.Diagnostics.ProcessStartInfo]::new()
