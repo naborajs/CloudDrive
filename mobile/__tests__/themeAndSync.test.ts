@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import registryData from '../src/theme/registry.json';
 import {
   listMobileThemes,
   listThemeFamilies,
@@ -8,12 +9,43 @@ import {
   THEME_REGISTRY,
 } from '../src/theme/registry';
 
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((start) => {
+    const channel = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 describe('Mobile ThemeRegistry', () => {
   it('stays byte-synced with shared src/themes/registry.json', () => {
     const mobilePath = path.resolve(__dirname, '..', 'src', 'theme', 'registry.json');
     const sharedPath = path.resolve(__dirname, '..', '..', 'src', 'themes', 'registry.json');
     expect(fs.readFileSync(mobilePath, 'utf8')).toBe(fs.readFileSync(sharedPath, 'utf8'));
   });
+
+  it('keeps Signal Ember Light on a light alternate surface', () => {
+    expect(resolveMobileTheme('SignalEmberLight').colors.canvasAlt).toBe('#F8F8FA');
+  });
+
+  for (const { id, polarity, colors } of listMobileThemes()) {
+    if (polarity !== 'light') continue;
+    it(`keeps ${id} subtle text at 4.5:1 or higher on cards, canvas and inputs`, () => {
+      const text = luminance(colors.subtleForeground);
+      for (const surface of [colors.card, colors.canvas, colors.input]) {
+        expect((luminance(surface) + 0.05) / (text + 0.05)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
+
+  for (const { id, polarity, desktopPalette } of registryData.themes) {
+    if (polarity !== 'light') continue;
+    it(`keeps the ${id} desktop analytics badge at 4.5:1 or higher`, () => {
+      const text = luminance(desktopPalette.TextMuted);
+      const background = luminance(desktopPalette.ButtonBg);
+      expect((background + 0.05) / (text + 0.05)).toBeGreaterThanOrEqual(4.5);
+    });
+  }
 
   it('includes Graphite Mono (L/D), Signal Ember (L/D), Pure Black, and Pure White with zero trademark leakage', () => {
     const ids = listMobileThemes().map((t) => t.id);

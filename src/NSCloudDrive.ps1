@@ -1046,7 +1046,7 @@ function Get-MainThemePalette([string]$ThemeName) {
                 CardBorder = '#E2E8F0'
                 TextPrimary = '#0F172A'
                 TextSecondary = '#475569'
-                TextMuted = '#94A3B8'
+                TextMuted = '#607088'
                 InputBg = '#FFFFFF'
                 InputBorder = '#CBD5E1'
                 ButtonBg = '#F1F5F9'

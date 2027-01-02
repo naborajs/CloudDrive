@@ -10,6 +10,7 @@ history unless explicitly noted otherwise.
 
 | Incident | Evidence status | Current disposition |
 | --- | --- | --- |
+| #38 Light theme contrast | Registry tests cover the dark alternate surface copied into Signal Ember Light and low contrast on three light palettes. | Synced both registries and measured at least 4.72:1 on card and canvas. |
 | Google cards merged names/emails; Google cards showed TeraBox icon | Root cause reproduced from PowerShell output shape and WPF rendering | Fixed; synthetic WPF regression added |
 | Account card borrowed provider-wide mount status | Root cause reproduced in the status fallback | Fixed; account-specific/mismatched status regression added |
 | OAuth browser success followed by identity/account creation failure | Flow traced; mocked failure mode reproduced. No single live failure cause established | Safer verification/retry/error path; live API failure may still occur |
