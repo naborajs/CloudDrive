@@ -7,7 +7,7 @@ description: Keep the official NS Cloud Drive website (`website/`) automatically
 Whenever you modify any of the following inside this repository, keep the official website (`website/`) in sync during the same task:
 
 1. **Logos & Mascot (`assets/logos/`, `assets/mascot/`):**
-   - Master transparent logo: `assets/logos/clouddrive.png` (`768x768` RGBA) and `assets/logos/clouddrive.ico` (regenerate with `python scripts/Generate-Icon.py`).
+   - Loop is the official logo. Read the [Loop skill](../skills/clouddrive-loop/SKILL.md) before creating artwork. Master transparent logo: `assets/logos/clouddrive.png` (`768x768` RGBA) and `assets/logos/clouddrive.ico` (regenerate with `python scripts/Generate-Icon.py`).
    - Mirror matching mobile icons under `mobile/assets/` (`icon.png`, `splash-icon.png`, `android-icon-foreground.png`, `android-icon-background.png`, `android-icon-monochrome.png`, `favicon.png`, `providers/clouddrive.png`).
    - 3D Cloud Otter sprites live under `assets/mascot/*.webp` (never rely only on `website/public/media/` because it is gitignored).
 

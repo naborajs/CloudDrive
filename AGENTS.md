@@ -1,5 +1,7 @@
 # NS Cloud Drive - Multi-Agent Engineering Architecture
 
+At the start of every CloudDrive request, read [.agents/skills/clouddrive-loop/SKILL.md](.agents/skills/clouddrive-loop/SKILL.md). Apply its artwork guidance only when relevant.
+
 This document defines the official engineering hierarchy, responsibilities, communication protocols, and resource controls for all AI agents and developers working on the NS Cloud Drive codebase.
 
 ---
