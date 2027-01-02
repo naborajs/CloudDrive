@@ -31,6 +31,55 @@ $sshFolder = Join-Path $tmpRoot '.ssh'
 [void](New-Item -ItemType Directory -Path $stateFolder -Force)
 [void](New-Item -ItemType Directory -Path $sshFolder -Force)
 try {
+    # Exercise the real encoder with TEMP unset. Isolate the OS temp directory
+    # so cleanup is checked without inspecting unrelated files.
+    $pythonExe = Resolve-CompanionPythonExe
+    if (-not [string]::IsNullOrWhiteSpace($pythonExe)) {
+        & $pythonExe -c "import importlib.util; raise SystemExit(0 if importlib.util.find_spec('PIL') else 1)"
+        if ($LASTEXITCODE -eq 0) {
+            $savedTemp = @{}
+            foreach ($name in @('TEMP', 'TMP', 'TMPDIR')) {
+                $savedTemp[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            }
+            $qrTemp = Join-Path $tmpRoot 'qr-temp'
+            [void](New-Item -ItemType Directory -Path $qrTemp)
+            try {
+                Remove-Item Env:TEMP -ErrorAction SilentlyContinue
+                $env:TMP = $qrTemp
+                $env:TMPDIR = $qrTemp
+                Assert-True (([IO.Path]::GetFullPath([IO.Path]::GetTempPath())).TrimEnd([IO.Path]::DirectorySeparatorChar) -eq $qrTemp) 'QR test uses isolated OS temp directory'
+                $qrOutput = Join-Path $tmpRoot 'qr-without-env-temp.png'
+                Assert-True (New-CompanionQrPng -PayloadJson '{"test":"temp-regression"}' -OutputPath $qrOutput) 'QR generation succeeds with TEMP unset'
+                $signature = [IO.File]::ReadAllBytes($qrOutput)[0..7]
+                Assert-True (($signature -join ',') -eq '137,80,78,71,13,10,26,10') 'Encoder produced a PNG'
+                Assert-True (@(Get-ChildItem -LiteralPath $qrTemp -Force).Count -eq 0) 'Temporary payload cleaned after success'
+
+                $invalidOutput = Join-Path (Join-Path $tmpRoot 'missing-directory') 'qr.png'
+                Assert-True (-not (New-CompanionQrPng -PayloadJson '{"test":"temp-regression"}' -OutputPath $invalidOutput)) 'Encoder failure returns false'
+                Assert-True (@(Get-ChildItem -LiteralPath $qrTemp -Force).Count -eq 0) 'Temporary payload cleaned after encoder failure'
+            } finally {
+                foreach ($name in @('TEMP', 'TMP', 'TMPDIR')) {
+                    if ($null -eq $savedTemp[$name]) {
+                        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+                    } else {
+                        [Environment]::SetEnvironmentVariable($name, $savedTemp[$name], 'Process')
+                    }
+                }
+            }
+            foreach ($name in @('TEMP', 'TMP', 'TMPDIR')) {
+                if ($null -eq $savedTemp[$name]) {
+                    Assert-True (-not (Test-Path -LiteralPath "Env:$name")) "$name remains absent after QR test"
+                } else {
+                    Assert-True ([Environment]::GetEnvironmentVariable($name, 'Process') -ceq $savedTemp[$name]) "$name restored after QR test"
+                }
+            }
+        } else {
+            Write-Output '  [SKIP] QR runtime regression (Pillow unavailable)'
+        }
+    } else {
+        Write-Output '  [SKIP] QR runtime regression (Python unavailable)'
+    }
+
     Assert-True (Test-CompanionAllowedFolderSafe -FolderPath $okFolder) 'Allows normal user folder'
     Assert-True (-not (Test-CompanionAllowedFolderSafe -FolderPath $credFolder)) 'Blocks NSCloudDrive credentials directory'
     Assert-True (-not (Test-CompanionAllowedFolderSafe -FolderPath $cfgFolder)) 'Blocks ns-clouddrive config directory'
