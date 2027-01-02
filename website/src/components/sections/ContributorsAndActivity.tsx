@@ -39,6 +39,8 @@ export function ContributorsAndActivity({
     [activity.contributors]
   );
 
+  const todayUtc = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
   // Maintainers list (avatar-only; resolved dynamically from live GitHub contributors)
   const maintainers = useMemo<RepoContributor[]>(() => {
     const byLogin = new Map(activity.contributors.map((c) => [c.login.toLowerCase(), c]));
@@ -89,6 +91,7 @@ export function ContributorsAndActivity({
         {/* 3D Isometric Contribution Skyline (Repo-Only) */}
         <ContributionSkyline
           data={activity.days}
+          endDate={todayUtc}
           defaultView="3d"
           palette={skylinePalette}
           unit="commit"

@@ -1,5 +1,6 @@
 import type { ContributionDay } from '../components/ui/contribution-skyline';
 import {
+  COMMIT_DAYS_SNAPSHOT,
   CONTRIBUTORS_SNAPSHOT,
   LATEST_COMMIT_SNAPSHOT,
   REPO_META_SNAPSHOT,
@@ -37,39 +38,7 @@ export interface RepoActivitySnapshot {
   live: boolean;
 }
 
-export const FALLBACK_DAYS: ContributionDay[] = [
-  { date: '2026-10-22', count: 144 },
-  { date: '2026-10-23', count: 142 },
-  { date: '2026-10-24', count: 152 },
-  { date: '2026-10-25', count: 69 },
-  { date: '2026-10-26', count: 43 },
-  { date: '2026-10-28', count: 15 },
-  { date: '2026-10-29', count: 4 },
-  { date: '2026-10-30', count: 21 },
-  { date: '2026-11-12', count: 58 },
-  { date: '2026-11-13', count: 39 },
-  { date: '2026-11-18', count: 18 },
-  { date: '2026-11-19', count: 23 },
-  { date: '2026-11-20', count: 2 },
-  { date: '2026-11-21', count: 30 },
-  { date: '2026-11-22', count: 33 },
-  { date: '2026-11-24', count: 15 },
-  { date: '2026-11-25', count: 12 },
-  { date: '2026-11-26', count: 19 },
-  { date: '2026-11-28', count: 36 },
-  { date: '2026-12-04', count: 32 },
-  { date: '2026-12-05', count: 117 },
-  { date: '2026-12-09', count: 1 },
-  { date: '2026-12-20', count: 3 },
-  { date: '2026-12-23', count: 10 },
-  { date: '2026-12-24', count: 18 },
-  { date: '2026-12-25', count: 7 },
-  { date: '2026-12-26', count: 1 },
-  { date: '2026-12-27', count: 1 },
-  { date: '2026-12-29', count: 11 },
-  { date: '2026-12-30', count: 4 },
-  { date: '2026-12-31', count: 3 },
-];
+export const FALLBACK_DAYS: ContributionDay[] = COMMIT_DAYS_SNAPSHOT;
 
 export const FALLBACK_LATEST_COMMIT: LatestCommitInfo = LATEST_COMMIT_SNAPSHOT;
 
@@ -77,7 +46,7 @@ export const FALLBACK_CONTRIBUTORS: RepoContributor[] = CONTRIBUTORS_SNAPSHOT;
 
 export const MAINTAINER_LOGINS: readonly string[] = ['naborajs'];
 
-const CACHE_KEY = 'nscd_repo_activity_v5';
+const CACHE_KEY = 'nscd_repo_activity_v7';
 const LAST_GOOD_CONTRIBUTORS_KEY = 'nscd_contributors_last_good_v1';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const MAX_CONTRIBUTOR_PAGES = 5;
@@ -250,6 +219,7 @@ export async function fetchRepoActivity(): Promise<RepoActivitySnapshot> {
       });
     }
     if (mapped.length > 0) {
+      // Single authoritative GitHub series (avoids double-counting across timezone/merge buckets)
       days = mapped;
       live = true;
     }
@@ -288,6 +258,12 @@ export async function fetchRepoActivity(): Promise<RepoActivitySnapshot> {
         date: latestRaw.commit.author.date,
       }
     : FALLBACK_LATEST_COMMIT;
+
+  const latestCommitDay = latestCommit.date ? latestCommit.date.slice(0, 10) : '';
+  const lastSeriesDay = days.length > 0 ? days[days.length - 1].date : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(latestCommitDay) && latestCommitDay > lastSeriesDay) {
+    days = [...days, { date: latestCommitDay, count: 1 }];
+  }
 
   const maintainerLastRaw = Array.isArray(maintainerCommitsRaw) && maintainerCommitsRaw[0] ? maintainerCommitsRaw[0] : null;
   const maintainerActiveSince = repoMeta?.created_at
